@@ -2,7 +2,7 @@
 
 Fecha: 2026-10-23
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
-Estado: M2 en progreso (2026-10-23); M1 completado. Siguiente: adaptadores Anthropic/OpenAI y `--print`.
+Estado: M2 en progreso (2026-10-23); M1 completado y adaptador Anthropic listo. Siguiente: OpenAI y `--print`.
 
 Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
 entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
@@ -453,14 +453,18 @@ Progreso 2026-10-23:
   mapeo para Anthropic, OpenAI y proveedores comunes. Sin loguear secretos.
 - `src/ai/faux.[ch]`: proveedor determinista con eventos start/text/tool/done
   y modo error, para tests del agente sin red.
-- Tests nuevos: `test_ai_types`, `test_model`, `test_auth`, `test_faux` y
-  `cli_models_list`; total 28 CTest en las cuatro configuraciones.
+- `src/ai/anthropic.[ch]`: adaptador `anthropic-messages` síncrono con
+  `tau_sched`/`tau_http`/`tau_sse`: texto, thinking, tool calls, usage, stop
+  reasons, imágenes/tool results de request y errores HTTP.
+- Tests nuevos: `test_ai_types`, `test_model`, `test_auth`, `test_faux`,
+  `test_anthropic` y `cli_models_list`; total 29 CTest en las cuatro
+  configuraciones.
 
 Pendiente M2:
 
 - Vtable de proveedor y registro.
-- Adaptadores `anthropic-messages` y `openai-completions` sobre HTTP/SSE.
-- Fixtures de wire y comparación de secuencias de eventos con `pi`.
+- Adaptador `openai-completions` sobre HTTP/SSE.
+- Fixtures de wire adicionales y comparación de secuencias con `pi`.
 - Storage de auth en archivo con permisos `0600`.
 - `tau --print` real y `--mode json` mínimo.
 

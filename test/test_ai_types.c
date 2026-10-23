@@ -91,6 +91,16 @@ static void test_message(void) {
 	TAU_CHECK_STR_EQ(message.provider, "openai");
 	TAU_CHECK(message.model == NULL);
 	TAU_CHECK_INT_EQ(tau_ai_message_set_meta(NULL, "x", "y", &err), TAU_ERR_INVALID);
+	TAU_CHECK_INT_EQ(tau_ai_message_set_response_id(&message, "msg_1", &err), TAU_OK);
+	TAU_CHECK_STR_EQ(message.response_id, "msg_1");
+	TAU_CHECK_INT_EQ(tau_ai_message_set_response_id(&message, NULL, &err), TAU_OK);
+	TAU_CHECK(message.response_id == NULL);
+	TAU_CHECK_INT_EQ(tau_ai_message_set_error(&message, "boom", &err), TAU_OK);
+	TAU_CHECK_STR_EQ(message.error_message, "boom");
+	TAU_CHECK_INT_EQ(message.stop_reason, TAU_AI_STOP_ERROR);
+	TAU_CHECK_INT_EQ(tau_ai_message_set_error(&message, NULL, &err), TAU_OK);
+	TAU_CHECK(message.error_message == NULL);
+	TAU_CHECK_INT_EQ(message.stop_reason, TAU_AI_STOP_PENDING);
 
 	tau_ai_message_free(&message);
 	TAU_CHECK(message.content == NULL);

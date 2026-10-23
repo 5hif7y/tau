@@ -134,6 +134,8 @@ void tau_ai_message_free(tau_ai_message *message);
 tau_ai_content *tau_ai_message_add(tau_ai_message *message, tau_ai_content_type type, tau_err *err);
 int tau_ai_message_set_meta(tau_ai_message *message, const char *provider, const char *model,
 							tau_err *err);
+int tau_ai_message_set_response_id(tau_ai_message *message, const char *response_id, tau_err *err);
+int tau_ai_message_set_error(tau_ai_message *message, const char *text, tau_err *err);
 
 const char *tau_ai_role_name(tau_ai_role role);
 const char *tau_ai_stop_reason_name(tau_ai_stop_reason reason);

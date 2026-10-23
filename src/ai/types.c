@@ -274,6 +274,42 @@ int tau_ai_message_set_meta(tau_ai_message *message, const char *provider, const
 	return TAU_OK;
 }
 
+static int replace_field(char **field, const char *value, tau_err *err) {
+	char *copy = NULL;
+
+	if (value != NULL) {
+		copy = dup_cstr(value, err);
+		if (copy == NULL) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+	}
+	free(*field);
+	*field = copy;
+	return TAU_OK;
+}
+
+int tau_ai_message_set_response_id(tau_ai_message *message, const char *response_id, tau_err *err) {
+	if (message == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "ai-types", "null message");
+		return TAU_ERR_INVALID;
+	}
+	return replace_field(&message->response_id, response_id, err);
+}
+
+int tau_ai_message_set_error(tau_ai_message *message, const char *text, tau_err *err) {
+	int rc;
+
+	if (message == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "ai-types", "null message");
+		return TAU_ERR_INVALID;
+	}
+	rc = replace_field(&message->error_message, text, err);
+	if (rc == TAU_OK) {
+		message->stop_reason = text != NULL ? TAU_AI_STOP_ERROR : TAU_AI_STOP_PENDING;
+	}
+	return rc;
+}
+
 const char *tau_ai_role_name(tau_ai_role role) {
 	switch (role) {
 	case TAU_AI_ROLE_SYSTEM:
