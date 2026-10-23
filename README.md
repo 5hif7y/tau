@@ -2,10 +2,11 @@
 
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
-Status: M1 complete. The I/O runtime (reactor, streams, HTTP, SSE) and core
-crypto/encoding helpers are implemented. The binary still only exposes
-`--version` and `--help`; the agent, providers, sessions, and RPC arrive in
-M2-M5.
+Status: M2 in progress. The I/O runtime (reactor, streams, HTTP, SSE), core
+crypto/encoding helpers, and the first AI foundation (normalized message/types,
+model catalog, API-key resolution, and a deterministic `faux` provider) are
+implemented. `tau models list` is available. Real Anthropic/OpenAI adapters,
+`--print`, the agent, sessions, and RPC are still in progress.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -45,15 +46,17 @@ Requirements:
 - `src/core/` — errors, strings, buffers, vectors, maps, arenas, JSON, UTF-8,
   logging, reactor (`sched`), streams (`stream`), HTTP (`http`), SSE (`sse`),
   SHA-256, base64, and UUID.
+- `src/ai/` — normalized AI messages/content/events, model catalog and parser,
+  API-key resolution, and the deterministic `faux` provider.
 - `src/platform/posix/` — time, filesystem, paths, process queries, and random
   bytes.
-- `src/cli/` — CLI entry point.
+- `src/cli/` — CLI entry point and `tau models list`.
 - `test/` — CTest suites, shared assertions, and the local HTTP test server.
 - `third_party/` — pinned `yyjson` and `utf8proc`.
 - `docs/` — port plan.
 
 ## Current verification
 
-22 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+28 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 Clang ASan/UBSan+LSan. Tests use only local `127.0.0.1` servers and never
 contact external networks.

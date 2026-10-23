@@ -1,0 +1,122 @@
+#include "ai/types.h"
+#include "test.h"
+
+#include <string.h>
+
+static void test_content(void) {
+	tau_ai_content content;
+	tau_err err;
+	const unsigned char image[] = {0x00, 0x01, 0xff, 0x42};
+
+	tau_ai_content_init(&content, TAU_AI_CONTENT_TEXT);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_text(&content, "hello", 5, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(content.type, TAU_AI_CONTENT_TEXT);
+	TAU_CHECK_STR_EQ(content.text, "hello");
+	TAU_CHECK_INT_EQ(content.text_len, 5);
+	tau_ai_content_free(&content);
+	TAU_CHECK(content.text == NULL);
+	TAU_CHECK_INT_EQ(content.type, TAU_AI_CONTENT_TEXT);
+
+	TAU_CHECK_INT_EQ(tau_ai_content_set_thinking(&content, "why", 3, "sig", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(content.type, TAU_AI_CONTENT_THINKING);
+	TAU_CHECK_STR_EQ(content.text, "why");
+	TAU_CHECK_STR_EQ(content.signature, "sig");
+	TAU_CHECK_INT_EQ(tau_ai_content_set_thinking(&content, "again", 5, NULL, &err), TAU_OK);
+	TAU_CHECK(content.signature == NULL);
+	tau_ai_content_free(&content);
+
+	TAU_CHECK_INT_EQ(tau_ai_content_set_image(&content, "image/png", image, sizeof(image), &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(content.type, TAU_AI_CONTENT_IMAGE);
+	TAU_CHECK_STR_EQ(content.mime_type, "image/png");
+	TAU_CHECK_INT_EQ(content.data_len, sizeof(image));
+	TAU_CHECK_MEM_EQ(content.data, image, sizeof(image));
+	tau_ai_content_free(&content);
+
+	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_call(&content, "call-1", "read_file",
+												  "{\"path\":\"x\"}", &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(content.type, TAU_AI_CONTENT_TOOL_CALL);
+	TAU_CHECK_STR_EQ(content.tool_call_id, "call-1");
+	TAU_CHECK_STR_EQ(content.tool_name, "read_file");
+	TAU_CHECK_STR_EQ(content.arguments_json, "{\"path\":\"x\"}");
+	tau_ai_content_free(&content);
+
+	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_result(&content, "call-1", "read_file", "data", 4, true,
+													&err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(content.type, TAU_AI_CONTENT_TOOL_RESULT);
+	TAU_CHECK_STR_EQ(content.tool_call_id, "call-1");
+	TAU_CHECK_STR_EQ(content.tool_name, "read_file");
+	TAU_CHECK_STR_EQ(content.text, "data");
+	TAU_CHECK(content.is_error);
+	tau_ai_content_free(&content);
+
+	TAU_CHECK_INT_EQ(tau_ai_content_set_text(&content, "x", 1, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_text(NULL, "x", 1, &err), TAU_ERR_INVALID);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_image(&content, NULL, image, sizeof(image), &err),
+					 TAU_ERR_INVALID);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_call(&content, NULL, "x", "{}", &err), TAU_ERR_INVALID);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_result(&content, NULL, "x", "y", 1, false, &err),
+					 TAU_ERR_INVALID);
+	tau_ai_content_free(&content);
+}
+
+static void test_message(void) {
+	tau_ai_message message;
+	tau_ai_content *content;
+	tau_err err;
+	size_t i;
+
+	tau_ai_message_init(&message, TAU_AI_ROLE_ASSISTANT, 1234);
+	TAU_CHECK_INT_EQ(message.role, TAU_AI_ROLE_ASSISTANT);
+	TAU_CHECK_INT_EQ(message.stop_reason, TAU_AI_STOP_PENDING);
+	TAU_CHECK_INT_EQ(message.timestamp_ms, 1234);
+
+	for (i = 0; i < 9; i++) {
+		content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, &err);
+		TAU_CHECK(content != NULL);
+		if (content != NULL) {
+			TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, "x", 1, &err), TAU_OK);
+		}
+	}
+	TAU_CHECK_INT_EQ(message.content_len, 9);
+	TAU_CHECK(message.content_cap >= 9);
+	TAU_CHECK_INT_EQ(tau_ai_message_add(NULL, TAU_AI_CONTENT_TEXT, &err) == NULL, 1);
+
+	TAU_CHECK_INT_EQ(tau_ai_message_set_meta(&message, "anthropic", "claude-test", &err), TAU_OK);
+	TAU_CHECK_STR_EQ(message.provider, "anthropic");
+	TAU_CHECK_STR_EQ(message.model, "claude-test");
+	TAU_CHECK_INT_EQ(tau_ai_message_set_meta(&message, "openai", NULL, &err), TAU_OK);
+	TAU_CHECK_STR_EQ(message.provider, "openai");
+	TAU_CHECK(message.model == NULL);
+	TAU_CHECK_INT_EQ(tau_ai_message_set_meta(NULL, "x", "y", &err), TAU_ERR_INVALID);
+
+	tau_ai_message_free(&message);
+	TAU_CHECK(message.content == NULL);
+	TAU_CHECK_INT_EQ(message.content_len, 0);
+	TAU_CHECK(message.provider == NULL);
+	TAU_CHECK(message.model == NULL);
+}
+
+static void test_names(void) {
+	TAU_CHECK_STR_EQ(tau_ai_role_name(TAU_AI_ROLE_SYSTEM), "system");
+	TAU_CHECK_STR_EQ(tau_ai_role_name(TAU_AI_ROLE_USER), "user");
+	TAU_CHECK_STR_EQ(tau_ai_role_name(TAU_AI_ROLE_ASSISTANT), "assistant");
+	TAU_CHECK_STR_EQ(tau_ai_role_name(TAU_AI_ROLE_TOOL_RESULT), "toolResult");
+	TAU_CHECK_STR_EQ(tau_ai_role_name((tau_ai_role)99), "unknown");
+	TAU_CHECK_STR_EQ(tau_ai_stop_reason_name(TAU_AI_STOP_PENDING), "pending");
+	TAU_CHECK_STR_EQ(tau_ai_stop_reason_name(TAU_AI_STOP_TOOL_USE), "toolUse");
+	TAU_CHECK_STR_EQ(tau_ai_stop_reason_name(TAU_AI_STOP_ABORTED), "aborted");
+	TAU_CHECK_STR_EQ(tau_ai_event_type_name(TAU_AI_EVENT_TEXT_DELTA), "text_delta");
+	TAU_CHECK_STR_EQ(tau_ai_event_type_name(TAU_AI_EVENT_TOOLCALL_END), "toolcall_end");
+	TAU_CHECK_STR_EQ(tau_ai_content_type_name(TAU_AI_CONTENT_TOOL_RESULT), "toolResult");
+	TAU_CHECK_STR_EQ(tau_ai_content_type_name((tau_ai_content_type)99), "unknown");
+}
+
+int main(void) {
+	test_content();
+	test_message();
+	test_names();
+	TAU_TEST_REPORT("test_ai_types");
+}

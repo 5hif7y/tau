@@ -1,0 +1,38 @@
+#ifndef TAU_AI_MODEL_H
+#define TAU_AI_MODEL_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/err.h"
+
+typedef struct {
+	const char *provider;
+	const char *id;
+	const char *name;
+	const char *api;
+	const char *base_url;
+	uint32_t context_window;
+	uint32_t max_tokens;
+	bool reasoning;
+	bool supports_tools;
+	bool supports_images;
+} tau_ai_model;
+
+typedef struct {
+	char provider[64];
+	char id[128];
+	char thinking[16];
+	bool has_thinking;
+} tau_ai_model_spec;
+
+int tau_ai_model_parse(const char *text, tau_ai_model_spec *spec, tau_err *err);
+bool tau_ai_thinking_level_valid(const char *level);
+
+size_t tau_ai_catalog_count(void);
+const tau_ai_model *tau_ai_catalog_at(size_t index);
+const tau_ai_model *tau_ai_catalog_find(const char *provider, const char *id);
+const tau_ai_model *tau_ai_catalog_default(void);
+
+#endif

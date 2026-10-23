@@ -21,3 +21,9 @@ set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "Usage:")
 
 add_test(NAME cli_unknown COMMAND tau --does-not-exist)
 set_tests_properties(cli_unknown PROPERTIES WILL_FAIL TRUE)
+
+add_test(NAME cli_models_list COMMAND tau models list)
+set_tests_properties(cli_models_list PROPERTIES PASS_REGULAR_EXPRESSION "anthropic/claude-sonnet-4-5")
+
+add_test(NAME cli_models_unknown COMMAND tau models nope)
+set_tests_properties(cli_models_unknown PROPERTIES WILL_FAIL TRUE)
