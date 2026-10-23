@@ -238,7 +238,8 @@ tau --print "prompt" --model provider/id [--system "..."] [--max-tokens N]
 
 ## 7. Checklist de reanudación
 
-1. Leer `AGENTS.md`, este archivo, `RESUMEN-1.md` y `docs/PORT-PLAN.md`.
+1. Leer `AGENTS.md`, este archivo, `RESUMEN-1.md`, `RESUMEN-2.md`,
+   `RESUMEN-3.md` y `docs/PORT-PLAN.md`.
 2. `git status` para confirmar que no hay trabajo ajeno.
 3. [x] Definir `ai/types.h` y tests de estructuras/eventos.
 4. [x] Implementar catálogo y parser `provider/id`.

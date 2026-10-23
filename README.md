@@ -15,7 +15,8 @@ embedded C API. The interactive TUI is deferred.
 
 - Port plan: [docs/PORT-PLAN.md](docs/PORT-PLAN.md)
 - Immediate action plan: [PLAN-1.md](PLAN-1.md)
-- Work summaries: [RESUMEN-1.md](RESUMEN-1.md), [RESUMEN-2.md](RESUMEN-2.md)
+- Work summaries: [RESUMEN-1.md](RESUMEN-1.md), [RESUMEN-2.md](RESUMEN-2.md),
+  [RESUMEN-3.md](RESUMEN-3.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3, RPC/JSON event protocol, CLI behavior
 

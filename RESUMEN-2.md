@@ -4,6 +4,8 @@ Fecha: 2026-10-23
 Repositorio: `/home/shifty/AI-DEV/pi-port/tau`
 Referencia de origen: `/home/shifty/AI-DEV/pi-port/pi` (commit `42cb822f1`)
 
+Continuación posterior: `RESUMEN-3.md`.
+
 ## 1. Relación con RESUMEN-1
 
 `RESUMEN-1.md` dejó registrados M0, M1, la base de M2 (tipos, catálogo, auth y
