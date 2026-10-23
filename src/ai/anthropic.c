@@ -710,10 +710,33 @@ static yyjson_mut_val *build_content_block(yyjson_mut_doc *doc, const tau_ai_con
 	return NULL;
 }
 
+static uint32_t thinking_budget_for_level(const char *level) {
+	if (level == NULL || level[0] == '\0' || strcmp(level, "off") == 0) {
+		return 0;
+	}
+	if (strcmp(level, "minimal") == 0) {
+		return 1024;
+	}
+	if (strcmp(level, "low") == 0) {
+		return 2048;
+	}
+	if (strcmp(level, "medium") == 0) {
+		return 8192;
+	}
+	if (strcmp(level, "high") == 0 || strcmp(level, "xhigh") == 0 ||
+		strcmp(level, "max") == 0) {
+		return 16384;
+	}
+	return 0;
+}
+
 static int build_request(const tau_ai_anthropic_options *options, tau_str *out, tau_err *err) {
 	yyjson_mut_doc *doc;
 	yyjson_mut_val *root;
 	yyjson_mut_val *messages;
+	yyjson_mut_val *thinking;
+	uint32_t max_tokens;
+	uint32_t thinking_budget;
 	size_t i;
 	char *text;
 	size_t len = 0;
@@ -733,11 +756,31 @@ static int build_request(const tau_ai_anthropic_options *options, tau_str *out, 
 	}
 	yyjson_mut_doc_set_root(doc, root);
 	yyjson_mut_obj_add_strcpy(doc, root, "model", options->model);
-	yyjson_mut_obj_add_uint(doc, root, "max_tokens",
-							options->max_tokens != 0 ? options->max_tokens : ANTHROPIC_DEFAULT_MAX_TOKENS);
+	max_tokens = options->max_tokens != 0 ? options->max_tokens : ANTHROPIC_DEFAULT_MAX_TOKENS;
+	thinking_budget = thinking_budget_for_level(options->thinking_level);
+	if (thinking_budget != 0) {
+		if (max_tokens <= 1024u) {
+			thinking_budget = 0;
+		} else if (thinking_budget > max_tokens - 1024u) {
+			thinking_budget = max_tokens - 1024u;
+		}
+	}
+	yyjson_mut_obj_add_uint(doc, root, "max_tokens", max_tokens);
 	yyjson_mut_obj_add_bool(doc, root, "stream", true);
 	if (options->has_temperature) {
 		yyjson_mut_obj_add_real(doc, root, "temperature", options->temperature);
+	}
+	if (thinking_budget != 0) {
+		thinking = yyjson_mut_obj(doc);
+		if (thinking == NULL) {
+			yyjson_mut_doc_free(doc);
+			tau_err_set(err, TAU_ERR_NOMEM, "anthropic", "out of memory building request");
+			return TAU_ERR_NOMEM;
+		}
+		yyjson_mut_obj_add_strcpy(doc, thinking, "type", "enabled");
+		yyjson_mut_obj_add_uint(doc, thinking, "budget_tokens", thinking_budget);
+		yyjson_mut_obj_add_strcpy(doc, thinking, "display", "summarized");
+		yyjson_mut_obj_add_val(doc, root, "thinking", thinking);
 	}
 
 	/* Build the system prompt separately, including the caller's convenience field. */

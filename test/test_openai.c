@@ -161,6 +161,7 @@ static void test_text_stream(void) {
 	options.messages = &user;
 	options.message_len = 1;
 	options.max_tokens = 64;
+	options.thinking_level = "max";
 	options.on_event = record;
 	options.ctx = &ctx;
 	TAU_CHECK_INT_EQ(tau_ai_openai_stream(&options, &err), TAU_OK);
@@ -189,6 +190,7 @@ static void test_text_stream(void) {
 	TAU_CHECK(strstr(request_body, "\"content\":\"Be concise\"") != NULL);
 	TAU_CHECK(strstr(request_body, "\"content\":\"Say hi\"") != NULL);
 	TAU_CHECK(strstr(request_body, "\"max_tokens\":64") != NULL);
+	TAU_CHECK(strstr(request_body, "\"reasoning_effort\":\"high\"") != NULL);
 	tau_ai_message_free(&user);
 	tau_test_server_stop(server);
 }

@@ -7,9 +7,10 @@ Referencia de origen: `/home/shifty/AI-DEV/pi-port/pi` (commit `42cb822f1`)
 ## 1. Relación con RESUMEN-1
 
 `RESUMEN-1.md` dejó registrados M0, M1, la base de M2 (tipos, catálogo, auth y
-`faux`) y el adaptador Anthropic. Este documento cubre el tramo posterior: la
-implementación del adaptador OpenAI, la verificación final de M2 y el estado
-exacto del repositorio antes de la compactación.
+`faux`) y el adaptador Anthropic. Este documento cubre el tramo posterior: el
+adaptador OpenAI, la vtable/registro de proveedores, el storage de auth en
+archivo, `tau --print`, la configuración request-side de thinking y el estado
+exacto del repositorio.
 
 El alcance sigue siendo **non-interactive**: `--print`, `--mode json`, RPC y API
 C embebida. La TUI continúa diferida.
@@ -22,11 +23,12 @@ Historial relevante:
 - `5fae054` - `feat: add tau I/O runtime, HTTP, SSE, and crypto helpers` (M1).
 - `b19dbf2` - `feat: add AI types, model catalog, auth, and faux provider`
   (base M2).
-- `83cab9a` - `feat: add streaming Anthropic Messages adapter` (`HEAD` actual).
+- `83cab9a` - `feat: add streaming Anthropic Messages adapter`.
 
-El trabajo de OpenAI se incluye en el commit de cierre
-`feat: add streaming OpenAI Completions adapter`, junto con la actualización de
-documentación y este resumen. Antes de ese commit, `HEAD` era `83cab9a`.
+El trabajo de OpenAI se cerró en `e32a159`
+(`feat: add streaming OpenAI Completions adapter`), junto con la actualización
+de documentación y este resumen. Antes de ese commit, `HEAD` era `83cab9a`.
+Después del commit el árbol quedó limpio y `HEAD` es `e32a159`.
 
 Archivos del cierre:
 
@@ -36,6 +38,9 @@ Archivos del cierre:
 - `test/test_openai.c`
 - `README.md`, `PLAN-1.md`, `RESUMEN-1.md`, `docs/PORT-PLAN.md` y
   `RESUMEN-2.md` actualizados.
+
+Verificación posterior al commit: `ctest --test-dir build` vuelve a dar
+**30/30**. No quedaron cambios sin commitear.
 
 ## 3. Base M2 ya consolidada
 
@@ -234,41 +239,99 @@ Todo test usa solo `127.0.0.1`; no hay red externa.
   directamente para el wire anidado y la construcción mutable del request.
 - Liberar todos los `tau_http_handle` antes de `tau_http_free`; `tau_http_free`
   limpia handles activos pero no los structs caller-owned.
-- El adaptador Anthropic y OpenAI comparten el mismo patrón de transporte,
-  pero todavía no existe una abstracción común. La vtable/registro de
-  proveedores sigue pendiente.
+- El adaptador Anthropic y OpenAI comparten el mismo patrón de transporte. La
+  vtable/registro de proveedores se agregó después del cierre de OpenAI; ver
+  sección 11.
 
 ## 8. Estado de la documentación
 
-Actualizada en el mismo commit de cierre:
+Estado actual de la documentación:
 
-- `README.md`: M2 parcial con Anthropic/OpenAI, 30 tests y enlaces a
-  `RESUMEN-1.md`/`RESUMEN-2.md`.
-- `PLAN-1.md`: OpenAI marcado como implementado, 30 tests (25 unitarios + 5
-  CLI) y pendientes reales (vtable, auth `0600`, `--print`).
-- `RESUMEN-1.md`: incluye OpenAI, `test_openai`, 30 tests y los commits de M2.
-- `docs/PORT-PLAN.md`: estado y progreso de M2 con OpenAI y 30 tests.
+- `README.md`: M2 parcial con Anthropic/OpenAI, registry, auth file,
+  `--print`, ejemplos de uso y 33 tests.
+- `PLAN-1.md`: OpenAI, vtable, auth `0600` y `--print` marcados como
+  implementados; 33 tests (26 unitarios + 7 CLI).
+- `RESUMEN-1.md`: resumen histórico de OpenAI/Anthropic con nota de que el
+  estado actual está en este documento.
+- `docs/PORT-PLAN.md`: estado y progreso de M2 con registry, auth file,
+  `--print` y thinking request-side; 33 tests.
 - `RESUMEN-2.md`: este documento, fuente de verdad del tramo.
 
-Pendiente real de M2: vtable/registro de proveedores, fixtures adicionales,
-storage de auth `0600` y `--print`/`--mode json`.
+Pendiente real de M2: `--mode json`, fixtures de wire adicionales y
+retries/backoff.
 
 ## 9. Próximos pasos recomendados
 
-1. Implementar `tau_ai_provider` (vtable/registro) para Anthropic, OpenAI y
-   `faux`.
-2. Implementar storage de auth en archivo con permisos `0600`.
-3. Implementar `tau --print` y un `--mode json` mínimo usando proveedores
-   reales o `faux`.
-4. Agregar configuración request-side de thinking/reasoning y retries/backoff.
-5. Continuar con M3-M5 según `docs/PORT-PLAN.md`.
+1. Implementar `--mode json` sobre eventos de sesión/agente, no solo eventos
+   crudos del proveedor.
+2. Agregar retries/backoff y fixtures de wire adicionales.
+3. Continuar con M3-M5 según `docs/PORT-PLAN.md`.
 
 ## 10. Para retomar rápido
 
-- Último commit anterior al cierre: `83cab9a`.
-- El cierre de OpenAI es el commit `feat: add streaming OpenAI Completions
-  adapter`; no hay trabajo de OpenAI sin commitear después de él.
-- La suite completa pasa en las cuatro configuraciones con 30 tests.
+- `HEAD` actual: `e32a159` (`feat: add streaming OpenAI Completions adapter`).
+- Hay trabajo posterior sin commitear: provider registry, auth file,
+  `--print`, helpers de filesystem privados y thinking request-side.
+- La suite pasa en las cuatro configuraciones con 33 tests: Debug GCC,
+  Release GCC, Debug Clang y ASan/UBSan+LSan con `detect_leaks=1`.
+
+## 11. Continuación post-commit (sin commitear)
+
+### 11.1 Vtable y registro de proveedores
+
+Archivos nuevos: `src/ai/provider.[ch]` y `test/test_provider.c`.
+
+- `tau_ai_provider` contiene `api`, `state` y una función `stream` con firma
+  `(state, request, base_url, on_event, ctx, err)`.
+- `tau_ai_provider_find()` registra por API string:
+  `anthropic-messages` y `openai-completions`.
+- `tau_ai_provider_faux()` construye un proveedor con estado `tau_ai_faux`.
+- `tau_ai_provider_stream()` valida provider, request y callback, y despacha.
+- Los wrappers traducen `tau_ai_request` a las opciones de cada adaptador.
+- Tests: lookup, argumentos inválidos, faux, y dispatch HTTP real contra
+  servidores locales OpenAI y Anthropic.
+
+### 11.2 Storage de auth en archivo
+
+- Ruta por defecto: `~/.pi/agent/auth.json`.
+- Forma: `{"provider":{"type":"api_key","key":"..."}}`; se preservan otros
+  proveedores al escribir.
+- Precedencia: `--api-key` > archivo > variable de entorno. La función
+  histórica `tau_ai_auth_resolve()` conserva explícita > env; la variante con
+  archivo es `tau_ai_auth_resolve_with_file()` y `tau_ai_auth_resolve_default()`.
+- `tau_ai_auth_store_key()` crea el directorio padre con `0700` y escribe el
+  archivo con `0600`; si el archivo ya existía, fuerza el modo.
+- Helpers nuevos en `platform/fs`: `tau_fs_mkdir_p_mode()` y
+  `tau_fs_write_file_mode()`.
+- Tests: precedencia, fallback a env si falta el archivo, persistencia entre
+  proveedores y modos `0600`/`0700`.
+
+### 11.3 `tau --print`
+
+- Opciones: `-p`/`--print`, `--model provider/id[:thinking]`, `--system`,
+  `--max-tokens`, `--api-key`, `--base-url` y `--faux-text`.
+- Sin `--model` usa el modelo por defecto del catálogo.
+- `faux` responde `"faux response"` salvo `--faux-text`.
+- Salida: solo el texto final del assistant; errores a stderr.
+- Códigos: `2` para uso inválido, `1` para error de proveedor/configuración o
+  stop `length`/`error`/`aborted`. Un stream sin evento `done` también falla.
+- Tests CLI: `cli_print_faux` y `cli_print_usage`.
+
+### 11.4 Thinking request-side
+
+- Anthropic: `thinking_level` agrega
+  `"thinking":{"type":"enabled","budget_tokens":N,"display":"summarized"}`.
+  Presupuestos: minimal 1024, low 2048, medium 8192, high/xhigh/max 16384. El
+  presupuesto se recorta para dejar al menos 1024 tokens de respuesta.
+- OpenAI Completions: `thinking_level` agrega `reasoning_effort`; `xhigh` y
+  `max` se mapean a `high`, `off` no agrega el campo.
+- Tests de body en `test_anthropic` y `test_openai`.
+
+### 11.5 Verificación y estado
+
+- Debug GCC, Release GCC, Debug Clang y ASan/UBSan+LSan: 33/33 en cada una.
+- Sin commit: decisión pendiente del usuario. `HEAD` sigue en `e32a159`.
+- Pendiente de M2: `--mode json`, retries/backoff y fixtures adicionales.
 - Los builds `build/`, `build-release/`, `build-clang/` y `build-san/` están
   ignorados por `.gitignore`.
 - Leer `AGENTS.md` antes de tocar código.

@@ -38,26 +38,26 @@ proveedores.
   `utf8`, `sched`, `stream`, `http`, `sse`, `base64`, `sha256`, `uuid`.
 - `src/platform/posix/`: time, fs, path, proc, random.
 - `src/ai/`: `types`, `model` (parser `provider/id[:thinking]` + catálogo),
-  `auth` (clave explícita/env), `faux` (proveedor determinista), `anthropic`
-  (streaming HTTP/SSE con texto, thinking, tool calls y errores HTTP) y
-  `openai` (streaming Chat Completions con texto, reasoning, tool calls,
-  imágenes, usage y errores HTTP).
+  `auth` (clave explícita, `~/.pi/agent/auth.json` y env), `faux` (proveedor
+  determinista), `provider` (vtable/registro por API), `anthropic` (streaming
+  HTTP/SSE con texto, thinking, tool calls y errores HTTP) y `openai`
+  (streaming Chat Completions con texto, reasoning, tool calls, imágenes,
+  usage y errores HTTP).
 - Reactor `poll` con timers, fd watchers, posts, cancelación y stop.
 - `libcurl` multi integrado al reactor; GET/POST, headers, body, proxy,
   timeouts, redirects, streaming y cancelación.
 - Parser SSE incremental con límites y flush en EOF.
 - Servidor HTTP local de test con respuestas chunked.
-- `src/cli/main.c`: `--version`, `--help` y `models list`.
+- `src/cli/main.c`: `--version`, `--help`, `models list` y `--print`.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 30 tests CTest (25 unitarios + 5 CLI), verdes en Debug/Release GCC,
+- 33 tests CTest (26 unitarios + 7 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
 ### No implementado
 
-- Vtable/registro de proveedores.
-- Storage de auth en archivo `0600`.
-- `--print` real y `--mode json`.
+- `--mode json` (espera el flujo de eventos de sesión/agente).
+- Retries/backoff y fixtures de wire adicionales.
 - Agente, sesiones, tools, RPC.
 - TUI.
 
@@ -245,10 +245,10 @@ tau --print "prompt" --model provider/id [--system "..."] [--max-tokens N]
 5. [x] Implementar auth por clave explícita/env y tests de precedencia.
 6. [x] Implementar `faux` + tests.
 7. [x] Implementar `tau models list` y test CLI.
-8. [ ] Implementar vtable de proveedor y registro.
+8. [x] Implementar vtable de proveedor y registro.
 9. [x] Implementar Anthropic sobre HTTP/SSE con fixtures.
 10. [x] Implementar OpenAI sobre HTTP/SSE con fixtures.
-11. [ ] Implementar storage de auth `0600`.
-12. [ ] Implementar `--print` y `--mode json` mínimo.
+11. [x] Implementar storage de auth `0600`.
+12. [x] Implementar `--print`; `--mode json` queda pendiente.
 13. [x] Correr las cuatro configuraciones de build.
 14. [ ] Actualizar `docs/PORT-PLAN.md` (M2 completado) y `README.md` al cerrar M2.

@@ -180,7 +180,8 @@ static void test_text_stream(void) {
 	options.system_prompt = "Be concise";
 	options.messages = &user;
 	options.message_len = 1;
-	options.max_tokens = 64;
+	options.max_tokens = 4096;
+	options.thinking_level = "high";
 	options.on_event = record;
 	options.ctx = &ctx;
 	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_OK);
@@ -209,7 +210,10 @@ static void test_text_stream(void) {
 	TAU_CHECK(strstr(request_body, "\"stream\":true") != NULL);
 	TAU_CHECK(strstr(request_body, "\"system\":\"Be concise\"") != NULL);
 	TAU_CHECK(strstr(request_body, "\"text\":\"Say hi\"") != NULL);
-	TAU_CHECK(strstr(request_body, "\"max_tokens\":64") != NULL);
+	TAU_CHECK(strstr(request_body, "\"max_tokens\":4096") != NULL);
+	TAU_CHECK(strstr(request_body, "\"thinking\":{") != NULL);
+	TAU_CHECK(strstr(request_body, "\"type\":\"enabled\"") != NULL);
+	TAU_CHECK(strstr(request_body, "\"budget_tokens\":3072") != NULL);
 	tau_ai_message_free(&user);
 	tau_test_server_stop(server);
 }

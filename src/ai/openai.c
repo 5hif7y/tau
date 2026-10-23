@@ -795,12 +795,27 @@ static int append_tool_result_messages(yyjson_mut_doc *doc, yyjson_mut_val *mess
 	return TAU_OK;
 }
 
+static const char *reasoning_effort(const char *level) {
+	if (level == NULL || level[0] == '\0' || strcmp(level, "off") == 0) {
+		return NULL;
+	}
+	if (strcmp(level, "xhigh") == 0 || strcmp(level, "max") == 0) {
+		return "high";
+	}
+	if (strcmp(level, "minimal") == 0 || strcmp(level, "low") == 0 ||
+		strcmp(level, "medium") == 0 || strcmp(level, "high") == 0) {
+		return level;
+	}
+	return NULL;
+}
+
 static int build_request(const tau_ai_openai_options *options, tau_str *out, tau_err *err) {
 	yyjson_mut_doc *doc;
 	yyjson_mut_val *root;
 	yyjson_mut_val *messages;
 	yyjson_mut_val *stream_options;
 	tau_str system;
+	const char *effort;
 	char *text;
 	size_t len = 0;
 	size_t i;
@@ -825,6 +840,10 @@ static int build_request(const tau_ai_openai_options *options, tau_str *out, tau
 	yyjson_mut_obj_add_bool(doc, root, "stream", true);
 	if (options->has_temperature) {
 		yyjson_mut_obj_add_real(doc, root, "temperature", options->temperature);
+	}
+	effort = reasoning_effort(options->thinking_level);
+	if (effort != NULL) {
+		yyjson_mut_obj_add_strcpy(doc, root, "reasoning_effort", effort);
 	}
 	stream_options = yyjson_mut_obj(doc);
 	if (stream_options != NULL) {

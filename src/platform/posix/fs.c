@@ -1,6 +1,7 @@
 #include "platform/fs.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,6 +69,50 @@ int tau_fs_write_file(const char *path, const void *data, size_t len, tau_err *e
 	return TAU_OK;
 }
 
+int tau_fs_write_file_mode(const char *path, const void *data, size_t len, unsigned mode,
+						   tau_err *err) {
+	int fd;
+	size_t offset = 0;
+
+	if (path == NULL || (data == NULL && len != 0)) {
+		tau_err_set(err, TAU_ERR_INVALID, "fs", "null path or data");
+		return TAU_ERR_INVALID;
+	}
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, (mode_t)(mode & 0777u));
+	if (fd < 0) {
+		tau_err_set_errno(err, "fs", path);
+		return TAU_ERR_IO;
+	}
+	if (fchmod(fd, (mode_t)(mode & 0777u)) != 0) {
+		tau_err_set_errno(err, "fs", path);
+		(void)close(fd);
+		return TAU_ERR_IO;
+	}
+	while (offset < len) {
+		ssize_t written = write(fd, (const unsigned char *)data + offset, len - offset);
+
+		if (written < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			tau_err_set_errno(err, "fs", path);
+			(void)close(fd);
+			return TAU_ERR_IO;
+		}
+		if (written == 0) {
+			tau_err_set(err, TAU_ERR_IO, "fs", "short write to %s", path);
+			(void)close(fd);
+			return TAU_ERR_IO;
+		}
+		offset += (size_t)written;
+	}
+	if (close(fd) != 0) {
+		tau_err_set_errno(err, "fs", path);
+		return TAU_ERR_IO;
+	}
+	return TAU_OK;
+}
+
 bool tau_fs_exists(const char *path) {
 	struct stat st;
 
@@ -86,8 +131,8 @@ bool tau_fs_is_dir(const char *path) {
 	return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-static int tau_fs_mkdir_one(const char *path, tau_err *err) {
-	if (mkdir(path, 0777) == 0) {
+static int tau_fs_mkdir_one(const char *path, unsigned mode, tau_err *err) {
+	if (mkdir(path, (mode_t)(mode & 0777u)) == 0) {
 		return TAU_OK;
 	}
 	if (errno == EEXIST && tau_fs_is_dir(path)) {
@@ -97,7 +142,7 @@ static int tau_fs_mkdir_one(const char *path, tau_err *err) {
 	return TAU_ERR_IO;
 }
 
-int tau_fs_mkdir_p(const char *path, tau_err *err) {
+int tau_fs_mkdir_p_mode(const char *path, unsigned mode, tau_err *err) {
 	char *copy;
 	size_t len;
 	size_t i;
@@ -119,16 +164,20 @@ int tau_fs_mkdir_p(const char *path, tau_err *err) {
 			continue;
 		}
 		copy[i] = '\0';
-		rc = tau_fs_mkdir_one(copy, err);
+		rc = tau_fs_mkdir_one(copy, mode, err);
 		copy[i] = '/';
 		if (rc != TAU_OK) {
 			free(copy);
 			return rc;
 		}
 	}
-	rc = tau_fs_mkdir_one(copy, err);
+	rc = tau_fs_mkdir_one(copy, mode, err);
 	free(copy);
 	return rc;
+}
+
+int tau_fs_mkdir_p(const char *path, tau_err *err) {
+	return tau_fs_mkdir_p_mode(path, 0777u, err);
 }
 
 int tau_fs_remove_file(const char *path, tau_err *err) {

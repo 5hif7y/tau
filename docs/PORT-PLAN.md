@@ -2,8 +2,9 @@
 
 Fecha: 2026-10-23
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
-Estado: M2 en progreso (2026-10-23); M1 completado y adaptadores
-Anthropic/OpenAI listos. Siguiente: vtable/registro de proveedores y `--print`.
+Estado: M2 en progreso (2026-10-23); M1 completado, adaptadores
+Anthropic/OpenAI, vtable/registro de proveedores, auth `0600` y `--print`
+listos. Siguiente: `--mode json`, retries/backoff y fixtures de wire.
 
 Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
 entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
@@ -450,8 +451,10 @@ Progreso 2026-10-23:
   de ownership y nombres compatibles (`toolResult`, `toolUse`, etc.).
 - `src/ai/model.[ch]`: parser `provider/id[:thinking]`, niveles de thinking y
   catálogo embebido inicial (Anthropic/OpenAI) con `tau models list`.
-- `src/ai/auth.[ch]`: precedencia clave explícita > variable de entorno;
-  mapeo para Anthropic, OpenAI y proveedores comunes. Sin loguear secretos.
+- `src/ai/auth.[ch]`: precedencia clave explícita > `~/.pi/agent/auth.json` >
+  variable de entorno; lectura y escritura del archivo con directorio `0700` y
+  archivo `0600`, mapeo para Anthropic, OpenAI y proveedores comunes. Sin
+  loguear secretos.
 - `src/ai/faux.[ch]`: proveedor determinista con eventos start/text/tool/done
   y modo error, para tests del agente sin red.
 - `src/ai/anthropic.[ch]`: adaptador `anthropic-messages` síncrono con
@@ -460,16 +463,25 @@ Progreso 2026-10-23:
 - `src/ai/openai.[ch]`: adaptador `openai-completions` síncrono con
   `tau_sched`/`tau_http`/`tau_sse`: texto, reasoning, tool calls, usage,
   imágenes/tool results de request y errores HTTP.
+- `src/ai/provider.[ch]`: vtable con `stream(state, request, base_url, cb, ctx,
+  err)` y registro por API (`anthropic-messages`, `openai-completions`);
+  `tau_ai_provider_faux` construye el proveedor determinista.
+- `src/ai/auth.[ch]`: storage en `~/.pi/agent/auth.json`; lectura y escritura
+  por proveedor, y helpers de filesystem con modos privados.
+- `src/cli/main.c`: `--print` con `--model`, `--system`, `--max-tokens`,
+  `--api-key`, `--base-url` y `--faux-text`; salida de texto final, errores a
+  stderr y códigos 2 (uso) / 1 (proveedor/config).
+- Thinking request-side: Anthropic `budget_tokens` por nivel y OpenAI
+  `reasoning_effort` con `xhigh`/`max` mapeados a `high`.
 - Tests nuevos: `test_ai_types`, `test_model`, `test_auth`, `test_faux`,
-  `test_anthropic`, `test_openai` y `cli_models_list`; total 30 CTest en las
-  cuatro configuraciones.
+  `test_anthropic`, `test_openai`, `test_provider` y tests CLI de `models` y
+  `--print`; total 33 CTest.
 
 Pendiente M2:
 
-- Vtable/registro de proveedores.
+- `--mode json` mínimo (requiere eventos de sesión/agente).
 - Fixtures de wire adicionales y comparación de secuencias con `pi`.
-- Storage de auth en archivo con permisos `0600`.
-- `tau --print` real y `--mode json` mínimo.
+- Retries/backoff y manejo equivalente de errores HTTP.
 
 Aceptación: para cada fixture, la secuencia de `AssistantMessageEvent` coincide
 con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.

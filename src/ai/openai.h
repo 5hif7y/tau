@@ -18,6 +18,7 @@ typedef struct {
 	uint32_t max_tokens;
 	double temperature;
 	bool has_temperature;
+	const char *thinking_level;
 	tau_ai_event_cb on_event;
 	void *ctx;
 	uint32_t timeout_ms;

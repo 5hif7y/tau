@@ -179,12 +179,13 @@ En `docs/PORT-PLAN.md` quedó registrado:
 - Tests: `test_ai_types`, `test_model`, `test_auth`, `test_faux`,
   `test_anthropic`, `test_openai`, `cli_models_list`, `cli_models_unknown`.
 
-Pendiente de M2: vtable/registro de proveedores, storage de auth `0600` y
-`--print` real.
+Pendiente de M2 al cerrar este resumen: vtable/registro de proveedores, storage
+de auth `0600` y `--print` real. Esos tres puntos se completaron después; ver
+`RESUMEN-2.md`.
 
 ## 7. Tests
 
-30 tests CTest:
+30 tests CTest al cierre de este resumen:
 
 - M0: `test_err`, `test_str`, `test_buf`, `test_vec`, `test_map`, `test_arena`,
   `test_json`, `test_utf8`, `test_path`, `test_fs`, `test_proc`, `test_log`.
@@ -194,6 +195,9 @@ Pendiente de M2: vtable/registro de proveedores, storage de auth `0600` y
   `test_anthropic`, `test_openai`.
 - CLI: `cli_version`, `cli_help`, `cli_unknown`, `cli_models_list`,
   `cli_models_unknown`.
+
+El estado actual agrega `test_provider`, `cli_print_faux` y `cli_print_usage`;
+total 33 tests. Ver `RESUMEN-2.md`.
 
 Cobertura M1 destacada:
 
@@ -257,14 +261,15 @@ Resultados:
   (`feat: add AI types, model catalog, auth, and faux provider`).
 - Anthropic: commit `83cab9a`
   (`feat: add streaming Anthropic Messages adapter`).
-- OpenAI: commit de cierre de este tramo (ver `git log`).
+- OpenAI: commit `e32a159`
+  (`feat: add streaming OpenAI Completions adapter`).
 - Los directorios `build/`, `build-release/`, `build-clang/`, `build-san/`
   están ignorados por `.gitignore`.
 
 ## 11. Pendiente
 
-- **M2**: completar pi-ai fase 1: vtable de proveedor, fixtures de wire,
-  storage de auth `0600` y `tau --print` real.
+- **M2**: vtable, auth `0600` y `tau --print` ya completados; ver
+  `RESUMEN-2.md`. Quedan `--mode json`, retries/backoff y fixtures de wire.
 - Luego M3-M5 según `docs/PORT-PLAN.md` y `PLAN-1.md`.
 
 Para retomar: leer `PLAN-1.md` (acciones) y `AGENTS.md` (reglas). El plan de

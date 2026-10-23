@@ -27,3 +27,9 @@ set_tests_properties(cli_models_list PROPERTIES PASS_REGULAR_EXPRESSION "anthrop
 
 add_test(NAME cli_models_unknown COMMAND tau models nope)
 set_tests_properties(cli_models_unknown PROPERTIES WILL_FAIL TRUE)
+
+add_test(NAME cli_print_faux COMMAND tau --print hello --model faux/faux --faux-text "hello from faux")
+set_tests_properties(cli_print_faux PROPERTIES PASS_REGULAR_EXPRESSION "hello from faux")
+
+add_test(NAME cli_print_usage COMMAND tau --print)
+set_tests_properties(cli_print_usage PROPERTIES WILL_FAIL TRUE)
