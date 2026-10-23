@@ -922,7 +922,7 @@ static int run_loop(tau_agent *agent, size_t first_new, bool skip_initial_steeri
 	while (1) {
 		has_more = true;
 		while (has_more || pending.len != 0) {
-			const tau_ai_message *assistant;
+			const tau_ai_message *assistant = NULL;
 			const tau_ai_message *tool_results = NULL;
 			tau_vec prepared;
 			size_t assistant_index;
@@ -961,6 +961,13 @@ static int run_loop(tau_agent *agent, size_t first_new, bool skip_initial_steeri
 					}
 					if (update.thinking_level != NULL) {
 						rc = set_agent_thinking(agent, update.thinking_level, err);
+						if (rc != TAU_OK) {
+							tau_agent__free_messages(&pending);
+							return rc;
+						}
+					}
+					if (update.replace_tools) {
+						rc = tau_agent__set_tools(agent, update.tools, update.tool_len, err);
 						if (rc != TAU_OK) {
 							tau_agent__free_messages(&pending);
 							return rc;

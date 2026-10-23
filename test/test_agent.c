@@ -54,6 +54,8 @@ typedef struct {
 	char request_thinking[4][64];
 	int request_log_count;
 	const char *next_model;
+	tau_agent_tool next_tools[2];
+	size_t next_tool_len;
 } script_ctx;
 
 enum {
@@ -61,6 +63,7 @@ enum {
 	SCRIPT_TOOL_THEN_TEXT,
 	SCRIPT_MULTI_TOOL,
 	SCRIPT_PARALLEL_TOOLS,
+	SCRIPT_REPLACEMENT_TOOLS,
 	SCRIPT_ERROR,
 	SCRIPT_ERROR_EVENT_ONLY
 };
@@ -335,6 +338,21 @@ static int script_stream(void *userdata, const tau_ai_request *request, tau_ai_e
 			return rc;
 		}
 		message.stop_reason = TAU_AI_STOP_TOOL_USE;
+	} else if (script->mode == SCRIPT_REPLACEMENT_TOOLS && script->calls < 2) {
+		const char *name = script->calls == 0 ? "echo" : "echo2";
+		const char *text = script->calls == 0 ? "first" : "second";
+
+		{
+			char arguments[64];
+			(void)snprintf(arguments, sizeof(arguments), "{\"text\":\"%s\"}", text);
+			rc = add_tool_call(&message, script->calls == 0 ? "call_first" : "call_second",
+							   name, arguments, err);
+		}
+		if (rc != TAU_OK) {
+			tau_ai_message_free(&message);
+			return rc;
+		}
+		message.stop_reason = TAU_AI_STOP_TOOL_USE;
 	} else {
 		const char *text = script->calls == 0
 							   ? (script->first_text != NULL ? script->first_text : "reply")
@@ -483,6 +501,27 @@ static int prepare_next_turn_hook(tau_agent *agent, const tau_ai_message *assist
 	update->message_len = 1;
 	update->model = script->next_model;
 	update->thinking_level = "medium";
+	return TAU_OK;
+}
+
+static int prepare_next_tools_hook(tau_agent *agent, const tau_ai_message *assistant,
+								   const tau_ai_message *tool_results,
+								   size_t tool_result_len,
+								   tau_agent_next_turn_update *update, void *userdata,
+								   tau_err *err) {
+	script_ctx *script = (script_ctx *)userdata;
+
+	(void)agent;
+	(void)assistant;
+	(void)tool_results;
+	(void)tool_result_len;
+	(void)err;
+	script->prepare_next_count++;
+	if (script->prepare_next_count == 1) {
+		update->replace_tools = true;
+		update->tools = script->next_tools;
+		update->tool_len = script->next_tool_len;
+	}
 	return TAU_OK;
 }
 
@@ -943,6 +982,56 @@ static void test_prepare_next_turn_rejects_empty_model(void) {
 	tau_agent_free(agent);
 }
 
+static void test_prepare_next_turn_replaces_tools(void) {
+	script_ctx script;
+	tau_agent_tool tools[1];
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_REPLACEMENT_TOOLS;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+	script.next_tools[0] = (tau_agent_tool){
+		"echo2", "Echo text 2",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+	script.next_tool_len = 1;
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.prepare_next_turn = prepare_next_tools_hook;
+	config.prepare_next_turn_ctx = &script;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 3);
+	TAU_CHECK_INT_EQ(script.execute_count, 2);
+	TAU_CHECK_INT_EQ(script.prepare_next_count, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 6);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "echo:first");
+	TAU_CHECK_STR_EQ(messages[4].content[0].text, "echo:second");
+	TAU_CHECK_STR_EQ(messages[5].content[0].text, "done");
+	TAU_CHECK_INT_EQ(tau_agent_config_get(agent)->tool_len, 1);
+	TAU_CHECK_STR_EQ(tau_agent_config_get(agent)->tools[0].name, "echo2");
+	tau_agent_free(agent);
+}
+
 static void test_tool_failures_and_hooks(void) {
 	script_ctx script;
 	tau_agent_tool tools[2];
@@ -1155,6 +1244,7 @@ int main(void) {
 	test_prepare_request();
 	test_prepare_next_turn();
 	test_prepare_next_turn_rejects_empty_model();
+	test_prepare_next_turn_replaces_tools();
 	test_tool_failures_and_hooks();
 	test_abort_before_tool();
 	test_provider_error();

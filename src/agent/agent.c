@@ -129,24 +129,101 @@ void tau_agent__set_error(tau_agent *agent, const tau_err *err) {
 	}
 }
 
-static int build_declarations(tau_agent *agent, tau_err *err) {
+static void free_tools(tau_agent *agent) {
 	size_t i;
 
-	agent->declaration_len = agent->tool_len;
-	if (agent->tool_len == 0) {
-		agent->declarations = NULL;
+	if (agent->tool_storage != NULL) {
+		for (i = 0; i < agent->tool_len * 3; i++) {
+			free(agent->tool_storage[i]);
+		}
+	}
+	free(agent->tool_storage);
+	free(agent->tools);
+	free(agent->declarations);
+	agent->tool_storage = NULL;
+	agent->tools = NULL;
+	agent->declarations = NULL;
+	agent->tool_len = 0;
+	agent->declaration_len = 0;
+	agent->config.tools = NULL;
+	agent->config.tool_len = 0;
+}
+
+int tau_agent__set_tools(tau_agent *agent, const tau_agent_tool *tools, size_t tool_len,
+						 tau_err *err) {
+	tau_agent_tool *new_tools;
+	char **new_storage;
+	tau_ai_tool *new_declarations;
+	size_t i;
+
+	if (tool_len != 0 && tools == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "agent", "tools pointer is null");
+		return TAU_ERR_INVALID;
+	}
+	if (tool_len > SIZE_MAX / sizeof(*new_tools) || tool_len > SIZE_MAX / 3 ||
+		tool_len > SIZE_MAX / sizeof(*new_declarations)) {
+		tau_err_set(err, TAU_ERR_INVALID, "agent", "too many tools");
+		return TAU_ERR_INVALID;
+	}
+	for (i = 0; i < tool_len; i++) {
+		if (tools[i].name == NULL || tools[i].name[0] == '\0' ||
+			tools[i].execute == NULL) {
+			tau_err_set(err, TAU_ERR_INVALID, "agent",
+						"tool %zu requires a name and execute callback", i);
+			return TAU_ERR_INVALID;
+		}
+	}
+	if (tool_len == 0) {
+		free_tools(agent);
 		return TAU_OK;
 	}
-	agent->declarations = (tau_ai_tool *)calloc(agent->tool_len, sizeof(*agent->declarations));
-	if (agent->declarations == NULL) {
-		tau_err_set(err, TAU_ERR_NOMEM, "agent", "out of memory building tool declarations");
+
+	new_tools = (tau_agent_tool *)calloc(tool_len, sizeof(*new_tools));
+	new_storage = (char **)calloc(tool_len * 3, sizeof(*new_storage));
+	new_declarations = (tau_ai_tool *)calloc(tool_len, sizeof(*new_declarations));
+	if (new_tools == NULL || new_storage == NULL || new_declarations == NULL) {
+		free(new_tools);
+		free(new_storage);
+		free(new_declarations);
+		tau_err_set(err, TAU_ERR_NOMEM, "agent", "out of memory copying tools");
 		return TAU_ERR_NOMEM;
 	}
-	for (i = 0; i < agent->tool_len; i++) {
-		agent->declarations[i].name = agent->tools[i].name;
-		agent->declarations[i].description = agent->tools[i].description;
-		agent->declarations[i].parameters_json = agent->tools[i].parameters_json;
+	memcpy(new_tools, tools, tool_len * sizeof(*new_tools));
+	for (i = 0; i < tool_len; i++) {
+		char **storage = &new_storage[i * 3];
+
+		storage[0] = dup_cstr(tools[i].name, err);
+		storage[1] = dup_cstr(tools[i].description, err);
+		storage[2] = dup_cstr(tools[i].parameters_json, err);
+		if ((tools[i].name != NULL && storage[0] == NULL) ||
+			(tools[i].description != NULL && storage[1] == NULL) ||
+			(tools[i].parameters_json != NULL && storage[2] == NULL)) {
+			size_t j;
+
+			for (j = 0; j < tool_len * 3; j++) {
+				free(new_storage[j]);
+			}
+			free(new_storage);
+			free(new_tools);
+			free(new_declarations);
+			return TAU_ERR_NOMEM;
+		}
+		new_tools[i].name = storage[0];
+		new_tools[i].description = storage[1];
+		new_tools[i].parameters_json = storage[2];
+		new_declarations[i].name = storage[0];
+		new_declarations[i].description = storage[1];
+		new_declarations[i].parameters_json = storage[2];
 	}
+
+	free_tools(agent);
+	agent->tools = new_tools;
+	agent->tool_storage = new_storage;
+	agent->declarations = new_declarations;
+	agent->tool_len = tool_len;
+	agent->declaration_len = tool_len;
+	agent->config.tools = agent->tools;
+	agent->config.tool_len = tool_len;
 	return TAU_OK;
 }
 
@@ -210,43 +287,7 @@ tau_agent *tau_agent_new(const tau_agent_config *config, tau_err *err) {
 	agent->config.model = agent->model;
 	agent->config.system_prompt = agent->system_prompt;
 	agent->config.thinking_level = agent->thinking_level;
-	if (config->tool_len != 0) {
-		size_t tool_index;
-
-		agent->tools = (tau_agent_tool *)calloc(config->tool_len, sizeof(*agent->tools));
-		if (agent->tools == NULL) {
-			tau_err_set(err, TAU_ERR_NOMEM, "agent", "out of memory copying tools");
-			tau_agent_free(agent);
-			return NULL;
-		}
-		memcpy(agent->tools, config->tools, config->tool_len * sizeof(*agent->tools));
-		agent->tool_len = config->tool_len;
-		agent->tool_storage =
-			(char **)calloc(agent->tool_len * 3, sizeof(*agent->tool_storage));
-		if (agent->tool_storage == NULL) {
-			tau_err_set(err, TAU_ERR_NOMEM, "agent", "out of memory copying tool metadata");
-			tau_agent_free(agent);
-			return NULL;
-		}
-		for (tool_index = 0; tool_index < agent->tool_len; tool_index++) {
-			char **storage = &agent->tool_storage[tool_index * 3];
-
-			storage[0] = dup_cstr(config->tools[tool_index].name, err);
-			storage[1] = dup_cstr(config->tools[tool_index].description, err);
-			storage[2] = dup_cstr(config->tools[tool_index].parameters_json, err);
-			if ((config->tools[tool_index].name != NULL && storage[0] == NULL) ||
-				(config->tools[tool_index].description != NULL && storage[1] == NULL) ||
-				(config->tools[tool_index].parameters_json != NULL && storage[2] == NULL)) {
-				tau_agent_free(agent);
-				return NULL;
-			}
-			agent->tools[tool_index].name = storage[0];
-			agent->tools[tool_index].description = storage[1];
-			agent->tools[tool_index].parameters_json = storage[2];
-		}
-		agent->config.tools = agent->tools;
-	}
-	if (build_declarations(agent, err) != TAU_OK) {
+	if (tau_agent__set_tools(agent, config->tools, config->tool_len, err) != TAU_OK) {
 		tau_agent_free(agent);
 		return NULL;
 	}
@@ -261,8 +302,6 @@ tau_agent *tau_agent_new(const tau_agent_config *config, tau_err *err) {
 }
 
 void tau_agent_free(tau_agent *agent) {
-	size_t i;
-
 	if (agent == NULL) {
 		return;
 	}
@@ -274,14 +313,7 @@ void tau_agent_free(tau_agent *agent) {
 	free(agent->model);
 	free(agent->system_prompt);
 	free(agent->thinking_level);
-	if (agent->tool_storage != NULL) {
-		for (i = 0; i < agent->tool_len * 3; i++) {
-			free(agent->tool_storage[i]);
-		}
-	}
-	free(agent->tool_storage);
-	free(agent->tools);
-	free(agent->declarations);
+	free_tools(agent);
 	free(agent);
 }
 

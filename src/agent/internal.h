@@ -25,6 +25,8 @@ struct tau_agent {
 };
 
 tau_ai_message *tau_agent__push_message(tau_agent *agent, tau_ai_message *message, tau_err *err);
+int tau_agent__set_tools(tau_agent *agent, const tau_agent_tool *tools, size_t tool_len,
+						 tau_err *err);
 int tau_agent__loop(tau_agent *agent, const tau_ai_message *prompts, size_t prompt_len,
 					bool skip_initial_steering, tau_err *err);
 int tau_agent__take_queue(tau_agent *agent, tau_vec *queue, tau_agent_queue_mode mode,

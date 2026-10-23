@@ -18,14 +18,14 @@ Este bloque implementa la primera pasada de M3:
 - Scheduling secuencial y paralelo; el modo paralelo respeta el orden de
   eventos de `pi` y serializa los callbacks C síncronos.
 - Hooks `prepare_request` (por request) y `prepare_next_turn` (mensajes y
-  modelo/thinking persistentes).
+  modelo/thinking/tools persistentes).
 - Soporte de declaraciones de tools en `tau_ai_request` y copia profunda de
   mensajes para retenerlos fuera de los callbacks transitorios.
 - Tests deterministas con el proveedor `faux`.
 
-M3 no queda cerrado: el overlap real de callbacks, el reemplazo de contexto y
-tools, `convertToLlm`/`transformContext`, los tool results estructurados y la
-cancelación del request HTTP en vuelo quedan pendientes.
+M3 no queda cerrado: el overlap real de callbacks, el reemplazo del contexto de
+mensajes, `convertToLlm`/`transformContext`, los tool results estructurados y
+la cancelación del request HTTP en vuelo quedan pendientes.
 
 ## 2. Archivos
 
@@ -37,7 +37,7 @@ Nuevos:
 - `src/agent/loop.[ch]`: loop principal y continuación.
 - `src/agent/internal.h`: estado interno y funciones compartidas entre
   `agent.c` y `loop.c`.
-- `test/test_agent.c`: 237 checks del loop, herramientas, colas, hooks y abort.
+- `test/test_agent.c`: 248 checks del loop, herramientas, colas, hooks y abort.
 
 Modificados:
 
@@ -105,8 +105,8 @@ Se implementan:
 - `prepare_request` se invoca antes de cada request y puede ajustar modelo,
   mensajes, tools, system prompt, API key y sampling para ese request.
 - `prepare_next_turn` se invoca antes del siguiente turno, copia los mensajes
-  devueltos al transcript, reemplaza modelo/thinking de forma persistente y
-  emite los eventos; luego se hace el poll de steering si no había mensajes
+  devueltos al transcript, reemplaza modelo/thinking/tools de forma persistente
+  y emite los eventos; luego se hace el poll de steering si no había mensajes
   pendientes, como `pi`.
 - `stop_reason=length` sin ejecutar tools.
 - Errores del proveedor como mensaje assistant con `stop_reason=error`.
@@ -183,8 +183,8 @@ agente, porque esos punteros dejan de ser válidos al volver del callback.
 - `continue` con steering encolado.
 - Scheduling paralelo con orden de eventos `SSESEE` y results en orden de call.
 - `prepare_request` ajustando modelo, prompt, thinking y max tokens del request.
-- `prepare_next_turn` agregando un mensaje y reemplazando modelo/thinking antes
-  del siguiente turno, incluido el rechazo de un modelo vacío.
+- `prepare_next_turn` agregando un mensaje y reemplazando modelo/thinking/tools
+  antes del siguiente turno, incluido el rechazo de un modelo vacío.
 - Tool desconocida.
 - Argumentos que no son JSON válido.
 - Argumento requerido faltante.
@@ -216,7 +216,7 @@ ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
 ```
 
 Resultado: **36/36** en Debug GCC, Release GCC, Debug Clang y
-ASan/UBSan+LSan. `test_agent` reporta **237 checks**. Los tests usan solo
+ASan/UBSan+LSan. `test_agent` reporta **248 checks**. Los tests usan solo
 `127.0.0.1` y no acceden a red externa.
 
 ## 9. Pendientes y siguiente paso
@@ -225,8 +225,9 @@ Pendientes de M3:
 
 - Overlap real de ejecución de tools; el scheduling y orden de eventos ya son
   compatibles, pero los callbacks síncronos se serializan.
-- Reemplazo de contexto y tools entre turnos; `prepare_next_turn` ya reemplaza
-  modelo/thinking y agrega mensajes, mientras `prepare_request` es por request.
+- Reemplazo del contexto de mensajes entre turnos; `prepare_next_turn` ya
+  reemplaza modelo/thinking/tools y agrega mensajes, mientras `prepare_request`
+  es por request.
 - `convertToLlm`/`transformContext`.
 - Tool results estructurados e imágenes.
 - Cancelar el request HTTP en vuelo al abortar; hoy el abort se aplica cuando
@@ -234,5 +235,5 @@ Pendientes de M3:
 - Portar los escenarios restantes de `packages/agent/test/agent-loop.test.ts`
   que dependan de esos hooks.
 
-Siguiente paso recomendado: completar el reemplazo de contexto/tools y las
-transformaciones antes de iniciar M4 (`--mode json`, sesiones y coding core).
+Siguiente paso recomendado: completar el reemplazo del contexto de mensajes y
+las transformaciones antes de iniciar M4 (`--mode json`, sesiones y coding core).
