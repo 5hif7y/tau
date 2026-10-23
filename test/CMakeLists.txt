@@ -1,0 +1,17 @@
+file(GLOB tau_test_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.c)
+
+foreach(source ${tau_test_sources})
+	get_filename_component(test_name ${source} NAME_WE)
+	add_executable(${test_name} ${source})
+	target_link_libraries(${test_name} PRIVATE tau_core tau_warnings)
+	add_test(NAME ${test_name} COMMAND ${test_name})
+endforeach()
+
+add_test(NAME cli_version COMMAND tau --version)
+set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "tau ${PROJECT_VERSION}")
+
+add_test(NAME cli_help COMMAND tau --help)
+set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "Usage:")
+
+add_test(NAME cli_unknown COMMAND tau --does-not-exist)
+set_tests_properties(cli_unknown PROPERTIES WILL_FAIL TRUE)

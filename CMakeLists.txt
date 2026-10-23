@@ -1,0 +1,81 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(tau VERSION 0.1.0 LANGUAGES C)
+
+option(TAU_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(TAU_WERROR "Treat warnings as errors" ON)
+option(TAU_BUILD_TESTS "Build the test suite" ON)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+	set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+endif()
+
+if(TAU_SANITIZE)
+	add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -g)
+	add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(tau_warnings INTERFACE)
+target_compile_definitions(tau_warnings INTERFACE _POSIX_C_SOURCE=200809L)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(tau_warnings INTERFACE
+		-Wall
+		-Wextra
+		-Wpedantic
+		-Wshadow
+		-Wstrict-prototypes
+		-Wmissing-prototypes
+		-Wpointer-arith
+		-Wcast-qual
+		-Wwrite-strings
+	)
+	if(TAU_WERROR)
+		target_compile_options(tau_warnings INTERFACE -Werror)
+	endif()
+endif()
+
+add_library(tau_yyjson STATIC third_party/yyjson/yyjson.c)
+target_include_directories(tau_yyjson SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/yyjson)
+set_target_properties(tau_yyjson PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+add_library(tau_utf8proc STATIC third_party/utf8proc/utf8proc.c)
+target_include_directories(tau_utf8proc SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/utf8proc)
+set_target_properties(tau_utf8proc PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+add_library(tau_core STATIC
+	src/core/arena.c
+	src/core/buf.c
+	src/core/err.c
+	src/core/json.c
+	src/core/log.c
+	src/core/map.c
+	src/core/str.c
+	src/core/utf8.c
+	src/core/vec.c
+	src/platform/posix/fs.c
+	src/platform/posix/path.c
+	src/platform/posix/proc.c
+	src/platform/posix/time.c
+)
+target_include_directories(tau_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(tau_core PUBLIC tau_yyjson tau_utf8proc)
+target_link_libraries(tau_core PRIVATE tau_warnings)
+
+add_executable(tau src/cli/main.c)
+target_link_libraries(tau PRIVATE tau_core tau_warnings)
+target_compile_definitions(tau PRIVATE TAU_VERSION="${PROJECT_VERSION}")
+
+if(TAU_BUILD_TESTS)
+	enable_testing()
+	add_subdirectory(test)
+	add_custom_target(tau_test
+		COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
+		WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+		USES_TERMINAL
+	)
+endif()

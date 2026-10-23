@@ -1,0 +1,620 @@
+# Plan de port: pi (TypeScript) a tau (C99)
+
+Fecha: 2026-10-23
+Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
+Estado: M0 completado (2026-10-23); siguiente M1 - runtime de I/O.
+
+Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
+entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
+TUI interactiva (M6) y los proveedores auxiliares quedan diferidos hasta que el
+núcleo non-interactive tenga paridad verificada.
+
+## 1. Objetivo y criterios de éxito
+
+Construir `tau`, un binario nativo escrito en C99 que reproduzca el
+comportamiento observable de `pi`:
+
+1. Ejecuta el mismo agente (loop, herramientas, sesiones, compactación).
+2. Lee y escribe sesiones JSONL v3 compatibles con `pi`.
+3. Implementa el protocolo RPC JSONL de `pi` y el stream de eventos de
+   `--mode json`.
+4. Acepta la misma configuración de proyecto y usuario (`.pi/`, `~/.pi/agent/`).
+5. Habla los mismos protocolos de proveedor (Anthropic, OpenAI, Google, etc.).
+
+Criterio de éxito del MVP: un cliente RPC existente de `pi` puede apuntar a
+`tau` y completar una sesión de coding (prompt, tool calls, streaming,
+persistencia, resume) sin cambios en el cliente.
+
+Criterio de éxito de paridad completa: la suite diferencial descrita en la
+sección 9 pasa para todos los flujos cubiertos, salvo diferencias declaradas.
+
+## 2. Punto de partida (medido)
+
+`pi` es un monorepo TypeScript con 11 paquetes de runtime:
+
+| Paquete | Líneas `src` | Archivos `src` | Rol |
+|---|---:|---:|---|
+| `coding-agent` | 76.292 | 254 | CLI, sesiones, tools, extensiones, UI |
+| `ai` | 27.951 | 202 | Proveedores LLM, modelos, auth, streaming |
+| `durable` | 27.009 | 84 | Runtime durable de conversaciones/tareas |
+| `tui` | 19.644 | 46 | Terminal, renderer diferencial, componentes |
+| `chord` | 14.902 | 40 | Host de plugins, estado replicado, RPC |
+| `mcp` | 3.277 | 18 | Cliente MCP |
+| `codemode` | 3.037 | 17 | Sandbox QuickJS/WASI |
+| `agent` | 2.539 | 6 | Loop del agente |
+| `env` | 2.346 | 8 | Entorno de ejecución |
+| `telemetry` | 1.572 | 8 | Contratos de telemetría |
+| `evals` | 1.446 | 5 | Evaluaciones |
+
+Total `src`: 180.015 líneas. Incluyendo tests y scripts: 340.811 líneas
+TypeScript en 1.623 archivos, 695 archivos de test.
+
+Superficie funcional relevante:
+
+- 52 archivos de proveedor (incluye módulos compartidos) y 10 APIs de
+  streaming conocidas.
+- 33 comandos RPC y 22 tipos de evento de sesión en `json.md`.
+- Formato de sesión JSONL v3 con árbol `id`/`parentId`, migración v1/v2.
+- 7 herramientas integradas: `read`, `write`, `edit`, `bash`, `ls`, `grep`, `find`.
+- Extensiones TypeScript cargadas con `jiti`, más MCP y codemode.
+
+El puerto completo no es una reescritura lineal: `durable`, `chord`, `codemode`,
+`telemetry` y `evals` son proyectos independientes dentro del monorepo. El plan
+los separa para que el núcleo sea entregable.
+
+## 3. Definición de C99 en tau
+
+Target: **C99 + POSIX.1-2008**, compilado con:
+
+```sh
+cc -std=c99 -D_POSIX_C_SOURCE=200809L -pedantic -Wall -Wextra -Werror
+```
+
+Consecuencias:
+
+- C99 puro no tiene hilos, sockets, `poll`, `fork` ni `dlopen`. Esas APIs vienen
+  de POSIX y se aíslan en `src/platform/posix/`.
+- Sin genéricos, excepciones, `async/await` ni GC. Se usan uniones etiquetadas,
+  vtables explícitas, arena/allocators y máquinas de estado.
+- Sin `//` prohibido: C99 sí admite `//`. Se admite C99 completo, incluyendo
+  declaraciones mezcladas, `stdint.h`, `stdbool.h` y `snprintf`.
+- Windows queda fuera del target inicial. La capa `platform` existe desde M0
+  para no bloquear un port posterior a Win32.
+
+Windows no es un objetivo de M0-M6. Si se necesita antes, se implementa
+`src/platform/win32/` con `IOCP`/`WSA` y se mantiene el resto del código igual.
+
+## 4. Compatibilidad observable
+
+Se considera contrato público, y por tanto se replica:
+
+1. **Sesiones**: JSONL v3, header, entradas `message`, `model_change`,
+   `thinking_level_change`, `usage`, `compaction`, `branch_summary`, etc.
+   Migración de v1/v2 al cargar. Estructura de árbol y ramas.
+2. **RPC**: framing JSONL estricto por LF, `id` de correlación, 33 comandos,
+   respuestas y eventos de la sección 9. Errores con `success:false`.
+3. **JSON mode**: header de sesión primero, luego los mismos eventos.
+4. **CLI**: flags de `docs/cli.md` (`--print`, `--mode`, `--model`, `--provider`,
+   `--session*`, `--tools`, `--no-session`, etc.). `--help` no necesita ser
+   idéntico byte a byte, pero sí el comportamiento.
+5. **Configuración**: `~/.pi/agent/settings.json`, `.pi/settings.json`,
+   `AGENTS.md`/`CLAUDE.md`, skills, prompt templates, temas, `mcp.json`.
+6. **Wire de proveedores**: request/response equivalentes; los eventos
+   `AssistantMessageEvent` deben conservar tipo, orden y contenido.
+7. **Archivos en disco**: sesiones, auth, caché de modelos. Los nombres y
+   formatos no cambian.
+
+No se considera contrato:
+
+- La implementación interna de extensiones TS (ver sección 12).
+- El bundle de npm, `pi update`, instaladores y binarios standalone de Bun.
+- El HTML export en M0-M6 (se puede posponer).
+- Mensajes de error internos y logs de diagnóstico.
+
+## 5. Arquitectura
+
+### 5.1 Capas
+
+```
++---------------------------------------------------------------+
+| modes: interactive (TUI) | rpc | json | print                  |
++---------------------------------------------------------------+
+| coding: sessions, resources, compaction, tools, settings, trust|
++---------------------------------------------------------------+
+| agent: loop, tool scheduling, queues, events                   |
++---------------------------------------------------------------+
+| ai: models, auth, api adapters, images                        |
++---------------------------------------------------------------+
+| core: sched, http, sse, json, utf8, fs, proc, log, errors      |
++---------------------------------------------------------------+
+| platform: posix (poll, termios, pthread, fork/exec, signals)   |
++---------------------------------------------------------------+
+```
+
+Regla de dependencias: solo hacia abajo. `ai` no conoce `coding`; `coding` no
+implementa HTTP; `tui` no conoce sesiones.
+
+### 5.2 Layout del repositorio
+
+```
+tau/
+  CMakeLists.txt
+  Makefile                  # wrapper opcional
+  cmake/
+  docs/PORT-PLAN.md
+  include/tau/              # API pública (opcional en M5)
+  src/
+    core/
+      err.c err.h
+      str.c str.h
+      buf.c buf.h
+      vec.c vec.h
+      map.c map.h
+      arena.c arena.h
+      json.c json.h          # wrapper sobre yyjson
+      utf8.c utf8.h
+      path.c path.h
+      fs.c fs.h
+      proc.c proc.h
+      time.c time.h
+      log.c log.h
+      sched.c sched.h        # reactor: poll + timers + fd watchers
+      stream.c stream.h      # cola de eventos con backpressure
+      http.c http.h          # libcurl multi
+      sse.c sse.h
+      uuid.c uuid.h
+      sha256.c sha256.h      # para PKCE/device code
+      base64.c base64.h
+    ai/
+      types.c types.h
+      model.c model.h
+      catalog.c catalog.h
+      auth.c auth.h
+      api/
+        anthropic_messages.c
+        openai_completions.c
+        openai_responses.c
+        google_generative.c
+        google_vertex.c
+        azure_openai_responses.c
+        mistral_conversations.c
+        bedrock_converse.c
+        openai_codex_responses.c   # SSE primero; WS después
+      images.c images.h
+    agent/
+      agent.c agent.h
+      loop.c loop.h
+      tools.c tools.h
+      events.c events.h
+    coding/
+      messages.c messages.h
+      session.c session.h
+      session_store.c
+      system_prompt.c
+      resources.c
+      settings.c
+      trust.c
+      compaction.c
+      usage.c
+      tools/read.c write.c edit.c bash.c ls.c grep.c find.c truncate.c
+      tools/diff.c path_utils.c
+      modes/print.c
+      modes/json.c
+      modes/rpc.c
+      modes/interactive.c
+    tui/
+      terminal.c terminal.h
+      renderer.c renderer.h
+      screen_main.c screen_alt.c
+      keys.c
+      editor.c
+      components/*.c
+      markdown.c
+      theme.c
+      images.c
+    ext/
+      host.c host.h           # extensión fuera de proceso
+      mcp.c mcp.h
+    platform/
+      posix/*.c
+      win32/*.c               # fase posterior
+  test/
+    unit/
+    fixtures/                 # SSE, sesiones, terminal
+    differential/             # harness pi vs tau
+  third_party/
+```
+
+### 5.3 Modelo de ejecución
+
+No hay `async/await`. Se usa un reactor único con máquinas de estado:
+
+```c
+typedef struct tau_sched tau_sched;
+typedef struct tau_task  tau_task;
+
+typedef void (*tau_task_step)(tau_task *t, int ready_fd, int events);
+typedef void (*tau_task_done)(tau_task *t, tau_err *err, void *result);
+
+void tau_sched_post(tau_sched *s, tau_task *t);
+void tau_sched_cancel(tau_sched *s, tau_task *t);
+int  tau_sched_run(tau_sched *s);   /* corre hasta que no queden tareas */
+```
+
+- **HTTP**: `libcurl` en modo `CURLM` (multi). Cada request es una tarea que
+  avanza con `curl_multi_poll` y alimenta el parser SSE incremental.
+- **SSE**: parser que acepta chunks arbitrarios, CRLF, comentarios, `event:`,
+  `data:` multilínea y EOF sin línea final. Emite eventos tipados.
+- **Streams**: `tau_stream` es una cola acotada de eventos con un callback de
+  consumo. Si el consumidor no drena, el productor se suspende; nunca se
+  bloquea el reactor ni se pierde un evento.
+- **Herramientas**: `fork`/`exec` + pipes integrados como fds del reactor.
+  `bash` usa `/bin/bash -lc` (o el shell configurado en Windows).
+- **Trabajo CPU** (resize de imágenes, diff grande, highlight): pool de
+  `pthread` acotado, con `tau_sched_post` al terminar. POSIX threads, no C99.
+- **Cancelación**: `tau_cancel` usa un flag atómico de la capa `platform` (en
+  C99 sin `stdatomic.h`: `volatile sig_atomic_t` + mutex cuando hay hilos);
+  aborta `curl_multi`, cierra pipes de tools y notifica al loop. Se replica el
+  contrato de `AbortSignal`. El resultado se emite como `stopReason: "aborted"`.
+
+Orden de eventos: el loop del agente es el único que decide el orden. Los
+adaptadores de proveedor solo emiten eventos `AssistantMessageEvent`; el loop
+los reenvía y agrega `message_*`, `turn_*`, `agent_*`. Esto replica el diseño
+de `packages/agent/src/agent-loop.ts` y evita que cada modo reordene eventos.
+
+### 5.4 Memoria y errores
+
+- `arena` por request y por turno; todo lo que vive dentro de un request se
+  libera de una vez. Objetos que cruzan turnos usan allocator explícito.
+- Sin ownership implícito: cada función documenta quién libera. `tau_str` y
+  `tau_buf` son dueños de su buffer; las vistas son `(ptr,len)` sin ownership.
+- Errores como valor:
+
+```c
+typedef struct {
+    int         code;        /* TAU_OK, TAU_EIO, TAU_EJSON, TAU_EPROVIDER, ... */
+    const char *domain;
+    char        message[512];
+} tau_err;
+
+int tau_http_get(..., tau_err *err);
+```
+
+- Un fallo de proveedor nunca hace `abort()` ni sale del proceso: se convierte
+  en un `AssistantMessage` con `stopReason: "error"` y `errorMessage`, igual
+  que el contrato de `StreamFn` de `pi`.
+- `SIGPIPE` se ignora; errores de escritura se propagan.
+
+### 5.5 JSON
+
+`yyjson` (MIT, vendorizado) para lectura. Para escritura, M0-M3 usa el writer
+de `yyjson`; el writer propio llega en M4, porque el orden de campos y la
+omisión de `undefined` son observables en los fixtures de sesión. Reglas:
+
+- Números: preservar enteros como `int64`; floats con `%.17g` solo cuando el
+  origen es float. `pi` usa `JSON.stringify`, que produce el mínimo de dígitos;
+  el writer debe igualar eso para los campos de sesión.
+- Strings: escapar `"` `\` y controles; UTF-8 válido se emite tal cual.
+- Sin `any`: las estructuras son uniones etiquetadas + tabla de campos.
+
+## 6. Mapa de módulos
+
+### 6.1 Núcleo obligatorio (MVP)
+
+| pi | tau | Notas |
+|---|---|---|
+| `ai/src/types.ts` (915) | `ai/types.*` | Mensajes, contenido, usage, stop reasons |
+| `ai/src/models.ts` + `providers/*.models.ts` | `ai/model.*`, `ai/catalog.*` | Catálogo embebido + refresh remoto |
+| `ai/src/api/anthropic-messages.ts` (1.705) | `ai/api/anthropic_messages.c` | SSE, thinking, tools, cache |
+| `ai/src/api/openai-completions.ts` (1.754) | `ai/api/openai_completions.c` | Chat Completions compatible |
+| `ai/src/utils/event-stream.ts` | `core/stream.*` | Cola async con backpressure |
+| `ai/src/utils/retry.ts` | `core/retry.*` | Reintentos y clasificación de errores |
+| `agent/src/agent-loop.ts` (959) | `agent/loop.c` | Steering, follow-up, tool modes |
+| `agent/src/agent.ts` (623) | `agent/agent.c` | Estado y API |
+| `coding-agent/src/core/session-manager.ts` | `coding/session.c` | JSONL v3, árbol, ramas |
+| `coding-agent/src/core/messages.ts` | `coding/messages.c` | `AgentMessage` -> `Message` |
+| `coding-agent/src/core/system-prompt.ts` | `coding/system_prompt.c` | Secciones y parches |
+| `coding-agent/src/core/resource-loader.ts` | `coding/resources.c` | AGENTS/CLAUDE, skills, prompts, temas |
+| `coding-agent/src/core/tools/*` | `coding/tools/*` | 7 tools + truncado + diff |
+| `coding-agent/src/core/compaction/*` | `coding/compaction.c` | Resumen y umbrales |
+| `coding-agent/src/modes/print-mode.ts` | `coding/modes/print.c` | `--print` |
+| `coding-agent/src/modes/json-event.ts` | `coding/modes/json.c` | `--mode json` |
+| `coding-agent/src/modes/rpc/*` | `coding/modes/rpc.c` | JSONL bidireccional |
+| `tui/src/*` | `tui/*` | Fase M6 |
+
+### 6.2 Proveedores por fases
+
+| Fase | APIs |
+|---|---|
+| M2 | `anthropic-messages`, `openai-completions` |
+| M7a | `openai-responses`, `azure-openai-responses`, `google-generative-ai`, `google-vertex`, `mistral-conversations` |
+| M7b | `bedrock-converse-stream` (SigV4), `openai-codex-responses` (SSE y WS), `pi-messages` |
+| M7c | Clasificadores (`system-one`, `llama-cpp-classify`, `openai-decisions`) |
+
+Cada proveedor se implementa contra fixtures de SSE grabados. Un proveedor sin
+fixture no se marca como terminado.
+
+### 6.3 Auxiliares
+
+| Paquete | Decisión |
+|---|---|
+| `telemetry` | Puerto mínimo: spans y no-op adapter. Sin exportadores en MVP. |
+| `mcp` | M8: cliente stdio + HTTP streamable. |
+| `codemode` | M8 opcional: QuickJS embebido o sandbox externo. |
+| `chord` | Fuera de alcance; su RPC se solapa con el de `coding-agent`. |
+| `durable` | Fuera de alcance; solo si se implementa el modo servidor. |
+| `env` | Fuera de alcance; el sandbox de tools es del sistema operativo. |
+| `evals` | Fuera de alcance; se reemplaza por tests diferenciales. |
+
+## 7. Dependencias
+
+Política: mínimo de dependencias de sistema; lo demás vendorizado y fijado.
+
+| Necesidad | Elección | Modo |
+|---|---|---|
+| HTTP/TLS/proxy | `libcurl` | Sistema (versión mínima 8.x) |
+| JSON | `yyjson` | Vendorizado |
+| Unicode | `utf8proc` | Vendorizado |
+| SQLite (sesiones/telemetría opcional) | `sqlite3` amalgamation | Vendorizado (M8+) |
+| Imágenes (decode/resize) | `stb_image`, `stb_image_resize2` | Vendorizado |
+| Markdown | parser propio mínimo o `md4c` | Vendorizado (M6) |
+| YAML frontmatter | subconjunto propio | Propio |
+| Glob/ignore | implementación propia | Propio |
+| Diff | Myers propio (port de `edit-diff.ts`) | Propio |
+| Threads/red/terminal | POSIX | Sistema |
+| Tests | `test.h` propio + CTest | Propio |
+
+No se usa `libuv`, `glib`, `json-c` ni C++ en runtime. `libcurl` es la única
+dependencia dinámica obligatoria.
+
+## 8. Hitos
+
+Estimaciones gruesas para un desarrollador senior, sin contar revisión externa.
+El orden es deliberado: primero el contrato del agente, después la UI.
+
+### M0 - Esqueleto y CI (1-2 semanas) - COMPLETADO 2026-10-23
+
+Entregables:
+
+- CMake + `-std=c99 -pedantic -Werror`, build debug/release.
+- `tau --version`, `tau --help` mínimo.
+- `tau_err`, `tau_str`, `tau_buf`, `vec`, `map`, `arena`, `log`.
+- `yyjson` vendorizado + tests de roundtrip.
+- CTest, ASan/UBSan, CI Linux (gcc y clang).
+- `AGENTS.md` del repo con reglas de estilo y verificación.
+
+Aceptación: build limpio en gcc/clang, tests unitarios verdes, sin warnings.
+
+### M1 - Runtime de I/O (2-3 semanas)
+
+Entregables:
+
+- Reactor `poll` + timers + watchers de fd.
+- `tau_stream` con backpressure y cancelación.
+- HTTP sobre `libcurl` multi: GET/POST, headers, proxy, timeouts, streaming.
+- Parser SSE incremental con tests de chunking arbitrario.
+- `uuid`, `base64`, `sha256`, `utf8`, path y fs básicos.
+- Servidor HTTP local de test para fixtures.
+
+Aceptación: 100% de fixtures SSE parseados; cancelación a mitad de stream no
+filtra memoria (LSan); el reactor no hace busy-wait.
+
+### M2 - pi-ai fase 1 (4-6 semanas)
+
+Entregables:
+
+- Tipos de mensaje, contenido, usage, stop reasons.
+- Catálogo de modelos embebido + parser del catálogo remoto.
+- Adaptadores `anthropic-messages` y `openai-completions`: streaming, tools,
+  thinking, cache control, imágenes, errores y reintentos.
+- Auth por API key y variables de entorno; storage `0600`.
+- `tau models list`, resolución `provider/id:thinking`.
+- `tau --print` contra un proveedor real.
+
+Aceptación: para cada fixture, la secuencia de `AssistantMessageEvent` coincide
+con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
+
+### M3 - Agent core (3-4 semanas)
+
+Entregables:
+
+- `agent_loop`, `agent_loop_continue`, `Agent` con estado.
+- Modos `sequential`/`parallel` de tools, steering, follow-up, queue modes.
+- `beforeToolCall`/`afterToolCall`/`finishTurn`/`prepareNextTurn`.
+- Proveedor `faux` para tests deterministas.
+- Eventos `agent_*`, `turn_*`, `message_*`.
+
+Aceptación: los tests de `packages/agent/test` relevantes portados y verdes;
+orden de eventos idéntico al de `pi` en escenarios con colas y abortos.
+
+### M4 - Coding core (5-7 semanas)
+
+Entregables:
+
+- `AgentSession`, `SessionManager`, JSONL v3, ramas, fork/clone, migración.
+- Contexto: `AGENTS.md`/`CLAUDE.md`, skills, prompt templates, settings,
+  project trust.
+- Tools `read`, `write`, `edit`, `bash`, `ls`, `grep`, `find`, con truncado,
+  límites de bytes/líneas y diff unificado.
+- Compactación automática y manual, usage/costos, cache stats básicos.
+- Modos `text`/`print` y `json`.
+- `tau -c`, `--session`, `--session-id`, `--fork`, `--no-session`, `--tools`.
+
+Aceptación: sesión completa contra el proveedor `faux`; el JSONL emitido es
+equivalente al de `pi` tras normalizar IDs y timestamps; `pi` puede abrir una
+sesión escrita por `tau` y viceversa.
+
+### M5 - RPC y API C (3-4 semanas)
+
+Entregables:
+
+- `--mode rpc`: 33 comandos, respuestas, eventos, `extension_ui_*`.
+- Backpressure real en stdin/stdout.
+- API C estable (`include/tau/`) para SDK embebido.
+- Cliente de prueba en Python (provisto por `pi`) apuntando a `tau`.
+
+Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
+equivalente; cierre ordenado por EOF y señales.
+
+### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
+
+No forma parte del alcance inicial. Se retoma solo después de M5 y de validar
+paridad non-interactive.
+
+Entregables:
+
+- Terminal: raw mode, `termios`, `poll`, resize, bracketed paste, mouse.
+- Renderer diferencial main-screen y alt-screen; CSI 2026.
+- Componentes: texto, editor, markdown, loader, select, settings, imágenes.
+- Keybindings configurables, autocompletado, temas.
+- `interactive-mode`: chat, `/` commands, resume/fork, export HTML mínimo.
+
+Aceptación: los escenarios tmux de `.pi/skills/interactive-testing.md` pasan;
+snapshots de render diferencial estables en Linux y macOS.
+
+### M7 - Proveedores y auth restantes (4-6 semanas)
+
+- `openai-responses`, `azure`, `google`, `vertex`, `mistral`.
+- `bedrock` con SigV4; `codex` con SSE y WebSocket.
+- OAuth: PKCE, callback server, device code, refresh y storage.
+- Refresh del catálogo y `--list-models` con búsqueda difusa.
+
+Aceptación: un fixture por proveedor; smoke manual con credenciales reales
+documentado. Sin secretos en logs.
+
+### M8 - Extensiones, MCP y codemode (5-8 semanas)
+
+- Host de extensiones fuera de proceso con protocolo JSON-RPC documentado.
+- Carga de extensiones C (`dlopen`) como alternativa nativa.
+- Cliente MCP stdio y HTTP streamable; tools/resources expuestos al agente.
+- Codemode: QuickJS embebido con límites de CPU/memoria o proceso separado.
+
+Decisión pendiente: compatibilidad con extensiones TS. Ver sección 11.
+
+Aceptación: una extensión de ejemplo de `pi` se ejecuta sin cambios de lógica
+en el host externo; MCP conformance suite portada.
+
+### M9 - Plataformas y endurecimiento (3-4 semanas)
+
+- macOS (clang, `kqueue` opcional sobre `poll`).
+- Windows: capa Win32, paths, procesos, terminal.
+- Fuzzing continuo, ASan/UBSan/LSan, valgrind en tools.
+- Empaquetado: `make install`, binario estático donde sea posible.
+- Documentación de usuario y de migración.
+
+Aceptación: CI matriz Linux/macOS/Windows; cero leaks en la suite; fuzzers sin
+crashes en 24 h.
+
+### Resumen de esfuerzo
+
+| Alcance | Hitos | Estimación |
+|---|---|---|
+| MVP non-interactive (print/JSON/RPC) | M0-M5 | 18-26 semanas |
+| Paridad de CLI interactiva | M0-M6 | diferido |
+| Paridad funcional amplia | M0-M9 | 12-18 meses |
+
+Son estimaciones de orden de magnitud, no compromisos. La paridad de
+extensiones TS y de `durable`/`chord` puede duplicar el extremo alto.
+
+## 9. Verificación y paridad
+
+### 9.1 Unitarios
+
+- Un test por módulo, con CTest. Nombres `test_<modulo>_<caso>`.
+- Cobertura objetivo: 80% en `core`, `ai`, `agent`; 70% en `coding`.
+- Todo bug corregido agrega un test de regresión con referencia al issue.
+
+### 9.2 Fixtures grabados
+
+- SSE por proveedor: request esperado, chunks crudos, eventos esperados.
+- Sesiones: reutilizar `packages/coding-agent/test/fixtures/*.jsonl`.
+- Terminal: secuencias de entrada y frames esperados.
+- Cada fixture lleva procedencia (commit de `pi`), licencia MIT y hash.
+
+### 9.3 Diferencial pi vs tau
+
+Harness que ejecuta el mismo escenario contra ambos binarios con el proveedor
+`faux` y compara:
+
+1. Secuencia de eventos RPC (parseada, no bytes).
+2. Árbol de sesión resultante (normalizando IDs, timestamps y paths).
+3. Tools ejecutadas, argumentos y resultados.
+4. Exit codes y stderr (solo clases de error).
+
+El harness vive en `test/differential/` y corre en CI para escenarios
+deterministas. Los escenarios con red se marcan `manual`.
+
+### 9.4 Fuzzing
+
+- `libFuzzer` + ASan: JSON, SSE, frontmatter YAML, parser de keys, UTF-8,
+  diff, markdown.
+- Corpus inicial: fixtures y salidas reales anonimizadas.
+
+### 9.5 TUI
+
+- Tests de terminal con PTY y tmux, siguiendo
+  `.pi/skills/interactive-testing.md`.
+- Snapshots de frames por componente y por escenario.
+- Matriz: Linux x86_64, macOS arm64, terminales `xterm-256color` y `screen`.
+
+### 9.6 Seguridad
+
+- `bash` sin interpolación de strings: `execve` con argv.
+- Paths resueltos y normalizados; comportamiento de symlinks documentado.
+- Credenciales `0600`, nunca en logs ni en mensajes de error.
+- Fuzzing de parsers y revisión de límites de tamaño (sesión, tool output,
+  imágenes).
+
+## 10. Riesgos
+
+| Riesgo | Impacto | Mitigación |
+|---|---|---|
+| Paridad sutil de eventos/colas | Alto | Diferencial desde M3, no al final |
+| Explosión de máquinas de estado | Alto | Reactor único + tareas explícitas; prohibir callbacks anidados sin test |
+| Drift de APIs de proveedor | Medio | Fixtures versionados + refresh mensual desde `pi` |
+| Unicode/ancho de terminal | Medio | `utf8proc` + tabla `wcwidth` propia + tests |
+| Renderer diferencial | Alto | Port fiel + snapshots; no rediseñar en M6 |
+| Extensiones TS incompatibles | Alto | Decisión temprana en M3; contrato externo documentado |
+| Windows | Medio | Capa `platform` desde M0; no mezclar `#ifdef` en lógica |
+| Scope creep (`durable`, `chord`) | Alto | Fuera de alcance por defecto; requieren decisión explícita |
+| Presión de licencias | Bajo | Inventario `third_party/LICENSES.md` |
+
+## 11. Decisiones abiertas
+
+1. **Extensiones**: ¿host fuera de proceso con JSON-RPC (recomendado), QuickJS
+   embebido, o ABI C? Afecta M8 y la compatibilidad con el ecosistema `pi`.
+2. **Plataformas**: ¿Linux primero y Windows solo si se pide? Propuesta: sí.
+3. **Dependencias**: ¿`libcurl` de sistema o vendorizado? Propuesta: sistema,
+   con versión mínima y fallback estático en releases.
+4. **Auxiliares**: ¿`durable` y `chord` entran algún día? Propuesta: no, salvo
+   que aparezca un caso de uso concreto.
+5. **Compatibilidad de bytes**: ¿se exige JSONL byte a byte o solo semántica?
+   Propuesta: semántica para RPC/eventos; byte a byte para sesiones cuando sea
+   posible.
+6. **Nombre del binario**: `tau` o `pi` con `PATH` alternativo. Propuesta:
+   `tau` para evitar colisiones; alias opcional.
+
+## 12. Fuera de alcance (inicial)
+
+- Ejecutar extensiones TypeScript dentro del proceso con `jiti`.
+- Bundles de npm, `pi update`, instaladores curl/powershell, binarios Bun.
+- `durable` (conversaciones/tareas durables), `chord` (estado replicado),
+  `env` (sandbox), `evals`, `telemetry` más allá de un adapter no-op.
+- Export HTML completo y compartir sesiones.
+- Proveedores/clasificadores sin fixture.
+- Paridad de mensajes de error y logs.
+
+## 13. Arranque de M0
+
+Checklist concreta:
+
+1. `CMakeLists.txt` con targets `tau`, `tau_core`, `tau_test`; flags estrictos.
+2. `src/core/{err,str,buf,vec,map,arena,log}.c` + tests.
+3. Vendorizar `yyjson` y `utf8proc` con hashes y licencias.
+4. `src/core/json.*` con roundtrip y límites de profundidad/tamaño.
+5. `src/platform/posix/` con clock, fs, path, proc.
+6. `test/unit` + CTest; CI Linux gcc/clang con ASan/UBSan.
+7. `tau --version` y `--help`; `AGENTS.md` con reglas del repo.
+
+Al cerrar M0 se actualiza este documento con lo aprendido y se ajustan las
+estimaciones de M1-M2.
