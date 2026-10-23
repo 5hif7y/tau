@@ -50,6 +50,10 @@ typedef struct {
 	char last_system[64];
 	char last_thinking[64];
 	uint32_t last_max_tokens;
+	char request_models[4][64];
+	char request_thinking[4][64];
+	int request_log_count;
+	const char *next_model;
 } script_ctx;
 
 enum {
@@ -255,6 +259,13 @@ static int script_stream(void *userdata, const tau_ai_request *request, tau_ai_e
 		copy_str(script->last_thinking, sizeof(script->last_thinking),
 				 request->thinking_level);
 		script->last_max_tokens = request->max_tokens;
+		if (script->request_log_count < 4) {
+			copy_str(script->request_models[script->request_log_count],
+					 sizeof(script->request_models[0]), request->model);
+			copy_str(script->request_thinking[script->request_log_count],
+					 sizeof(script->request_thinking[0]), request->thinking_level);
+			script->request_log_count++;
+		}
 	}
 	tau_ai_message_init(&message, TAU_AI_ROLE_ASSISTANT, 0);
 	rc = tau_ai_message_set_meta(&message, "script", "script-model", err);
@@ -470,6 +481,8 @@ static int prepare_next_turn_hook(tau_agent *agent, const tau_ai_message *assist
 	(void)tool_results;
 	update->messages = &script->next_message;
 	update->message_len = 1;
+	update->model = script->next_model;
+	update->thinking_level = "medium";
 	return TAU_OK;
 }
 
@@ -858,6 +871,7 @@ static void test_prepare_next_turn(void) {
 		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
+	config.thinking_level = "low";
 	config.tools = tools;
 	config.tool_len = 1;
 	config.stream = script_stream;
@@ -866,6 +880,7 @@ static void test_prepare_next_turn(void) {
 	config.event_ctx = &rec;
 	config.prepare_next_turn = prepare_next_turn_hook;
 	config.prepare_next_turn_ctx = &script;
+	script.next_model = "next-model";
 	init_message(&script.next_message, TAU_AI_ROLE_USER, "prepared");
 	agent = tau_agent_new(&config, &err);
 	TAU_CHECK(agent != NULL);
@@ -873,6 +888,11 @@ static void test_prepare_next_turn(void) {
 	TAU_CHECK_INT_EQ(script.prepare_next_count, 1);
 	TAU_CHECK_INT_EQ(script.next_tool_results, 1);
 	TAU_CHECK_INT_EQ(script.next_stop, TAU_AI_STOP_TOOL_USE);
+	TAU_CHECK_INT_EQ(script.request_log_count, 2);
+	TAU_CHECK_STR_EQ(script.request_models[0], "script-model");
+	TAU_CHECK_STR_EQ(script.request_models[1], "next-model");
+	TAU_CHECK_STR_EQ(script.request_thinking[0], "low");
+	TAU_CHECK_STR_EQ(script.request_thinking[1], "medium");
 	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 5);
 	messages = tau_agent_messages(agent);
 	TAU_CHECK_INT_EQ(messages[3].role, TAU_AI_ROLE_USER);
@@ -883,6 +903,43 @@ static void test_prepare_next_turn(void) {
 	TAU_CHECK_INT_EQ(rec.turn_end_count, 2);
 	TAU_CHECK_INT_EQ(rec.last_stop, TAU_AI_STOP_STOP);
 	tau_ai_message_free(&script.next_message);
+	tau_agent_free(agent);
+}
+
+static void test_prepare_next_turn_rejects_empty_model(void) {
+	script_ctx script;
+	tau_agent_tool tools[1];
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TOOL_THEN_TEXT;
+	script.second_text = "done";
+	script.next_model = "";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.prepare_next_turn = prepare_next_turn_hook;
+	config.prepare_next_turn_ctx = &script;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_ERR_INVALID);
+	TAU_CHECK_INT_EQ(script.calls, 1);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 3);
+	TAU_CHECK_INT_EQ(tau_agent_is_streaming(agent), false);
 	tau_agent_free(agent);
 }
 
@@ -1097,6 +1154,7 @@ int main(void) {
 	test_parallel_tool_events();
 	test_prepare_request();
 	test_prepare_next_turn();
+	test_prepare_next_turn_rejects_empty_model();
 	test_tool_failures_and_hooks();
 	test_abort_before_tool();
 	test_provider_error();

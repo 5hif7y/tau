@@ -507,7 +507,7 @@ con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
 
 Estado 2026-10-23: primera pasada implementada y verificada; M3 no está
 cerrado. La suite completa pasa 36/36 en Debug GCC, Release GCC, Debug Clang
-y ASan/UBSan+LSan; `test_agent` ejecuta 227 checks.
+y ASan/UBSan+LSan; `test_agent` ejecuta 237 checks.
 
 Implementado:
 
@@ -528,8 +528,9 @@ Implementado:
   agregar los mensajes en orden de call. Los callbacks síncronos se ejecutan
   serialmente, sin hilos.
 - Hooks `beforeToolCall` (block/terminate), `afterToolCall` (override),
-  `prepareRequest` (request actual), `prepareNextTurn` (mensajes) y
-  `finishTurn` (`default`/`continue`/`end`), incluido en errores de proveedor.
+  `prepareRequest` (request actual), `prepareNextTurn` (mensajes y
+  modelo/thinking persistentes) y `finishTurn` (`default`/`continue`/`end`),
+  incluido en errores de proveedor.
 - Abort antes/después de cada tool y al finalizar el stream; no cancela un
   request HTTP en vuelo.
 - Tool results de texto con `is_error`, `duration_ms` y `details_json`
@@ -545,9 +546,8 @@ Pendiente para cerrar M3:
 
 - Overlap real de ejecución de tools. El scheduling paralelo ya sigue el orden
   de eventos de `pi`, pero los callbacks C síncronos se ejecutan uno por uno.
-- Reemplazo persistente de contexto/modelo/thinking/tools entre turnos.
-  `prepareRequest` ajusta el request actual y `prepareNextTurn` solo agrega
-  mensajes.
+- Reemplazo de contexto y tools entre turnos. `prepareNextTurn` ya reemplaza
+  modelo/thinking y agrega mensajes; `prepareRequest` ajusta el request actual.
 - `convertToLlm`/`transformContext`.
 - Tool results con contenido estructurado o imágenes y `details` serializados.
 - Cancelación del request HTTP en vuelo al abortar.

@@ -11,9 +11,10 @@ fixtures, and `tau --print` are implemented. The M3 first pass adds the opaque
 `Agent`, its loop, tool scheduling, steering/follow-up queues, hooks, and
 agent/turn/message events. `TAU_AGENT_TOOL_PARALLEL` follows pi's scheduling and
 event order while serializing the synchronous C callbacks. `prepare_request`
-and messages-only `prepare_next_turn` hooks are available. Remaining M3 work:
-true callback overlap, persistent context/model/tool replacement, context
-transforms, structured/image tool results, and in-flight request cancellation.
+and `prepare_next_turn` hooks are available; the latter can append messages and
+replace the model/thinking level for subsequent turns. Remaining M3 work: true
+callback overlap, context/tool replacement, context transforms,
+structured/image tool results, and in-flight request cancellation.
 `--mode json` (moved to M4), sessions, and RPC are still in progress.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
@@ -87,5 +88,5 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
 ## Current verification
 
 36 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
-Clang ASan/UBSan+LSan. `test_agent` runs 227 checks. Tests use only local
+Clang ASan/UBSan+LSan. `test_agent` runs 237 checks. Tests use only local
 `127.0.0.1` servers and never contact external networks.

@@ -16,6 +16,62 @@ typedef struct {
 	bool ended;
 } stream_capture;
 
+static char *copy_cstr(const char *text, tau_err *err) {
+	size_t len;
+	char *copy;
+
+	if (text == NULL) {
+		return NULL;
+	}
+	len = strlen(text);
+	copy = (char *)malloc(len + 1);
+	if (copy == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "agent", "out of memory updating config");
+		return NULL;
+	}
+	memcpy(copy, text, len + 1);
+	return copy;
+}
+
+static int set_agent_model(tau_agent *agent, const char *model, tau_err *err) {
+	char *copy;
+
+	if (model == NULL || model[0] == '\0') {
+		tau_err_set(err, TAU_ERR_INVALID, "agent", "model must not be empty");
+		return TAU_ERR_INVALID;
+	}
+	if (agent->model != NULL && strcmp(agent->model, model) == 0) {
+		return TAU_OK;
+	}
+	copy = copy_cstr(model, err);
+	if (copy == NULL) {
+		return TAU_ERR_NOMEM;
+	}
+	free(agent->model);
+	agent->model = copy;
+	agent->config.model = copy;
+	return TAU_OK;
+}
+
+static int set_agent_thinking(tau_agent *agent, const char *level, tau_err *err) {
+	char *copy;
+
+	if (level == NULL) {
+		return TAU_OK;
+	}
+	if (agent->thinking_level != NULL && strcmp(agent->thinking_level, level) == 0) {
+		return TAU_OK;
+	}
+	copy = copy_cstr(level, err);
+	if (copy == NULL) {
+		return TAU_ERR_NOMEM;
+	}
+	free(agent->thinking_level);
+	agent->thinking_level = copy;
+	agent->config.thinking_level = copy;
+	return TAU_OK;
+}
+
 static yyjson_doc *read_json(const char *data, size_t len) {
 	union {
 		const char *readonly;
@@ -895,6 +951,20 @@ static int run_loop(tau_agent *agent, size_t first_new, bool skip_initial_steeri
 					if (rc != TAU_OK) {
 						tau_agent__free_messages(&pending);
 						return rc;
+					}
+					if (update.model != NULL) {
+						rc = set_agent_model(agent, update.model, err);
+						if (rc != TAU_OK) {
+							tau_agent__free_messages(&pending);
+							return rc;
+						}
+					}
+					if (update.thinking_level != NULL) {
+						rc = set_agent_thinking(agent, update.thinking_level, err);
+						if (rc != TAU_OK) {
+							tau_agent__free_messages(&pending);
+							return rc;
+						}
 					}
 					if (update.message_len != 0) {
 						if (update.messages == NULL) {

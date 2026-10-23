@@ -76,10 +76,16 @@ typedef tau_agent_turn_action (*tau_agent_finish_turn_fn)(
 	tau_agent *agent, const tau_ai_message *assistant, const tau_ai_message *tool_results,
 	size_t tool_result_len, void *userdata);
 
-/* Additional messages to append before the next turn starts. */
+/*
+ * Replacement state for the next turn. NULL fields keep the current value.
+ * A non-NULL model must not be empty. For thinking_level, "" or "off" disables
+ * thinking. Messages to append are copied into the transcript.
+ */
 typedef struct {
 	const tau_ai_message *messages;
 	size_t message_len;
+	const char *model;
+	const char *thinking_level;
 } tau_agent_next_turn_update;
 
 /*
@@ -93,7 +99,8 @@ typedef int (*tau_agent_prepare_request_fn)(tau_agent *agent, tau_ai_request *re
 /*
  * Called after a completed turn when another turn will run. Messages in the
  * update are copied into the transcript and emitted with normal lifecycle
- * events. Pointers are borrowed only for the duration of the callback.
+ * events; model and thinking updates persist for subsequent requests. Pointers
+ * are borrowed only for the duration of the callback.
  */
 typedef int (*tau_agent_prepare_next_turn_fn)(
 	tau_agent *agent, const tau_ai_message *assistant, const tau_ai_message *tool_results,

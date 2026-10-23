@@ -4,8 +4,8 @@ Fecha: 2026-10-23
 Estado: M2 completado. M3 (agent core) tiene una primera pasada implementada y
 verificada: tipos, `Agent`, loop, steering/follow-up, hooks, eventos,
 scheduling paralelo con callbacks síncronos serializados, `prepare_request` y
-`prepare_next_turn` (solo mensajes). Siguiente: cerrar los pendientes de M3
-(overlap real de tools, reemplazo persistente de contexto/modelo/tools,
+`prepare_next_turn` (mensajes y modelo/thinking). Siguiente: cerrar los
+pendientes de M3 (overlap real de tools, reemplazo de contexto/tools,
 transformaciones de contexto, tool results estructurados y cancelación de
 requests en vuelo) o iniciar M4. Este documento es el plan operativo para
 retomar el trabajo después de una compactación de contexto.
@@ -65,7 +65,7 @@ proveedores.
   accessors y helpers de tool result.
 - `src/agent/loop.[ch]`: streaming del proveedor, tool calls, steering,
   follow-up, `beforeToolCall`/`afterToolCall`/`finishTurn`, `prepareRequest`,
-  `prepareNextTurn` (mensajes), errores y abort.
+  `prepareNextTurn` (mensajes/modelo/thinking), errores y abort.
 - Scheduling paralelo de tools con el orden de eventos de `pi`
   (`SSESEE` en el caso de test); los callbacks C síncronos se ejecutan uno por
   uno.
@@ -83,9 +83,9 @@ proveedores.
 - Overlap real de callbacks de tools; `TAU_AGENT_TOOL_PARALLEL` ya respeta el
   scheduling y orden de eventos de `pi`, pero los callbacks síncronos se
   ejecutan serialmente.
-- Reemplazo persistente de contexto, modelo, thinking y tools entre turnos.
-  `prepare_request` ajusta el request actual y `prepare_next_turn` solo agrega
-  mensajes.
+- Reemplazo persistente de contexto y tools entre turnos. `prepare_next_turn`
+  ya reemplaza modelo/thinking y agrega mensajes; `prepare_request` ajusta el
+  request actual.
 - `convertToLlm`/`transformContext`.
 - Tool results con imágenes/estructurados; por ahora el resultado es texto más
   `details_json` (no enviado al proveedor).
@@ -257,22 +257,23 @@ Progreso 2026-10-23:
   agregar los mensajes en orden. La capacidad del transcript se reserva para
   evitar invalidar el assistant al agregar results.
 - `prepare_request` ajusta provider/model/messages/tools/prompt/keys/sampling
-  por request. `prepare_next_turn` agrega mensajes copiados antes del siguiente
-  turno y permite que el poll de steering ocurra después del hook, como `pi`.
+  por request. `prepare_next_turn` agrega mensajes copiados y reemplaza
+  modelo/thinking de forma persistente antes del siguiente turno; el poll de
+  steering ocurre después del hook, como `pi`.
 - `finishTurn` con `default`/`continue`/`end`, incluido en errores de
   proveedor; abort se evalúa antes y después de cada tool.
 - Tool results de texto con `is_error`, `duration_ms` y `details_json`
   retenido en el result (no se serializa al proveedor).
 - `tau_agent_loop_continue` rechaza transcript vacío, solo-system y último
   mensaje assistant, con los mismos casos que `pi`.
-- 227 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
+- 237 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
 
 Pendientes para cerrar M3:
 
 - Overlap real de ejecución de tools; el scheduling paralelo ya es compatible,
   pero los callbacks C síncronos no pueden solaparse sin una API asíncrona.
-- Reemplazo persistente de contexto/modelo/thinking/tools entre turnos.
-  `prepare_request` es por request y `prepare_next_turn` solo agrega mensajes.
+- Reemplazo de contexto y tools entre turnos; `prepare_request` es por request
+  y `prepare_next_turn` ya reemplaza modelo/thinking y agrega mensajes.
 - `convertToLlm`/`transformContext`.
 - Tool results con contenido estructurado/imágenes y `details` serializados.
 - Cancelación del request HTTP en vuelo cuando se aborta; hoy el abort se
@@ -352,7 +353,7 @@ Criterios de cierre:
 19. [x] Actualizar `docs/PORT-PLAN.md` (M3 primera pasada), `README.md` y
     `RESUMEN-5.md`.
 20. [x] Implementar scheduling paralelo (event order de `pi`) y hooks
-    `prepare_request`/`prepare_next_turn` (mensajes).
-21. [ ] Cerrar los pendientes de M3: overlap real de tools, reemplazo
-    persistente de contexto/modelo/tools, context transforms, tool results
-    estructurados y cancelación de requests en vuelo.
+    `prepare_request`/`prepare_next_turn` (mensajes y modelo/thinking).
+21. [ ] Cerrar los pendientes de M3: overlap real de tools, reemplazo de
+    contexto/tools, context transforms, tool results estructurados y
+    cancelación de requests en vuelo.
