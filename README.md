@@ -5,15 +5,16 @@ Port of [pi](https://github.com/earendil-works/pi) to C99.
 Status: M2 in progress. The I/O runtime (reactor, streams, HTTP, SSE), core
 crypto/encoding helpers, the AI foundation (normalized message/types, model
 catalog, API-key resolution, and a deterministic `faux` provider), and the
-streaming Anthropic adapter are implemented. `tau models list` is available.
-OpenAI, `--print`, the agent, sessions, and RPC are still in progress.
+streaming Anthropic and OpenAI adapters are implemented. `tau models list` is
+available. The provider registry, auth-file storage, `--print`, the agent,
+sessions, and RPC are still in progress.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
 
 - Port plan: [docs/PORT-PLAN.md](docs/PORT-PLAN.md)
 - Immediate action plan: [PLAN-1.md](PLAN-1.md)
-- Work summary: [RESUMEN-1.md](RESUMEN-1.md)
+- Work summaries: [RESUMEN-1.md](RESUMEN-1.md), [RESUMEN-2.md](RESUMEN-2.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3, RPC/JSON event protocol, CLI behavior
 
@@ -48,7 +49,7 @@ Requirements:
   SHA-256, base64, and UUID.
 - `src/ai/` — normalized AI messages/content/events, model catalog and parser,
   API-key resolution, the deterministic `faux` provider, and the streaming
-  Anthropic Messages adapter.
+  Anthropic Messages and OpenAI Chat Completions adapters.
 - `src/platform/posix/` — time, filesystem, paths, process queries, and random
   bytes.
 - `src/cli/` — CLI entry point and `tau models list`.
@@ -58,6 +59,6 @@ Requirements:
 
 ## Current verification
 
-29 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+30 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 Clang ASan/UBSan+LSan. Tests use only local `127.0.0.1` servers and never
 contact external networks.

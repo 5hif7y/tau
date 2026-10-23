@@ -2,14 +2,17 @@
 
 Fecha: 2026-10-23
 Estado: M2 en progreso. M1 completado; la base de pi-ai (tipos, catálogo,
-auth y faux) y el adaptador Anthropic ya están implementados. Este documento es el plan operativo para
-retomar el trabajo después de una compactación de contexto.
+auth y faux) y los adaptadores Anthropic y OpenAI ya están implementados. Este
+documento es el plan operativo para retomar el trabajo después de una
+compactación de contexto.
 
 Documentos relacionados:
 
 - `AGENTS.md`: reglas del repositorio.
 - `docs/PORT-PLAN.md`: plan completo del port (M0-M9).
-- `RESUMEN-1.md`: resumen de lo hecho hasta ahora.
+- `RESUMEN-1.md`: resumen de M0-M2, actualizado con OpenAI.
+- `RESUMEN-2.md`: resumen del adaptador OpenAI y cierre de la verificación de
+  M2.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -26,7 +29,7 @@ La compatibilidad objetivo es el comportamiento observable de `pi`: sesiones
 JSONL v3, eventos de sesión, comandos RPC, CLI, configuración `.pi/` y wire de
 proveedores.
 
-## 2. Estado actual (M1 + base M2)
+## 2. Estado actual (M1 + M2 parcial)
 
 ### Implementado y verificado
 
@@ -35,8 +38,10 @@ proveedores.
   `utf8`, `sched`, `stream`, `http`, `sse`, `base64`, `sha256`, `uuid`.
 - `src/platform/posix/`: time, fs, path, proc, random.
 - `src/ai/`: `types`, `model` (parser `provider/id[:thinking]` + catálogo),
-  `auth` (clave explícita/env), `faux` (proveedor determinista) y `anthropic`
-  (streaming HTTP/SSE con texto, thinking, tool calls y errores HTTP).
+  `auth` (clave explícita/env), `faux` (proveedor determinista), `anthropic`
+  (streaming HTTP/SSE con texto, thinking, tool calls y errores HTTP) y
+  `openai` (streaming Chat Completions con texto, reasoning, tool calls,
+  imágenes, usage y errores HTTP).
 - Reactor `poll` con timers, fd watchers, posts, cancelación y stop.
 - `libcurl` multi integrado al reactor; GET/POST, headers, body, proxy,
   timeouts, redirects, streaming y cancelación.
@@ -44,13 +49,13 @@ proveedores.
 - Servidor HTTP local de test con respuestas chunked.
 - `src/cli/main.c`: `--version`, `--help` y `models list`.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 29 tests CTest (24 unitarios + 5 CLI), verdes en Debug/Release GCC,
+- 30 tests CTest (25 unitarios + 5 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
 ### No implementado
 
-- Vtable de proveedor y adaptador OpenAI.
+- Vtable/registro de proveedores.
 - Storage de auth en archivo `0600`.
 - `--print` real y `--mode json`.
 - Agente, sesiones, tools, RPC.
@@ -242,7 +247,7 @@ tau --print "prompt" --model provider/id [--system "..."] [--max-tokens N]
 7. [x] Implementar `tau models list` y test CLI.
 8. [ ] Implementar vtable de proveedor y registro.
 9. [x] Implementar Anthropic sobre HTTP/SSE con fixtures.
-10. [ ] Implementar OpenAI sobre HTTP/SSE con fixtures.
+10. [x] Implementar OpenAI sobre HTTP/SSE con fixtures.
 11. [ ] Implementar storage de auth `0600`.
 12. [ ] Implementar `--print` y `--mode json` mínimo.
 13. [x] Correr las cuatro configuraciones de build.

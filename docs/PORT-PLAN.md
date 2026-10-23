@@ -2,7 +2,8 @@
 
 Fecha: 2026-10-23
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
-Estado: M2 en progreso (2026-10-23); M1 completado y adaptador Anthropic listo. Siguiente: OpenAI y `--print`.
+Estado: M2 en progreso (2026-10-23); M1 completado y adaptadores
+Anthropic/OpenAI listos. Siguiente: vtable/registro de proveedores y `--print`.
 
 Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
 entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
@@ -417,8 +418,8 @@ Implementado:
 
 Verificación:
 
-- 22 tests CTest verdes en Debug GCC, Release GCC, Debug Clang y
-  ASan/UBSan+LSan.
+- 22 tests CTest verdes en el hito M1 en Debug GCC, Release GCC, Debug Clang
+  y ASan/UBSan+LSan.
 - `test_http`: GET, POST, headers, chunked, status 500, timeout, conexión
   rechazada, cancelación por timer y cancelación a mitad de body.
 - `test_sse`: split byte a byte, CRLF, comentarios, `retry`, EOF y límites.
@@ -456,14 +457,16 @@ Progreso 2026-10-23:
 - `src/ai/anthropic.[ch]`: adaptador `anthropic-messages` síncrono con
   `tau_sched`/`tau_http`/`tau_sse`: texto, thinking, tool calls, usage, stop
   reasons, imágenes/tool results de request y errores HTTP.
+- `src/ai/openai.[ch]`: adaptador `openai-completions` síncrono con
+  `tau_sched`/`tau_http`/`tau_sse`: texto, reasoning, tool calls, usage,
+  imágenes/tool results de request y errores HTTP.
 - Tests nuevos: `test_ai_types`, `test_model`, `test_auth`, `test_faux`,
-  `test_anthropic` y `cli_models_list`; total 29 CTest en las cuatro
-  configuraciones.
+  `test_anthropic`, `test_openai` y `cli_models_list`; total 30 CTest en las
+  cuatro configuraciones.
 
 Pendiente M2:
 
-- Vtable de proveedor y registro.
-- Adaptador `openai-completions` sobre HTTP/SSE.
+- Vtable/registro de proveedores.
 - Fixtures de wire adicionales y comparación de secuencias con `pi`.
 - Storage de auth en archivo con permisos `0600`.
 - `tau --print` real y `--mode json` mínimo.

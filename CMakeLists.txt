@@ -54,6 +54,7 @@ add_library(tau_core STATIC
 	src/ai/auth.c
 	src/ai/faux.c
 	src/ai/model.c
+	src/ai/openai.c
 	src/ai/types.c
 	src/core/arena.c
 	src/core/base64.c

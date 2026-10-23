@@ -156,7 +156,7 @@ En `docs/PORT-PLAN.md` quedó registrado:
 - Captura de método, path y body para asserts.
 - Hilo `pthread` solo para el fixture de test.
 
-## 6. Base M2 - pi-ai (en progreso)
+## 6. Base M2 - pi-ai
 
 - `src/ai/types.[ch]`: roles, contenido normalizado (texto, thinking, imagen,
   tool call, tool result), usage, stop reasons, mensajes y eventos; helpers de
@@ -172,23 +172,26 @@ En `docs/PORT-PLAN.md` quedó registrado:
 - `src/ai/anthropic.[ch]`: adaptador síncrono `POST /v1/messages` con
   `tau_sched`/`tau_http`/`tau_sse`; texto, thinking, tool calls, usage, stop
   reasons, imágenes y tool results en el request, y errores HTTP normalizados.
+- `src/ai/openai.[ch]`: adaptador síncrono `POST /chat/completions` con
+  `tau_sched`/`tau_http`/`tau_sse`; texto, reasoning, tool calls, usage,
+  imágenes y tool results en el request, y errores HTTP normalizados.
 - `src/cli/main.c`: `tau models list`; la ayuda describe el comando.
 - Tests: `test_ai_types`, `test_model`, `test_auth`, `test_faux`,
-  `test_anthropic`, `cli_models_list`, `cli_models_unknown`.
+  `test_anthropic`, `test_openai`, `cli_models_list`, `cli_models_unknown`.
 
-Pendiente de M2: vtable/registro de proveedores, adaptador OpenAI, storage de
-auth `0600` y `--print` real.
+Pendiente de M2: vtable/registro de proveedores, storage de auth `0600` y
+`--print` real.
 
 ## 7. Tests
 
-29 tests CTest:
+30 tests CTest:
 
 - M0: `test_err`, `test_str`, `test_buf`, `test_vec`, `test_map`, `test_arena`,
   `test_json`, `test_utf8`, `test_path`, `test_fs`, `test_proc`, `test_log`.
 - M1: `test_sched`, `test_stream`, `test_sse`, `test_http`, `test_base64`,
   `test_sha256`, `test_uuid`.
 - M2: `test_ai_types`, `test_model`, `test_auth`, `test_faux`,
-  `test_anthropic`.
+  `test_anthropic`, `test_openai`.
 - CLI: `cli_version`, `cli_help`, `cli_unknown`, `cli_models_list`,
   `cli_models_unknown`.
 
@@ -228,10 +231,10 @@ ctest --test-dir build-san --output-on-failure
 
 Resultados:
 
-- Debug GCC: 29/29.
-- Release GCC: 29/29.
-- Debug Clang: 29/29.
-- ASan/UBSan/LSan: 29/29.
+- Debug GCC: 30/30.
+- Release GCC: 30/30.
+- Debug Clang: 30/30.
+- ASan/UBSan/LSan: 30/30.
 - Tests solo usan `127.0.0.1`; no hay red externa.
 
 ## 9. Incidentes corregidos
@@ -250,14 +253,18 @@ Resultados:
 
 - `M0`: commit `7f7341e` (`feat: bootstrap tau C99 core, tests, and CI`).
 - `M1`: commit `5fae054` (`feat: add tau I/O runtime, HTTP, SSE, and crypto helpers`).
-- `M2` (base pi-ai): commit de hito (ver `git log`).
+- `M2` (base pi-ai): commit `b19dbf2`
+  (`feat: add AI types, model catalog, auth, and faux provider`).
+- Anthropic: commit `83cab9a`
+  (`feat: add streaming Anthropic Messages adapter`).
+- OpenAI: commit de cierre de este tramo (ver `git log`).
 - Los directorios `build/`, `build-release/`, `build-clang/`, `build-san/`
   están ignorados por `.gitignore`.
 
 ## 11. Pendiente
 
-- **M2**: completar pi-ai fase 1: vtable de proveedor, adaptador OpenAI,
-  fixtures de wire, storage de auth `0600` y `tau --print` real.
+- **M2**: completar pi-ai fase 1: vtable de proveedor, fixtures de wire,
+  storage de auth `0600` y `tau --print` real.
 - Luego M3-M5 según `docs/PORT-PLAN.md` y `PLAN-1.md`.
 
 Para retomar: leer `PLAN-1.md` (acciones) y `AGENTS.md` (reglas). El plan de
