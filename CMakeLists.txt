@@ -50,12 +50,16 @@ target_include_directories(tau_utf8proc SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR
 set_target_properties(tau_utf8proc PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
 add_library(tau_core STATIC
+	src/agent/agent.c
+	src/agent/loop.c
+	src/agent/types.c
 	src/ai/anthropic.c
 	src/ai/auth.c
 	src/ai/faux.c
 	src/ai/model.c
 	src/ai/openai.c
 	src/ai/provider.c
+	src/ai/retry.c
 	src/ai/types.c
 	src/core/arena.c
 	src/core/base64.c

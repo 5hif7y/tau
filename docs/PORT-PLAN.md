@@ -2,9 +2,13 @@
 
 Fecha: 2026-10-23
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
-Estado: M2 en progreso (2026-10-23); M1 completado, adaptadores
-Anthropic/OpenAI, vtable/registro de proveedores, auth `0600` y `--print`
-listos. Siguiente: `--mode json`, retries/backoff y fixtures de wire.
+Estado: M2 completado (2026-10-23); M3 (agent core) con primera pasada
+implementada y verificada. M1 completado, adaptadores Anthropic/OpenAI,
+vtable/registro de proveedores, auth `0600`, `--print`, retries/backoff y
+fixtures de wire listos. La primera pasada de M3 agrega `Agent`, loop,
+tools secuenciales, colas steering/follow-up, hooks y eventos. Siguiente:
+cerrar los pendientes de M3 o iniciar M4. `--mode json` se traslada a M4
+porque depende de eventos de sesión/agente.
 
 Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
 entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
@@ -184,10 +188,12 @@ tau/
         openai_codex_responses.c   # SSE primero; WS después
       images.c images.h
     agent/
+      types.c types.h
       agent.c agent.h
       loop.c loop.h
-      tools.c tools.h
-      events.c events.h
+      internal.h
+      tools.c tools.h         # M3/M4: tools integrados
+      events.c events.h       # M3/M4: serialización de eventos
     coding/
       messages.c messages.h
       session.c session.h
@@ -473,31 +479,85 @@ Progreso 2026-10-23:
   stderr y códigos 2 (uso) / 1 (proveedor/config).
 - Thinking request-side: Anthropic `budget_tokens` por nivel y OpenAI
   `reasoning_effort` con `xhigh`/`max` mapeados a `high`.
-- Tests nuevos: `test_ai_types`, `test_model`, `test_auth`, `test_faux`,
-  `test_anthropic`, `test_openai`, `test_provider` y tests CLI de `models` y
-  `--print`; total 33 CTest.
+- `src/ai/retry.[ch]`: política de reintentos a nivel HTTP equivalente a
+  `provider-retry.ts`: estados 408/409/429/>=500, override
+  `x-should-retry`, `retry-after-ms`, `retry-after`, backoff exponencial
+  500ms-8s, cap por defecto de 60s y clasificación de errores de assistant
+  para reintentos de agente.
+- Retries en Anthropic/OpenAI: solo antes de emitir el primer evento, con
+  `max_retries` y `max_retry_delay_ms` en `tau_ai_request` y en las opciones de
+  cada adaptador. Un delay pedido por el servidor mayor al cap es terminal.
+- `test/support/test_server.[ch]`: secuencias de respuestas y headers
+  arbitrarios para probar retries y errores HTTP.
+- `test/fixtures/ai/`: fixtures SSE con CRLF, comentarios, `ping`, usage
+  separado y `[DONE]` sin línea en blanco final; `test_wire_fixtures` valida
+  texto, usage y secuencia de eventos.
+- Tests nuevos: `test_retry` y `test_wire_fixtures`, más casos de retry en
+  `test_anthropic` y `test_openai`; total 35 CTest al cierre de M2 (36 con
+  `test_agent` de M3).
 
 Pendiente M2:
 
-- `--mode json` mínimo (requiere eventos de sesión/agente).
-- Fixtures de wire adicionales y comparación de secuencias con `pi`.
-- Retries/backoff y manejo equivalente de errores HTTP.
+- Ninguno. `--mode json` se traslada a M4.
 
 Aceptación: para cada fixture, la secuencia de `AssistantMessageEvent` coincide
 con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
 
 ### M3 - Agent core (3-4 semanas)
 
-Entregables:
+Estado 2026-10-23: primera pasada implementada y verificada; M3 no está
+cerrado. La suite completa pasa 36/36 en Debug GCC, Release GCC, Debug Clang
+y ASan/UBSan+LSan; `test_agent` ejecuta 227 checks.
 
-- `agent_loop`, `agent_loop_continue`, `Agent` con estado.
-- Modos `sequential`/`parallel` de tools, steering, follow-up, queue modes.
-- `beforeToolCall`/`afterToolCall`/`finishTurn`/`prepareNextTurn`.
-- Proveedor `faux` para tests deterministas.
-- Eventos `agent_*`, `turn_*`, `message_*`.
+Implementado:
+
+- `src/agent/types.[ch]`: mensajes/eventos del agente, tools, resultados,
+  hooks, configuración y modos de cola.
+- `src/agent/agent.[ch]`: `Agent` opaco con transcript, colas steering/follow-up,
+  abort, accessors, helpers de tool result y `continue`.
+- `src/agent/loop.[ch]`: `agent_loop`, `agent_loop_continue`, streaming del
+  proveedor, tools, colas, hooks y eventos `agent_*`/`turn_*`/`message_*`.
+- Modos de cola `one-at-a-time` (default, igual que `pi`) y `all`.
+- `tau_agent_continue` drena steering y luego follow-up cuando el último
+  mensaje es del asistente; los prompts drenados de steering omiten el poll
+  inicial de steering, como `pi`.
+- Tools secuenciales: búsqueda por nombre, validación de `required` y tipos de
+  primer nivel, `tool_execution_update`, errores y `terminate`.
+- Scheduling paralelo: todos los calls se preparan primero, los results
+  inmediatos terminan durante la preparación y los preparados terminan antes de
+  agregar los mensajes en orden de call. Los callbacks síncronos se ejecutan
+  serialmente, sin hilos.
+- Hooks `beforeToolCall` (block/terminate), `afterToolCall` (override),
+  `prepareRequest` (request actual), `prepareNextTurn` (mensajes) y
+  `finishTurn` (`default`/`continue`/`end`), incluido en errores de proveedor.
+- Abort antes/después de cada tool y al finalizar el stream; no cancela un
+  request HTTP en vuelo.
+- Tool results de texto con `is_error`, `duration_ms` y `details_json`
+  retenido en el resultado (no se envía al proveedor).
+- `tau_ai_request.tools`: Anthropic serializa `input_schema` y OpenAI
+  `function.parameters`; `tau_ai_message_copy` permite retener mensajes fuera
+  de los callbacks transitorios.
+- Tests de loop con `faux`: texto, tool calls, steering `all`/default,
+  follow-up, `continue` con cola, unknown tool, argumentos inválidos,
+  `beforeToolCall`, `afterToolCall`, abort y finish turn.
+
+Pendiente para cerrar M3:
+
+- Overlap real de ejecución de tools. El scheduling paralelo ya sigue el orden
+  de eventos de `pi`, pero los callbacks C síncronos se ejecutan uno por uno.
+- Reemplazo persistente de contexto/modelo/thinking/tools entre turnos.
+  `prepareRequest` ajusta el request actual y `prepareNextTurn` solo agrega
+  mensajes.
+- `convertToLlm`/`transformContext`.
+- Tool results con contenido estructurado o imágenes y `details` serializados.
+- Cancelación del request HTTP en vuelo al abortar.
+- Portar el resto de escenarios de `packages/agent/test/agent-loop.test.ts`
+  que dependan de esos hooks.
 
 Aceptación: los tests de `packages/agent/test` relevantes portados y verdes;
-orden de eventos idéntico al de `pi` en escenarios con colas y abortos.
+orden de eventos idéntico al de `pi` en escenarios con colas, tools
+paralelas y abortos. La aceptación queda parcialmente cumplida hasta cerrar
+los pendientes anteriores.
 
 ### M4 - Coding core (5-7 semanas)
 

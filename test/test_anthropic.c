@@ -132,6 +132,11 @@ static void make_url(char *buffer, size_t size, uint16_t port) {
 }
 
 static void test_text_stream(void) {
+	static const tau_ai_tool tools[] = {
+		{"read_file", "Read a file",
+		 "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},"
+		 "\"required\":[\"path\"]}"},
+	};
 	static const char sse[] =
 		"event: message_start\n"
 		"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"usage\":"
@@ -180,6 +185,8 @@ static void test_text_stream(void) {
 	options.system_prompt = "Be concise";
 	options.messages = &user;
 	options.message_len = 1;
+	options.tools = tools;
+	options.tool_len = 1;
 	options.max_tokens = 4096;
 	options.thinking_level = "high";
 	options.on_event = record;
@@ -214,6 +221,11 @@ static void test_text_stream(void) {
 	TAU_CHECK(strstr(request_body, "\"thinking\":{") != NULL);
 	TAU_CHECK(strstr(request_body, "\"type\":\"enabled\"") != NULL);
 	TAU_CHECK(strstr(request_body, "\"budget_tokens\":3072") != NULL);
+	TAU_CHECK(strstr(request_body, "\"tools\":[") != NULL);
+	TAU_CHECK(strstr(request_body, "\"name\":\"read_file\"") != NULL);
+	TAU_CHECK(strstr(request_body, "\"description\":\"Read a file\"") != NULL);
+	TAU_CHECK(strstr(request_body, "\"input_schema\":{\"type\":\"object\"") != NULL);
+	TAU_CHECK(strstr(request_body, "\"required\":[\"path\"]") != NULL);
 	tau_ai_message_free(&user);
 	tau_test_server_stop(server);
 }
@@ -252,6 +264,185 @@ static void test_http_error(void) {
 	TAU_CHECK_INT_EQ(ctx.types[0], TAU_AI_EVENT_ERROR);
 	TAU_CHECK_INT_EQ(ctx.reason, TAU_AI_STOP_ERROR);
 	TAU_CHECK_STR_EQ(ctx.error, "bad key");
+	tau_ai_message_free(&user);
+	tau_test_server_stop(server);
+}
+
+static void test_retry_success(void) {
+	static const char error_body[] =
+		"{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"busy\"}}";
+	static const char sse[] =
+		"event: message_start\n"
+		"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_retry\",\"usage\":"
+		"{\"input_tokens\":1}}}\n\n"
+		"event: content_block_start\n"
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":"
+		"{\"type\":\"text\",\"text\":\"\"}}\n\n"
+		"event: content_block_delta\n"
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":"
+		"{\"type\":\"text_delta\",\"text\":\"retried\"}}\n\n"
+		"event: content_block_stop\n"
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+		"event: message_delta\n"
+		"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},"
+		"\"usage\":{\"output_tokens\":1}}\n\n"
+		"event: message_stop\n"
+		"data: {\"type\":\"message_stop\"}\n\n";
+	tau_ai_message user;
+	tau_ai_anthropic_options options;
+	tau_test_response responses[2];
+	tau_test_server *server = NULL;
+	anthropic_ctx ctx;
+	tau_err err;
+	char base_url[128];
+
+	memset(&responses, 0, sizeof(responses));
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	responses[0].status = 503;
+	responses[0].content_type = "application/json";
+	responses[0].body = error_body;
+	responses[0].body_len = strlen(error_body);
+	responses[0].headers = "Retry-After-MS: 0\r\n";
+	responses[1].status = 200;
+	responses[1].content_type = "text/event-stream";
+	responses[1].body = sse;
+	responses[1].body_len = strlen(sse);
+	init_message(&user, TAU_AI_ROLE_USER, "retry");
+	TAU_CHECK_INT_EQ(tau_test_server_start_sequence(&server, responses, 2, &err), TAU_OK);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "claude-test";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = &user;
+	options.message_len = 1;
+	options.on_event = record;
+	options.ctx = &ctx;
+	options.max_retries = 1;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_OK);
+	TAU_CHECK_STR_EQ(ctx.text, "retried");
+	TAU_CHECK_INT_EQ(ctx.reason, TAU_AI_STOP_STOP);
+	TAU_CHECK_INT_EQ(ctx.type_count, 5);
+	TAU_CHECK_INT_EQ(ctx.types[0], TAU_AI_EVENT_START);
+	TAU_CHECK_INT_EQ(ctx.types[4], TAU_AI_EVENT_DONE);
+	TAU_CHECK_INT_EQ(tau_test_server_request_count(server), 2);
+	tau_ai_message_free(&user);
+	tau_test_server_stop(server);
+}
+
+static void test_retry_not_allowed(void) {
+	static const char error_body[] =
+		"{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"busy\"}}";
+	tau_ai_message user;
+	tau_ai_anthropic_options options;
+	tau_test_response responses[2];
+	tau_test_server *server = NULL;
+	anthropic_ctx ctx;
+	tau_err err;
+	char base_url[128];
+
+	memset(&responses, 0, sizeof(responses));
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	responses[0].status = 429;
+	responses[0].content_type = "application/json";
+	responses[0].body = error_body;
+	responses[0].body_len = strlen(error_body);
+	responses[0].headers = "X-Should-Retry: false\r\n";
+	responses[1] = responses[0];
+	init_message(&user, TAU_AI_ROLE_USER, "retry");
+	TAU_CHECK_INT_EQ(tau_test_server_start_sequence(&server, responses, 2, &err), TAU_OK);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "claude-test";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = &user;
+	options.message_len = 1;
+	options.on_event = record;
+	options.ctx = &ctx;
+	options.max_retries = 2;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_ERR_PROVIDER);
+	TAU_CHECK_INT_EQ(tau_test_server_request_count(server), 1);
+	TAU_CHECK_STR_EQ(ctx.error, "busy");
+	tau_ai_message_free(&user);
+	tau_test_server_stop(server);
+}
+
+static void test_retry_exhausted(void) {
+	static const char error_body[] =
+		"{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"busy\"}}";
+	tau_ai_message user;
+	tau_ai_anthropic_options options;
+	tau_test_response responses[2];
+	tau_test_server *server = NULL;
+	anthropic_ctx ctx;
+	tau_err err;
+	char base_url[128];
+
+	memset(&responses, 0, sizeof(responses));
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	responses[0].status = 500;
+	responses[0].content_type = "application/json";
+	responses[0].body = error_body;
+	responses[0].body_len = strlen(error_body);
+	responses[0].headers = "Retry-After-MS: 0\r\n";
+	responses[1] = responses[0];
+	init_message(&user, TAU_AI_ROLE_USER, "retry");
+	TAU_CHECK_INT_EQ(tau_test_server_start_sequence(&server, responses, 2, &err), TAU_OK);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "claude-test";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = &user;
+	options.message_len = 1;
+	options.on_event = record;
+	options.ctx = &ctx;
+	options.max_retries = 1;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_ERR_PROVIDER);
+	TAU_CHECK_INT_EQ(tau_test_server_request_count(server), 2);
+	TAU_CHECK_STR_EQ(ctx.error, "busy");
+	TAU_CHECK_INT_EQ(ctx.type_count, 1);
+	tau_ai_message_free(&user);
+	tau_test_server_stop(server);
+}
+
+static void test_retry_delay_cap(void) {
+	static const char error_body[] =
+		"{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"busy\"}}";
+	tau_ai_message user;
+	tau_ai_anthropic_options options;
+	tau_test_response response;
+	tau_test_server *server = NULL;
+	anthropic_ctx ctx;
+	tau_err err;
+	char base_url[128];
+
+	memset(&response, 0, sizeof(response));
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	response.status = 429;
+	response.content_type = "application/json";
+	response.body = error_body;
+	response.body_len = strlen(error_body);
+	response.headers = "Retry-After: 1000\r\n";
+	init_message(&user, TAU_AI_ROLE_USER, "retry");
+	TAU_CHECK_INT_EQ(tau_test_server_start(&server, &response, &err), TAU_OK);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "claude-test";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = &user;
+	options.message_len = 1;
+	options.on_event = record;
+	options.ctx = &ctx;
+	options.max_retries = 2;
+	options.max_retry_delay_ms = 1000;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_ERR_PROVIDER);
+	TAU_CHECK_INT_EQ(tau_test_server_request_count(server), 1);
+	TAU_CHECK(strstr(err.message, "Server requested 1000s retry delay (max: 1s)") != NULL);
+	TAU_CHECK(strstr(err.message, "busy") != NULL);
+	TAU_CHECK_STR_EQ(ctx.error, "busy");
 	tau_ai_message_free(&user);
 	tau_test_server_stop(server);
 }
@@ -356,6 +547,10 @@ int main(void) {
 	test_text_stream();
 	test_thinking_tool_stream();
 	test_http_error();
+	test_retry_success();
+	test_retry_not_allowed();
+	test_retry_exhausted();
+	test_retry_delay_cap();
 	test_invalid();
 	TAU_TEST_REPORT("test_anthropic");
 }

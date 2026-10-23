@@ -15,6 +15,8 @@ typedef struct {
 	const char *system_prompt;
 	const tau_ai_message *messages;
 	size_t message_len;
+	const tau_ai_tool *tools;
+	size_t tool_len;
 	uint32_t max_tokens;
 	double temperature;
 	bool has_temperature;
@@ -22,6 +24,8 @@ typedef struct {
 	tau_ai_event_cb on_event;
 	void *ctx;
 	uint32_t timeout_ms;
+	unsigned max_retries;
+	uint32_t max_retry_delay_ms;
 } tau_ai_anthropic_options;
 
 int tau_ai_anthropic_stream(const tau_ai_anthropic_options *options, tau_err *err);

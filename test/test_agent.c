@@ -1,0 +1,1107 @@
+#include "agent/agent.h"
+#include "agent/loop.h"
+#include "ai/faux.h"
+#include "ai/provider.h"
+#include "test.h"
+#include "yyjson.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define REC_MAX 256
+
+typedef struct {
+	tau_agent_event_type types[REC_MAX];
+	tau_ai_role roles[REC_MAX];
+	tau_ai_event_type ai_types[REC_MAX];
+	size_t type_count;
+	size_t ai_type_count;
+	size_t message_start_count;
+	size_t message_end_count;
+	size_t turn_start_count;
+	size_t turn_end_count;
+	size_t tool_start_count;
+	size_t tool_update_count;
+	size_t tool_end_count;
+	char tool_events[32];
+	size_t tool_event_count;
+	char tool_text[16][128];
+	bool tool_error[16];
+	size_t tool_result_count;
+	char error[128];
+	tau_ai_stop_reason last_stop;
+} agent_ctx;
+
+typedef struct {
+	int calls;
+	int mode;
+	const char *first_text;
+	const char *second_text;
+	int execute_count;
+	int before_count;
+	int after_count;
+	int prepare_request_count;
+	int prepare_next_count;
+	size_t next_tool_results;
+	tau_ai_stop_reason next_stop;
+	tau_ai_message next_message;
+	char last_model[64];
+	char last_system[64];
+	char last_thinking[64];
+	uint32_t last_max_tokens;
+} script_ctx;
+
+enum {
+	SCRIPT_TEXT,
+	SCRIPT_TOOL_THEN_TEXT,
+	SCRIPT_MULTI_TOOL,
+	SCRIPT_PARALLEL_TOOLS,
+	SCRIPT_ERROR,
+	SCRIPT_ERROR_EVENT_ONLY
+};
+
+static void copy_str(char *dst, size_t cap, const char *src) {
+	size_t len;
+
+	if (src == NULL) {
+		return;
+	}
+	len = strlen(src);
+	if (len >= cap) {
+		len = cap - 1;
+	}
+	memcpy(dst, src, len);
+	dst[len] = '\0';
+}
+
+static void record(const tau_agent_event *event, void *ctx) {
+	agent_ctx *rec = (agent_ctx *)ctx;
+
+	if (rec->type_count < REC_MAX) {
+		rec->types[rec->type_count] = event->type;
+		rec->roles[rec->type_count] =
+			event->message != NULL ? event->message->role : TAU_AI_ROLE_SYSTEM;
+		rec->type_count++;
+	}
+	switch (event->type) {
+	case TAU_AGENT_EVENT_MESSAGE_START:
+		rec->message_start_count++;
+		break;
+	case TAU_AGENT_EVENT_MESSAGE_UPDATE:
+		if (event->ai_event != NULL && rec->ai_type_count < REC_MAX) {
+			rec->ai_types[rec->ai_type_count++] = event->ai_event->type;
+		}
+		break;
+	case TAU_AGENT_EVENT_MESSAGE_END:
+		rec->message_end_count++;
+		if (event->message != NULL && event->message->role == TAU_AI_ROLE_ASSISTANT) {
+			rec->last_stop = event->message->stop_reason;
+			if (event->message->error_message != NULL) {
+				copy_str(rec->error, sizeof(rec->error), event->message->error_message);
+			}
+		}
+		break;
+	case TAU_AGENT_EVENT_TURN_START:
+		rec->turn_start_count++;
+		break;
+	case TAU_AGENT_EVENT_TURN_END:
+		rec->turn_end_count++;
+		if (event->message != NULL) {
+			rec->last_stop = event->message->stop_reason;
+		}
+		break;
+	case TAU_AGENT_EVENT_TOOL_EXECUTION_START:
+		rec->tool_start_count++;
+		if (rec->tool_event_count + 1 < sizeof(rec->tool_events)) {
+			rec->tool_events[rec->tool_event_count++] = 'S';
+			rec->tool_events[rec->tool_event_count] = '\0';
+		}
+		break;
+	case TAU_AGENT_EVENT_TOOL_EXECUTION_UPDATE:
+		rec->tool_update_count++;
+		break;
+	case TAU_AGENT_EVENT_TOOL_EXECUTION_END:
+		rec->tool_end_count++;
+		if (rec->tool_event_count + 1 < sizeof(rec->tool_events)) {
+			rec->tool_events[rec->tool_event_count++] = 'E';
+			rec->tool_events[rec->tool_event_count] = '\0';
+		}
+		if (rec->tool_result_count < 16) {
+			size_t index = rec->tool_result_count++;
+			rec->tool_error[index] = event->is_error;
+			if (event->tool_result != NULL && event->tool_result->text != NULL) {
+				copy_str(rec->tool_text[index], sizeof(rec->tool_text[index]),
+						 event->tool_result->text);
+			}
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+static void init_message(tau_ai_message *message, tau_ai_role role, const char *text) {
+	tau_ai_content *content;
+	tau_err err;
+
+	tau_ai_message_init(message, role, 0);
+	content = tau_ai_message_add(message, TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(content != NULL);
+	if (content != NULL) {
+		TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, text, strlen(text), &err), TAU_OK);
+	}
+}
+
+static void emit_start(tau_ai_event_cb cb, void *ctx, tau_ai_message *message) {
+	tau_ai_event event;
+
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_START;
+	event.partial = message;
+	cb(&event, ctx);
+}
+
+static void emit_text(tau_ai_event_cb cb, void *ctx, tau_ai_message *message, size_t index) {
+	tau_ai_content *content = &message->content[index];
+	tau_ai_event event;
+
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_TEXT_START;
+	event.content_index = index;
+	event.partial = message;
+	event.text = content->text;
+	event.text_len = content->text_len;
+	cb(&event, ctx);
+
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_TEXT_DELTA;
+	event.content_index = index;
+	event.partial = message;
+	event.delta = content->text;
+	event.delta_len = content->text_len;
+	cb(&event, ctx);
+
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_TEXT_END;
+	event.content_index = index;
+	event.partial = message;
+	event.text = content->text;
+	event.text_len = content->text_len;
+	cb(&event, ctx);
+}
+
+static void emit_tool_call(tau_ai_event_cb cb, void *ctx, tau_ai_message *message, size_t index) {
+	tau_ai_content *content = &message->content[index];
+	tau_ai_event event;
+	size_t args_len = strlen(content->arguments_json);
+
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_TOOLCALL_START;
+	event.content_index = index;
+	event.partial = message;
+	event.tool_call = content;
+	cb(&event, ctx);
+
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_TOOLCALL_DELTA;
+	event.content_index = index;
+	event.partial = message;
+	event.tool_call = content;
+	event.delta = content->arguments_json;
+	event.delta_len = args_len;
+	cb(&event, ctx);
+
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_TOOLCALL_END;
+	event.content_index = index;
+	event.partial = message;
+	event.tool_call = content;
+	cb(&event, ctx);
+}
+
+static void emit_done(tau_ai_event_cb cb, void *ctx, tau_ai_message *message) {
+	tau_ai_event event;
+
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_DONE;
+	event.message = message;
+	event.partial = message;
+	event.reason = message->stop_reason;
+	cb(&event, ctx);
+}
+
+static int add_tool_call(tau_ai_message *message, const char *id, const char *name,
+						 const char *args, tau_err *err) {
+	tau_ai_content *content = tau_ai_message_add(message, TAU_AI_CONTENT_TOOL_CALL, err);
+
+	if (content == NULL) {
+		return TAU_ERR_NOMEM;
+	}
+	return tau_ai_content_set_tool_call(content, id, name, args, err);
+}
+
+static int script_stream(void *userdata, const tau_ai_request *request, tau_ai_event_cb cb,
+						 void *ctx, tau_err *err) {
+	script_ctx *script = (script_ctx *)userdata;
+	tau_ai_message message;
+	tau_ai_content *content;
+	size_t i;
+	int rc;
+
+	if (request != NULL) {
+		copy_str(script->last_model, sizeof(script->last_model), request->model);
+		copy_str(script->last_system, sizeof(script->last_system), request->system_prompt);
+		copy_str(script->last_thinking, sizeof(script->last_thinking),
+				 request->thinking_level);
+		script->last_max_tokens = request->max_tokens;
+	}
+	tau_ai_message_init(&message, TAU_AI_ROLE_ASSISTANT, 0);
+	rc = tau_ai_message_set_meta(&message, "script", "script-model", err);
+	if (rc != TAU_OK) {
+		tau_ai_message_free(&message);
+		return rc;
+	}
+	if (script->mode == SCRIPT_ERROR || script->mode == SCRIPT_ERROR_EVENT_ONLY) {
+		tau_err provider_error;
+		tau_ai_event event;
+
+		if (script->mode == SCRIPT_ERROR) {
+			rc = tau_ai_message_set_error(&message, "boom", err);
+			if (rc != TAU_OK) {
+				tau_ai_message_free(&message);
+				return rc;
+			}
+			emit_start(cb, ctx, &message);
+		}
+		tau_err_set(&provider_error, TAU_ERR_PROVIDER, "script", "boom");
+		memset(&event, 0, sizeof(event));
+		event.type = TAU_AI_EVENT_ERROR;
+		if (script->mode == SCRIPT_ERROR) {
+			event.message = &message;
+			event.partial = &message;
+		}
+		event.reason = TAU_AI_STOP_ERROR;
+		event.error = &provider_error;
+		cb(&event, ctx);
+		tau_ai_message_free(&message);
+		script->calls++;
+		return TAU_OK;
+	}
+	if (script->mode == SCRIPT_TOOL_THEN_TEXT && script->calls == 0) {
+		rc = add_tool_call(&message, "call_echo", "echo", "{\"text\":\"hi\"}", err);
+		if (rc != TAU_OK) {
+			tau_ai_message_free(&message);
+			return rc;
+		}
+		message.stop_reason = TAU_AI_STOP_TOOL_USE;
+	} else if (script->mode == SCRIPT_MULTI_TOOL && script->calls == 0) {
+		rc = add_tool_call(&message, "call_missing", "missing", "{}", err);
+		if (rc == TAU_OK) {
+			rc = add_tool_call(&message, "call_echo_missing", "echo", "{}", err);
+		}
+		if (rc == TAU_OK) {
+			rc = add_tool_call(&message, "call_blocked", "blocked", "{\"text\":\"x\"}", err);
+		}
+		if (rc == TAU_OK) {
+			rc = add_tool_call(&message, "call_echo_ok", "echo", "{\"text\":\"ok\"}", err);
+		}
+		if (rc != TAU_OK) {
+			tau_ai_message_free(&message);
+			return rc;
+		}
+		message.stop_reason = TAU_AI_STOP_TOOL_USE;
+	} else if (script->mode == SCRIPT_PARALLEL_TOOLS && script->calls == 0) {
+		rc = add_tool_call(&message, "call_a", "echo", "{\"text\":\"a\"}", err);
+		if (rc == TAU_OK) {
+			rc = add_tool_call(&message, "call_missing", "missing", "{}", err);
+		}
+		if (rc == TAU_OK) {
+			rc = add_tool_call(&message, "call_b", "echo", "{\"text\":\"b\"}", err);
+		}
+		if (rc != TAU_OK) {
+			tau_ai_message_free(&message);
+			return rc;
+		}
+		message.stop_reason = TAU_AI_STOP_TOOL_USE;
+	} else {
+		const char *text = script->calls == 0
+							   ? (script->first_text != NULL ? script->first_text : "reply")
+							   : (script->second_text != NULL ? script->second_text : "reply");
+		content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, err);
+		if (content == NULL ||
+			tau_ai_content_set_text(content, text, strlen(text), err) != TAU_OK) {
+			tau_ai_message_free(&message);
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		message.stop_reason = TAU_AI_STOP_STOP;
+	}
+	emit_start(cb, ctx, &message);
+	for (i = 0; i < message.content_len; i++) {
+		if (message.content[i].type == TAU_AI_CONTENT_TEXT) {
+			emit_text(cb, ctx, &message, i);
+		} else if (message.content[i].type == TAU_AI_CONTENT_TOOL_CALL) {
+			emit_tool_call(cb, ctx, &message, i);
+		}
+	}
+	emit_done(cb, ctx, &message);
+	tau_ai_message_free(&message);
+	script->calls++;
+	return TAU_OK;
+}
+
+static tau_agent *make_agent(script_ctx *script, agent_ctx *rec, const tau_agent_tool *tools,
+							 size_t tool_len, tau_err *err) {
+	tau_agent_config config;
+
+	memset(&config, 0, sizeof(config));
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = tool_len;
+	config.tool_mode = TAU_AGENT_TOOL_SEQUENTIAL;
+	config.steering_mode = TAU_AGENT_QUEUE_ALL;
+	config.follow_up_mode = TAU_AGENT_QUEUE_ALL;
+	config.stream = script_stream;
+	config.stream_userdata = script;
+	config.on_event = record;
+	config.event_ctx = rec;
+	return tau_agent_new(&config, err);
+}
+
+static int echo_execute(tau_agent *agent, const tau_agent_tool_call *call,
+						tau_agent_tool_result *result, void *userdata, tau_err *err) {
+	script_ctx *script = (script_ctx *)userdata;
+	yyjson_doc *doc;
+	yyjson_val *root;
+	yyjson_val *text;
+	char buffer[128];
+
+	script->execute_count++;
+	doc = yyjson_read(call->arguments_json, strlen(call->arguments_json), YYJSON_READ_NOFLAG);
+	if (doc == NULL) {
+		return tau_agent_tool_result_set_error(result, "bad args", 8, err);
+	}
+	root = yyjson_doc_get_root(doc);
+	text = yyjson_obj_get(root, "text");
+	if (text == NULL || !yyjson_is_str(text)) {
+		yyjson_doc_free(doc);
+		return tau_agent_tool_result_set_error(result, "missing text", 12, err);
+	}
+	(void)snprintf(buffer, sizeof(buffer), "echo:%s", yyjson_get_str(text));
+	yyjson_doc_free(doc);
+	tau_agent_tool_update(agent, call, "partial", 7);
+	return tau_agent_tool_result_set_text(result, buffer, strlen(buffer), err);
+}
+
+static int blocked_execute(tau_agent *agent, const tau_agent_tool_call *call,
+						   tau_agent_tool_result *result, void *userdata, tau_err *err) {
+	script_ctx *script = (script_ctx *)userdata;
+
+	(void)agent;
+	(void)call;
+	script->execute_count++;
+	return tau_agent_tool_result_set_text(result, "blocked ran", 11, err);
+}
+
+static void before_hook(tau_agent *agent, const tau_agent_tool_call *call, const char *args_json,
+						tau_agent_before_tool_decision *decision, void *userdata) {
+	script_ctx *script = (script_ctx *)userdata;
+
+	(void)args_json;
+	script->before_count++;
+	if (strcmp(call->name, "blocked") == 0) {
+		decision->block = true;
+		decision->reason = "denied";
+	}
+	(void)agent;
+}
+
+static void after_hook(tau_agent *agent, const tau_agent_tool_call *call,
+					   tau_agent_tool_result *result, void *userdata) {
+	script_ctx *script = (script_ctx *)userdata;
+	tau_err err;
+
+	(void)agent;
+	script->after_count++;
+	if (strcmp(call->name, "echo") == 0 && strstr(call->arguments_json, "ok") != NULL) {
+		TAU_CHECK_INT_EQ(tau_agent_tool_result_set_text(result, "overridden", 10, &err), TAU_OK);
+	}
+}
+
+static void abort_hook(tau_agent *agent, const tau_agent_tool_call *call, const char *args_json,
+					   tau_agent_before_tool_decision *decision, void *userdata) {
+	script_ctx *script = (script_ctx *)userdata;
+
+	(void)call;
+	(void)args_json;
+	(void)decision;
+	script->before_count++;
+	tau_agent_abort(agent);
+}
+
+static int prepare_request_hook(tau_agent *agent, tau_ai_request *request, void *userdata,
+								tau_err *err) {
+	script_ctx *script = (script_ctx *)userdata;
+
+	(void)agent;
+	(void)err;
+	script->prepare_request_count++;
+	request->model = "override-model";
+	request->system_prompt = "override-system";
+	request->thinking_level = "high";
+	request->max_tokens = 321;
+	return TAU_OK;
+}
+
+static int prepare_next_turn_hook(tau_agent *agent, const tau_ai_message *assistant,
+								  const tau_ai_message *tool_results,
+								  size_t tool_result_len,
+								  tau_agent_next_turn_update *update, void *userdata,
+								  tau_err *err) {
+	script_ctx *script = (script_ctx *)userdata;
+
+	(void)agent;
+	(void)err;
+	script->prepare_next_count++;
+	script->next_tool_results = tool_result_len;
+	if (assistant != NULL) {
+		script->next_stop = assistant->stop_reason;
+	}
+	(void)tool_results;
+	update->messages = &script->next_message;
+	update->message_len = 1;
+	return TAU_OK;
+}
+
+static tau_agent_turn_action end_turn(tau_agent *agent, const tau_ai_message *assistant,
+									  const tau_ai_message *tool_results,
+									  size_t tool_result_len, void *userdata) {
+	(void)agent;
+	(void)assistant;
+	(void)tool_results;
+	(void)tool_result_len;
+	(void)userdata;
+	return TAU_AGENT_TURN_END;
+}
+
+static void test_faux_text(void) {
+	tau_ai_faux faux;
+	tau_ai_provider provider;
+	tau_agent_config config;
+	tau_agent *agent;
+	agent_ctx rec;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&rec, 0, sizeof(rec));
+	memset(&config, 0, sizeof(config));
+	tau_ai_faux_init(&faux);
+	TAU_CHECK_INT_EQ(tau_ai_faux_set_text(&faux, "hello", 5, &err), TAU_OK);
+	faux.chunk_size = 5;
+	provider = tau_ai_provider_faux(&faux);
+	config.provider = &provider;
+	config.model = "faux/faux";
+	config.on_event = record;
+	config.event_ctx = &rec;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "hi", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rec.type_count, 11);
+	TAU_CHECK_INT_EQ(rec.types[0], TAU_AGENT_EVENT_START);
+	TAU_CHECK_INT_EQ(rec.types[1], TAU_AGENT_EVENT_TURN_START);
+	TAU_CHECK_INT_EQ(rec.types[2], TAU_AGENT_EVENT_MESSAGE_START);
+	TAU_CHECK_INT_EQ(rec.roles[2], TAU_AI_ROLE_USER);
+	TAU_CHECK_INT_EQ(rec.types[4], TAU_AGENT_EVENT_MESSAGE_START);
+	TAU_CHECK_INT_EQ(rec.roles[4], TAU_AI_ROLE_ASSISTANT);
+	TAU_CHECK_INT_EQ(rec.types[5], TAU_AGENT_EVENT_MESSAGE_UPDATE);
+	TAU_CHECK_INT_EQ(rec.ai_types[0], TAU_AI_EVENT_TEXT_START);
+	TAU_CHECK_INT_EQ(rec.types[8], TAU_AGENT_EVENT_MESSAGE_END);
+	TAU_CHECK_INT_EQ(rec.types[9], TAU_AGENT_EVENT_TURN_END);
+	TAU_CHECK_INT_EQ(rec.types[10], TAU_AGENT_EVENT_END);
+	TAU_CHECK_INT_EQ(rec.turn_start_count, 1);
+	TAU_CHECK_INT_EQ(rec.message_start_count, 2);
+	TAU_CHECK_INT_EQ(rec.message_end_count, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 2);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[0].content[0].text, "hi");
+	TAU_CHECK_STR_EQ(messages[1].content[0].text, "hello");
+	TAU_CHECK_INT_EQ(messages[1].stop_reason, TAU_AI_STOP_STOP);
+	TAU_CHECK_STR_EQ(messages[1].provider, "faux");
+	TAU_CHECK_INT_EQ(tau_agent_error(agent)->code, TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_continue(agent, &err), TAU_ERR_STATE);
+	tau_agent_free(agent);
+	tau_ai_faux_free(&faux);
+}
+
+static void test_invalid_tool_config(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent_config config;
+	tau_agent_tool tool;
+	tau_err err;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	memset(&tool, 0, sizeof(tool));
+	tool.name = "bad";
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = &tool;
+	config.tool_len = 1;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	TAU_CHECK(tau_agent_new(&config, &err) == NULL);
+	TAU_CHECK_INT_EQ(err.code, TAU_ERR_INVALID);
+	tool.execute = echo_execute;
+	tool.name = "";
+	TAU_CHECK(tau_agent_new(&config, &err) == NULL);
+	TAU_CHECK_INT_EQ(err.code, TAU_ERR_INVALID);
+}
+
+static void test_tool_then_text(void) {
+	script_ctx script;
+	tau_agent_tool tools[1];
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TOOL_THEN_TEXT;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+	agent = make_agent(&script, &rec, tools, 1, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(script.execute_count, 1);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_INT_EQ(messages[1].role, TAU_AI_ROLE_ASSISTANT);
+	TAU_CHECK_INT_EQ(messages[1].stop_reason, TAU_AI_STOP_TOOL_USE);
+	TAU_CHECK_INT_EQ(messages[1].content[0].type, TAU_AI_CONTENT_TOOL_CALL);
+	TAU_CHECK_STR_EQ(messages[1].content[0].tool_name, "echo");
+	TAU_CHECK_INT_EQ(messages[2].role, TAU_AI_ROLE_TOOL_RESULT);
+	TAU_CHECK_INT_EQ(messages[2].content[0].type, TAU_AI_CONTENT_TOOL_RESULT);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "echo:hi");
+	TAU_CHECK_INT_EQ(messages[2].content[0].is_error, false);
+	TAU_CHECK_INT_EQ(messages[3].role, TAU_AI_ROLE_ASSISTANT);
+	TAU_CHECK_STR_EQ(messages[3].content[0].text, "done");
+	TAU_CHECK_INT_EQ(rec.tool_start_count, 1);
+	TAU_CHECK_INT_EQ(rec.tool_end_count, 1);
+	TAU_CHECK_INT_EQ(rec.tool_update_count, 1);
+	TAU_CHECK_STR_EQ(rec.tool_text[0], "echo:hi");
+	TAU_CHECK_INT_EQ(rec.tool_error[0], false);
+	TAU_CHECK_INT_EQ(rec.turn_start_count, 2);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 2);
+	TAU_CHECK_INT_EQ(rec.message_start_count, 4);
+	TAU_CHECK_INT_EQ(rec.message_end_count, 4);
+	tau_agent_free(agent);
+}
+
+static void test_steering(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_err err;
+	tau_ai_message steering;
+	tau_ai_message steering2;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TEXT;
+	script.first_text = "answer";
+	agent = make_agent(&script, &rec, NULL, 0, &err);
+	TAU_CHECK(agent != NULL);
+	init_message(&steering, TAU_AI_ROLE_USER, "steer");
+	init_message(&steering2, TAU_AI_ROLE_USER, "steer2");
+	TAU_CHECK_INT_EQ(tau_agent_steer(agent, &steering, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_steer(agent, &steering2, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "hi", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 1);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[0].content[0].text, "hi");
+	TAU_CHECK_STR_EQ(messages[1].content[0].text, "steer");
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "steer2");
+	TAU_CHECK_STR_EQ(messages[3].content[0].text, "answer");
+	TAU_CHECK_INT_EQ(rec.types[4], TAU_AGENT_EVENT_MESSAGE_START);
+	TAU_CHECK_INT_EQ(rec.roles[4], TAU_AI_ROLE_USER);
+	TAU_CHECK_INT_EQ(rec.types[6], TAU_AGENT_EVENT_MESSAGE_START);
+	TAU_CHECK_INT_EQ(rec.roles[6], TAU_AI_ROLE_USER);
+	TAU_CHECK_INT_EQ(rec.types[8], TAU_AGENT_EVENT_MESSAGE_START);
+	TAU_CHECK_INT_EQ(rec.roles[8], TAU_AI_ROLE_ASSISTANT);
+	TAU_CHECK_INT_EQ(rec.turn_start_count, 1);
+	tau_ai_message_free(&steering);
+	tau_ai_message_free(&steering2);
+	tau_agent_free(agent);
+}
+
+static void test_follow_up(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_err err;
+	tau_ai_message follow;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TEXT;
+	script.first_text = "one";
+	script.second_text = "two";
+	agent = make_agent(&script, &rec, NULL, 0, &err);
+	TAU_CHECK(agent != NULL);
+	init_message(&follow, TAU_AI_ROLE_USER, "follow");
+	TAU_CHECK_INT_EQ(tau_agent_follow_up(agent, &follow, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "hi", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[0].content[0].text, "hi");
+	TAU_CHECK_STR_EQ(messages[1].content[0].text, "one");
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "follow");
+	TAU_CHECK_STR_EQ(messages[3].content[0].text, "two");
+	TAU_CHECK_INT_EQ(rec.turn_start_count, 2);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 2);
+	tau_ai_message_free(&follow);
+	tau_agent_free(agent);
+}
+
+static void test_queue_one_at_a_time(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_err err;
+	tau_ai_message one;
+	tau_ai_message two;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TEXT;
+	script.first_text = "first";
+	script.second_text = "second";
+	{
+		tau_agent_config config;
+		memset(&config, 0, sizeof(config));
+		config.model = "script-model";
+		config.stream = script_stream;
+		config.stream_userdata = &script;
+		config.on_event = record;
+		config.event_ctx = &rec;
+		agent = tau_agent_new(&config, &err);
+	}
+	TAU_CHECK(agent != NULL);
+	init_message(&one, TAU_AI_ROLE_USER, "s1");
+	init_message(&two, TAU_AI_ROLE_USER, "s2");
+	TAU_CHECK_INT_EQ(tau_agent_steer(agent, &one, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_steer(agent, &two, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "hi", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 5);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[0].content[0].text, "hi");
+	TAU_CHECK_STR_EQ(messages[1].content[0].text, "s1");
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "first");
+	TAU_CHECK_STR_EQ(messages[3].content[0].text, "s2");
+	TAU_CHECK_STR_EQ(messages[4].content[0].text, "second");
+	TAU_CHECK_INT_EQ(rec.turn_start_count, 2);
+	tau_ai_message_free(&one);
+	tau_ai_message_free(&two);
+	tau_agent_free(agent);
+}
+
+static void test_continue_with_queued_steering(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_err err;
+	tau_ai_message steering;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TEXT;
+	script.first_text = "one";
+	script.second_text = "two";
+	agent = make_agent(&script, &rec, NULL, 0, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "hi", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 1);
+	init_message(&steering, TAU_AI_ROLE_USER, "steer");
+	TAU_CHECK_INT_EQ(tau_agent_steer(agent, &steering, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_continue(agent, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[0].content[0].text, "hi");
+	TAU_CHECK_STR_EQ(messages[1].content[0].text, "one");
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "steer");
+	TAU_CHECK_STR_EQ(messages[3].content[0].text, "two");
+	TAU_CHECK_INT_EQ(rec.turn_start_count, 2);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 2);
+	tau_ai_message_free(&steering);
+	tau_agent_free(agent);
+}
+
+static void test_parallel_tool_events(void) {
+	script_ctx script;
+	tau_agent_tool tools[1];
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_PARALLEL_TOOLS;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_PARALLEL, echo_execute, &script};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.tool_mode = TAU_AGENT_TOOL_PARALLEL;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(script.execute_count, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 6);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "echo:a");
+	TAU_CHECK_STR_EQ(messages[3].content[0].text, "Tool missing not found");
+	TAU_CHECK_INT_EQ(messages[3].content[0].is_error, true);
+	TAU_CHECK_STR_EQ(messages[4].content[0].text, "echo:b");
+	TAU_CHECK_STR_EQ(messages[5].content[0].text, "done");
+	TAU_CHECK_INT_EQ(rec.tool_start_count, 3);
+	TAU_CHECK_INT_EQ(rec.tool_end_count, 3);
+	TAU_CHECK_INT_EQ(rec.tool_update_count, 2);
+	TAU_CHECK_STR_EQ(rec.tool_events, "SSESEE");
+	TAU_CHECK_STR_EQ(rec.tool_text[0], "Tool missing not found");
+	TAU_CHECK_INT_EQ(rec.tool_error[0], true);
+	TAU_CHECK_STR_EQ(rec.tool_text[1], "echo:a");
+	TAU_CHECK_INT_EQ(rec.tool_error[1], false);
+	TAU_CHECK_STR_EQ(rec.tool_text[2], "echo:b");
+	TAU_CHECK_INT_EQ(rec.turn_start_count, 2);
+	tau_agent_free(agent);
+}
+
+static void test_prepare_request(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TEXT;
+	script.first_text = "reply";
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.system_prompt = "base-system";
+	config.max_tokens = 10;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.prepare_request = prepare_request_hook;
+	config.prepare_request_ctx = &script;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "hi", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 1);
+	TAU_CHECK_INT_EQ(script.prepare_request_count, 1);
+	TAU_CHECK_STR_EQ(script.last_model, "override-model");
+	TAU_CHECK_STR_EQ(script.last_system, "override-system");
+	TAU_CHECK_STR_EQ(script.last_thinking, "high");
+	TAU_CHECK_INT_EQ(script.last_max_tokens, 321);
+	tau_agent_free(agent);
+}
+
+static void test_prepare_next_turn(void) {
+	script_ctx script;
+	tau_agent_tool tools[1];
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TOOL_THEN_TEXT;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.prepare_next_turn = prepare_next_turn_hook;
+	config.prepare_next_turn_ctx = &script;
+	init_message(&script.next_message, TAU_AI_ROLE_USER, "prepared");
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.prepare_next_count, 1);
+	TAU_CHECK_INT_EQ(script.next_tool_results, 1);
+	TAU_CHECK_INT_EQ(script.next_stop, TAU_AI_STOP_TOOL_USE);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 5);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_INT_EQ(messages[3].role, TAU_AI_ROLE_USER);
+	TAU_CHECK_STR_EQ(messages[3].content[0].text, "prepared");
+	TAU_CHECK_STR_EQ(messages[4].content[0].text, "done");
+	TAU_CHECK_INT_EQ(rec.turn_start_count, 2);
+	TAU_CHECK_INT_EQ(rec.message_start_count, 5);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 2);
+	TAU_CHECK_INT_EQ(rec.last_stop, TAU_AI_STOP_STOP);
+	tau_ai_message_free(&script.next_message);
+	tau_agent_free(agent);
+}
+
+static void test_tool_failures_and_hooks(void) {
+	script_ctx script;
+	tau_agent_tool tools[2];
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_MULTI_TOOL;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+	tools[1] = (tau_agent_tool){
+		"blocked", "Blocked tool",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_SEQUENTIAL, blocked_execute, &script};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 2;
+	config.tool_mode = TAU_AGENT_TOOL_SEQUENTIAL;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.before_tool_call = before_hook;
+	config.before_tool_ctx = &script;
+	config.after_tool_call = after_hook;
+	config.after_tool_ctx = &script;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(script.execute_count, 1);
+	TAU_CHECK_INT_EQ(script.before_count, 2);
+	TAU_CHECK_INT_EQ(script.after_count, 1);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 7);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "Tool missing not found");
+	TAU_CHECK_INT_EQ(messages[2].content[0].is_error, true);
+	TAU_CHECK(strstr(messages[3].content[0].text, "missing required argument") != NULL);
+	TAU_CHECK_INT_EQ(messages[3].content[0].is_error, true);
+	TAU_CHECK_STR_EQ(messages[4].content[0].text, "denied");
+	TAU_CHECK_INT_EQ(messages[4].content[0].is_error, true);
+	TAU_CHECK_STR_EQ(messages[5].content[0].text, "overridden");
+	TAU_CHECK_INT_EQ(messages[5].content[0].is_error, false);
+	TAU_CHECK_STR_EQ(messages[6].content[0].text, "done");
+	TAU_CHECK_INT_EQ(rec.tool_end_count, 4);
+	TAU_CHECK_INT_EQ(rec.tool_error[0], true);
+	TAU_CHECK_INT_EQ(rec.tool_error[1], true);
+	TAU_CHECK_INT_EQ(rec.tool_error[2], true);
+	TAU_CHECK_INT_EQ(rec.tool_error[3], false);
+	TAU_CHECK_STR_EQ(rec.tool_text[3], "overridden");
+	tau_agent_free(agent);
+}
+
+static void test_abort_before_tool(void) {
+	script_ctx script;
+	tau_agent_tool tools[1];
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TOOL_THEN_TEXT;
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.tool_mode = TAU_AGENT_TOOL_SEQUENTIAL;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.before_tool_call = abort_hook;
+	config.before_tool_ctx = &script;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 1);
+	TAU_CHECK_INT_EQ(script.execute_count, 0);
+	TAU_CHECK_INT_EQ(tau_agent_aborted(agent), true);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 3);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "Operation aborted");
+	TAU_CHECK_INT_EQ(messages[2].content[0].is_error, true);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 1);
+	tau_agent_free(agent);
+}
+
+static void test_provider_error(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_ERROR;
+	agent = make_agent(&script, &rec, NULL, 0, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 2);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_INT_EQ(messages[1].stop_reason, TAU_AI_STOP_ERROR);
+	TAU_CHECK_STR_EQ(messages[1].error_message, "boom");
+	TAU_CHECK_STR_EQ(rec.error, "boom");
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 1);
+	TAU_CHECK_INT_EQ(rec.tool_start_count, 0);
+	tau_agent_free(agent);
+}
+
+static void test_provider_error_event_without_message(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_ERROR_EVENT_ONLY;
+	agent = make_agent(&script, &rec, NULL, 0, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 2);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_INT_EQ(messages[1].stop_reason, TAU_AI_STOP_ERROR);
+	TAU_CHECK_STR_EQ(messages[1].error_message, "boom");
+	TAU_CHECK_STR_EQ(rec.error, "boom");
+	TAU_CHECK_INT_EQ(rec.message_start_count, 2);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 1);
+	TAU_CHECK_INT_EQ(rec.tool_start_count, 0);
+	tau_agent_free(agent);
+}
+
+static void test_finish_turn_end(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	tau_ai_message follow;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TEXT;
+	script.first_text = "only";
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.finish_turn = end_turn;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	init_message(&follow, TAU_AI_ROLE_USER, "never");
+	TAU_CHECK_INT_EQ(tau_agent_follow_up(agent, &follow, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 1);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 2);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 1);
+	tau_ai_message_free(&follow);
+	tau_agent_free(agent);
+}
+
+static void test_tool_result_helpers(void) {
+	tau_agent_tool_result result;
+	tau_err err;
+
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(tau_agent_tool_result_set_text(&result, "a", 1, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_tool_result_append_text(&result, "b", 1, &err), TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "ab");
+	TAU_CHECK_INT_EQ(tau_agent_tool_result_set_details(&result, "{\"x\":1}", &err), TAU_OK);
+	TAU_CHECK_STR_EQ(result.details_json, "{\"x\":1}");
+	TAU_CHECK_INT_EQ(tau_agent_tool_result_set_error(&result, "fail", 4, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(result.is_error, true);
+	TAU_CHECK_STR_EQ(result.text, "fail");
+	tau_agent_tool_result_free(&result);
+	TAU_CHECK(result.text == NULL);
+}
+
+int main(void) {
+	test_faux_text();
+	test_invalid_tool_config();
+	test_tool_then_text();
+	test_steering();
+	test_follow_up();
+	test_queue_one_at_a_time();
+	test_continue_with_queued_steering();
+	test_parallel_tool_events();
+	test_prepare_request();
+	test_prepare_next_turn();
+	test_tool_failures_and_hooks();
+	test_abort_before_tool();
+	test_provider_error();
+	test_provider_error_event_without_message();
+	test_finish_turn_end();
+	test_tool_result_helpers();
+	TAU_TEST_REPORT("test_agent");
+}

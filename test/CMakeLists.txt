@@ -2,8 +2,10 @@ file(GLOB tau_test_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.
 
 find_package(Threads REQUIRED)
 
-add_library(tau_test_support STATIC support/test_server.c)
+add_library(tau_test_support STATIC support/test_server.c support/test_fixture.c)
 target_include_directories(tau_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(tau_test_support PUBLIC
+	TAU_TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 target_link_libraries(tau_test_support PUBLIC tau_core tau_warnings Threads::Threads)
 
 foreach(source ${tau_test_sources})

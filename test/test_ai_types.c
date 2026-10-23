@@ -109,6 +109,48 @@ static void test_message(void) {
 	TAU_CHECK(message.model == NULL);
 }
 
+static void test_copy(void) {
+	tau_ai_message source;
+	tau_ai_message copy;
+	tau_ai_content *content;
+	tau_err err;
+
+	tau_ai_message_init(&source, TAU_AI_ROLE_ASSISTANT, 99);
+	TAU_CHECK_INT_EQ(tau_ai_message_set_meta(&source, "openai", "gpt-test", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_ai_message_set_response_id(&source, "resp_1", &err), TAU_OK);
+	source.usage.input = 10;
+	source.usage.output = 2;
+	source.usage.cache_read = 3;
+	source.stop_reason = TAU_AI_STOP_TOOL_USE;
+	content = tau_ai_message_add(&source, TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, "hello", 5, &err), TAU_OK);
+	content = tau_ai_message_add(&source, TAU_AI_CONTENT_TOOL_CALL, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_call(content, "call_1", "read_file",
+												  "{\"path\":\"x\"}", &err),
+					 TAU_OK);
+
+	TAU_CHECK_INT_EQ(tau_ai_message_copy(NULL, &source, &err), TAU_ERR_INVALID);
+	TAU_CHECK_INT_EQ(tau_ai_message_copy(&copy, NULL, &err), TAU_ERR_INVALID);
+	TAU_CHECK_INT_EQ(tau_ai_message_copy(&copy, &source, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(copy.role, TAU_AI_ROLE_ASSISTANT);
+	TAU_CHECK_INT_EQ(copy.timestamp_ms, 99);
+	TAU_CHECK_INT_EQ(copy.stop_reason, TAU_AI_STOP_TOOL_USE);
+	TAU_CHECK_STR_EQ(copy.provider, "openai");
+	TAU_CHECK_STR_EQ(copy.model, "gpt-test");
+	TAU_CHECK_STR_EQ(copy.response_id, "resp_1");
+	TAU_CHECK_INT_EQ(copy.usage.input, 10);
+	TAU_CHECK_INT_EQ(copy.usage.output, 2);
+	TAU_CHECK_INT_EQ(copy.usage.cache_read, 3);
+	TAU_CHECK_INT_EQ(copy.content_len, 2);
+	TAU_CHECK_STR_EQ(copy.content[0].text, "hello");
+	TAU_CHECK_STR_EQ(copy.content[1].arguments_json, "{\"path\":\"x\"}");
+	TAU_CHECK(source.content[0].text != copy.content[0].text);
+	tau_ai_message_free(&copy);
+	tau_ai_message_free(&source);
+}
+
 static void test_names(void) {
 	TAU_CHECK_STR_EQ(tau_ai_role_name(TAU_AI_ROLE_SYSTEM), "system");
 	TAU_CHECK_STR_EQ(tau_ai_role_name(TAU_AI_ROLE_USER), "user");
@@ -127,6 +169,7 @@ static void test_names(void) {
 int main(void) {
 	test_content();
 	test_message();
+	test_copy();
 	test_names();
 	TAU_TEST_REPORT("test_ai_types");
 }

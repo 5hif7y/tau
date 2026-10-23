@@ -1,10 +1,14 @@
 # PLAN-1 - Plan de acción inmediato
 
 Fecha: 2026-10-23
-Estado: M2 en progreso. M1 completado; la base de pi-ai (tipos, catálogo,
-auth y faux) y los adaptadores Anthropic y OpenAI ya están implementados. Este
-documento es el plan operativo para retomar el trabajo después de una
-compactación de contexto.
+Estado: M2 completado. M3 (agent core) tiene una primera pasada implementada y
+verificada: tipos, `Agent`, loop, steering/follow-up, hooks, eventos,
+scheduling paralelo con callbacks síncronos serializados, `prepare_request` y
+`prepare_next_turn` (solo mensajes). Siguiente: cerrar los pendientes de M3
+(overlap real de tools, reemplazo persistente de contexto/modelo/tools,
+transformaciones de contexto, tool results estructurados y cancelación de
+requests en vuelo) o iniciar M4. Este documento es el plan operativo para
+retomar el trabajo después de una compactación de contexto.
 
 Documentos relacionados:
 
@@ -13,6 +17,9 @@ Documentos relacionados:
 - `RESUMEN-1.md`: resumen de M0-M2, actualizado con OpenAI.
 - `RESUMEN-2.md`: resumen del adaptador OpenAI y cierre de la verificación de
   M2.
+- `RESUMEN-3.md`: provider registry, auth file y `--print`.
+- `RESUMEN-4.md`: retries/backoff, fixtures de wire y cierre de M2.
+- `RESUMEN-5.md`: primera pasada de M3 (agent core).
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -29,7 +36,7 @@ La compatibilidad objetivo es el comportamiento observable de `pi`: sesiones
 JSONL v3, eventos de sesión, comandos RPC, CLI, configuración `.pi/` y wire de
 proveedores.
 
-## 2. Estado actual (M1 + M2 parcial)
+## 2. Estado actual (M2 completado + M3 primera pasada)
 
 ### Implementado y verificado
 
@@ -42,29 +49,57 @@ proveedores.
   determinista), `provider` (vtable/registro por API), `anthropic` (streaming
   HTTP/SSE con texto, thinking, tool calls y errores HTTP) y `openai`
   (streaming Chat Completions con texto, reasoning, tool calls, imágenes,
-  usage y errores HTTP).
+  usage y errores HTTP), `retry` (política HTTP, headers `retry-after` y
+  clasificación de errores de assistant).
+- Retries configurables por request (`max_retries`, `max_retry_delay_ms`) en
+  ambos adaptadores, solo antes de emitir el primer evento.
 - Reactor `poll` con timers, fd watchers, posts, cancelación y stop.
 - `libcurl` multi integrado al reactor; GET/POST, headers, body, proxy,
   timeouts, redirects, streaming y cancelación.
 - Parser SSE incremental con límites y flush en EOF.
-- Servidor HTTP local de test con respuestas chunked.
+- Servidor HTTP local de test con respuestas chunked, secuencias y headers.
+- Fixtures SSE con procedencia en `test/fixtures/ai/` y test dedicado de wire.
+- `src/agent/types.[ch]`: mensajes/eventos del agente, tools, resultados,
+  hooks, configuración y modos de cola.
+- `src/agent/agent.[ch]`: `Agent` opaco con transcript, colas, abort,
+  accessors y helpers de tool result.
+- `src/agent/loop.[ch]`: streaming del proveedor, tool calls, steering,
+  follow-up, `beforeToolCall`/`afterToolCall`/`finishTurn`, `prepareRequest`,
+  `prepareNextTurn` (mensajes), errores y abort.
+- Scheduling paralelo de tools con el orden de eventos de `pi`
+  (`SSESEE` en el caso de test); los callbacks C síncronos se ejecutan uno por
+  uno.
+- `tau_ai_request.tools`: Anthropic serializa `input_schema` y OpenAI
+  `function.parameters`; `tau_ai_message_copy` permite conservar mensajes
+  fuera de los callbacks transitorios.
 - `src/cli/main.c`: `--version`, `--help`, `models list` y `--print`.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 33 tests CTest (26 unitarios + 7 CLI), verdes en Debug/Release GCC,
+- 36 tests CTest (29 unitarios + 7 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
 ### No implementado
 
-- `--mode json` (espera el flujo de eventos de sesión/agente).
-- Retries/backoff y fixtures de wire adicionales.
-- Agente, sesiones, tools, RPC.
+- Overlap real de callbacks de tools; `TAU_AGENT_TOOL_PARALLEL` ya respeta el
+  scheduling y orden de eventos de `pi`, pero los callbacks síncronos se
+  ejecutan serialmente.
+- Reemplazo persistente de contexto, modelo, thinking y tools entre turnos.
+  `prepare_request` ajusta el request actual y `prepare_next_turn` solo agrega
+  mensajes.
+- `convertToLlm`/`transformContext`.
+- Tool results con imágenes/estructurados; por ahora el resultado es texto más
+  `details_json` (no enviado al proveedor).
+- Cancelación de un request HTTP en vuelo al abortar.
+- `--mode json` (se traslada a M4; requiere eventos de sesión/agente).
+- Sesiones, tools de coding, RPC.
 - TUI.
 
-## 3. Siguiente objetivo: M2 - pi-ai fase 1
+## 3. M2 - pi-ai fase 1 (cerrado)
 
-Objetivo: hablar con Anthropic y OpenAI, streamear eventos normalizados y
-exponer un `tau --print` mínimo contra un proveedor real o un `faux` local.
+Objetivo cumplido: hablar con Anthropic y OpenAI, streamear eventos
+normalizados, reintentar fallos transitorios y exponer un `tau --print` mínimo
+contra un proveedor real o un `faux` local. Las subsecciones siguientes quedan
+como registro del diseño implementado.
 
 ### 3.1 Módulos propuestos
 
@@ -192,10 +227,66 @@ tau --print "prompt" --model provider/id [--system "..."] [--max-tokens N]
 
 ### M3 - Agent core
 
-- `agent_loop`, `agent_loop_continue`, `Agent`.
-- Steering, follow-up, queue modes, tool modes, abort.
-- `beforeToolCall`/`afterToolCall`/`finishTurn`/`prepareNextTurn`.
-- Eventos `agent_*`, `turn_*`, `message_*`.
+Objetivo:
+
+- `src/agent/types.[ch]`: contexto, mensajes de agente, tools, eventos,
+  callbacks de hooks y política de colas.
+- `src/agent/loop.[ch]`: `tau_agent_loop` y `tau_agent_loop_continue` con
+  streaming del proveedor, tool calls, steering, follow-up y abort.
+- `src/agent/agent.[ch]`: estado (`messages`, `tools`, `model`, `is_streaming`,
+  `error_message`), subscripción y API de prompt/continue.
+- Tests con `faux` que comparen la secuencia exacta de eventos
+  `agent_start`, `turn_start`, `message_start`, `message_update`,
+  `message_end`, `tool_execution_*`, `turn_end` y `agent_end`.
+- Scheduling secuencial y paralelo; el modo paralelo sigue el orden de eventos
+  de `pi` sin hilos, serializando los callbacks síncronos.
+
+Progreso 2026-10-23:
+
+- `Agent` opaco con transcript propio, acceso de solo lectura, `abort`,
+  `is_streaming`, steering/follow-up y `continue` que drena las colas cuando el
+  último mensaje es del asistente, igual que `pi`.
+- Modos de cola `one-at-a-time` (default, igual que `pi`) y `all`.
+- `tau_agent_loop` emite `agent_*`, `turn_*` y `message_*`; los updates del
+  proveedor se reenvían con el evento AI original.
+- Tool calls: búsqueda por nombre, validación de `required` y tipos de primer
+  nivel, `beforeToolCall` (block/terminate), `afterToolCall` (override),
+  `tool_execution_update`, errores y `terminate`.
+- `TAU_AGENT_TOOL_PARALLEL`: todos los calls se preparan primero, los results
+  inmediatos terminan durante la preparación y los preparados terminan antes de
+  agregar los mensajes en orden. La capacidad del transcript se reserva para
+  evitar invalidar el assistant al agregar results.
+- `prepare_request` ajusta provider/model/messages/tools/prompt/keys/sampling
+  por request. `prepare_next_turn` agrega mensajes copiados antes del siguiente
+  turno y permite que el poll de steering ocurra después del hook, como `pi`.
+- `finishTurn` con `default`/`continue`/`end`, incluido en errores de
+  proveedor; abort se evalúa antes y después de cada tool.
+- Tool results de texto con `is_error`, `duration_ms` y `details_json`
+  retenido en el result (no se serializa al proveedor).
+- `tau_agent_loop_continue` rechaza transcript vacío, solo-system y último
+  mensaje assistant, con los mismos casos que `pi`.
+- 227 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
+
+Pendientes para cerrar M3:
+
+- Overlap real de ejecución de tools; el scheduling paralelo ya es compatible,
+  pero los callbacks C síncronos no pueden solaparse sin una API asíncrona.
+- Reemplazo persistente de contexto/modelo/thinking/tools entre turnos.
+  `prepare_request` es por request y `prepare_next_turn` solo agrega mensajes.
+- `convertToLlm`/`transformContext`.
+- Tool results con contenido estructurado/imágenes y `details` serializados.
+- Cancelación del request HTTP en vuelo cuando se aborta; hoy el abort se
+  aplica al terminar el stream.
+- Portar el resto de escenarios de `packages/agent/test/agent-loop.test.ts`
+  que dependan de esos hooks.
+
+Criterios de cierre:
+
+- Orden de eventos idéntico a `pi` en escenarios con steering y follow-up.
+- Tool calls desconocidas, argumentos inválidos, `beforeToolCall` bloqueante y
+  `afterToolCall` con overrides generan results equivalentes.
+- Abort produce `stop_reason=aborted` y termina sin ejecutar tools pendientes.
+- Cuatro configuraciones de build en verde.
 
 ### M4 - Coding core
 
@@ -250,6 +341,18 @@ tau --print "prompt" --model provider/id [--system "..."] [--max-tokens N]
 9. [x] Implementar Anthropic sobre HTTP/SSE con fixtures.
 10. [x] Implementar OpenAI sobre HTTP/SSE con fixtures.
 11. [x] Implementar storage de auth `0600`.
-12. [x] Implementar `--print`; `--mode json` queda pendiente.
-13. [x] Correr las cuatro configuraciones de build.
-14. [ ] Actualizar `docs/PORT-PLAN.md` (M2 completado) y `README.md` al cerrar M2.
+12. [x] Implementar `--print`; `--mode json` queda para M4.
+13. [x] Implementar retries/backoff y fixtures de wire.
+14. [x] Correr las cuatro configuraciones de build.
+15. [x] Actualizar `docs/PORT-PLAN.md` (M2 completado), `README.md` y
+    `RESUMEN-4.md`.
+16. [x] Implementar tipos, loop y estado de M3.
+17. [x] Implementar colas, hooks, abort y `continue` con drenaje de colas.
+18. [x] Agregar `test/test_agent.c` y correr las cuatro configuraciones.
+19. [x] Actualizar `docs/PORT-PLAN.md` (M3 primera pasada), `README.md` y
+    `RESUMEN-5.md`.
+20. [x] Implementar scheduling paralelo (event order de `pi`) y hooks
+    `prepare_request`/`prepare_next_turn` (mensajes).
+21. [ ] Cerrar los pendientes de M3: overlap real de tools, reemplazo
+    persistente de contexto/modelo/tools, context transforms, tool results
+    estructurados y cancelación de requests en vuelo.

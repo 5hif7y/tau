@@ -1,0 +1,13 @@
+: Ported from pi packages/ai/test/openai-completions-provider-stream-event.test.ts at 42cb822f1.
+: Rendered as raw SSE for tau with CRLF line endings and no blank line after [DONE].
+data: {"id":"chatcmpl-fixture","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fixture","choices":[{"index":0,"delta":{"content":"fixture"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fixture","choices":[{"index":0,"delta":{"content":" ok"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fixture","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":3}}}
+
+data: {"id":"chatcmpl-fixture","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]

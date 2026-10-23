@@ -17,6 +17,8 @@ static int stream_anthropic(void *state, const tau_ai_request *request, const ch
 	options.system_prompt = request->system_prompt;
 	options.messages = request->messages;
 	options.message_len = request->message_len;
+	options.tools = request->tools;
+	options.tool_len = request->tool_len;
 	options.max_tokens = request->max_tokens;
 	options.temperature = request->temperature;
 	options.has_temperature = request->has_temperature;
@@ -24,6 +26,8 @@ static int stream_anthropic(void *state, const tau_ai_request *request, const ch
 	options.on_event = on_event;
 	options.ctx = ctx;
 	options.timeout_ms = request->timeout_ms;
+	options.max_retries = request->max_retries;
+	options.max_retry_delay_ms = request->max_retry_delay_ms;
 	return tau_ai_anthropic_stream(&options, err);
 }
 
@@ -39,6 +43,8 @@ static int stream_openai(void *state, const tau_ai_request *request, const char 
 	options.system_prompt = request->system_prompt;
 	options.messages = request->messages;
 	options.message_len = request->message_len;
+	options.tools = request->tools;
+	options.tool_len = request->tool_len;
 	options.max_tokens = request->max_tokens;
 	options.temperature = request->temperature;
 	options.has_temperature = request->has_temperature;
@@ -46,6 +52,8 @@ static int stream_openai(void *state, const tau_ai_request *request, const char 
 	options.on_event = on_event;
 	options.ctx = ctx;
 	options.timeout_ms = request->timeout_ms;
+	options.max_retries = request->max_retries;
+	options.max_retry_delay_ms = request->max_retry_delay_ms;
 	return tau_ai_openai_stream(&options, err);
 }
 

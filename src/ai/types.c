@@ -310,6 +310,76 @@ int tau_ai_message_set_error(tau_ai_message *message, const char *text, tau_err 
 	return rc;
 }
 
+int tau_ai_message_copy(tau_ai_message *dst, const tau_ai_message *src, tau_err *err) {
+	size_t i;
+	int rc;
+
+	if (dst == NULL || src == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "ai-types", "null message");
+		return TAU_ERR_INVALID;
+	}
+	tau_ai_message_init(dst, src->role, src->timestamp_ms);
+	dst->usage = src->usage;
+	dst->stop_reason = src->stop_reason;
+	rc = tau_ai_message_set_meta(dst, src->provider, src->model, err);
+	if (rc != TAU_OK) {
+		goto fail;
+	}
+	rc = tau_ai_message_set_response_id(dst, src->response_id, err);
+	if (rc != TAU_OK) {
+		goto fail;
+	}
+	if (src->error_message != NULL) {
+		rc = tau_ai_message_set_error(dst, src->error_message, err);
+		if (rc != TAU_OK) {
+			goto fail;
+		}
+	}
+	for (i = 0; i < src->content_len; i++) {
+		const tau_ai_content *content = &src->content[i];
+		tau_ai_content *copy = tau_ai_message_add(dst, content->type, err);
+		if (copy == NULL) {
+			rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+			goto fail;
+		}
+		switch (content->type) {
+		case TAU_AI_CONTENT_TEXT:
+			rc = tau_ai_content_set_text(copy, content->text != NULL ? content->text : "",
+										 content->text_len, err);
+			break;
+		case TAU_AI_CONTENT_THINKING:
+			rc = tau_ai_content_set_thinking(copy, content->text != NULL ? content->text : "",
+											content->text_len, content->signature, err);
+			break;
+		case TAU_AI_CONTENT_IMAGE:
+			rc = tau_ai_content_set_image(copy, content->mime_type, content->data,
+										 content->data_len, err);
+			break;
+		case TAU_AI_CONTENT_TOOL_CALL:
+			rc = tau_ai_content_set_tool_call(copy, content->tool_call_id, content->tool_name,
+											 content->arguments_json, err);
+			break;
+		case TAU_AI_CONTENT_TOOL_RESULT:
+			rc = tau_ai_content_set_tool_result(copy, content->tool_call_id, content->tool_name,
+											   content->text != NULL ? content->text : "",
+											   content->text_len, content->is_error, err);
+			break;
+		default:
+			rc = TAU_ERR_INVALID;
+			tau_err_set(err, rc, "ai-types", "unknown content type");
+			break;
+		}
+		if (rc != TAU_OK) {
+			goto fail;
+		}
+	}
+	return TAU_OK;
+
+fail:
+	tau_ai_message_free(dst);
+	return rc;
+}
+
 const char *tau_ai_role_name(tau_ai_role role) {
 	switch (role) {
 	case TAU_AI_ROLE_SYSTEM:

@@ -33,7 +33,8 @@ struct tau_test_server {
 	char path[256];
 	char *body;
 	size_t body_len;
-	tau_test_response response;
+	tau_test_response *responses;
+	size_t response_count;
 };
 
 static const char *status_reason(int status) {
@@ -46,10 +47,26 @@ static const char *status_reason(int status) {
 		return "No Content";
 	case 400:
 		return "Bad Request";
+	case 408:
+		return "Request Timeout";
+	case 409:
+		return "Conflict";
+	case 429:
+		return "Too Many Requests";
 	case 404:
 		return "Not Found";
 	case 500:
 		return "Internal Server Error";
+	case 502:
+		return "Bad Gateway";
+	case 503:
+		return "Service Unavailable";
+	case 504:
+		return "Gateway Timeout";
+	case 520:
+		return "Web Server Returned an Unknown Error";
+	case 524:
+		return "A Timeout Occurred";
 	default:
 		return "OK";
 	}
@@ -111,6 +128,20 @@ static void store_request(tau_test_server *server, const char *method, const cha
 	(void)pthread_mutex_unlock(&server->lock);
 }
 
+static tau_test_response next_response(tau_test_server *server) {
+	unsigned index;
+	tau_test_response response;
+
+	(void)pthread_mutex_lock(&server->lock);
+	index = server->requests;
+	if (index >= server->response_count) {
+		index = (unsigned)(server->response_count - 1);
+	}
+	response = server->responses[index];
+	(void)pthread_mutex_unlock(&server->lock);
+	return response;
+}
+
 static void handle_connection(tau_test_server *server, int fd) {
 	char buffer[16384];
 	size_t used = 0;
@@ -126,6 +157,7 @@ static void handle_connection(tau_test_server *server, int fd) {
 	int header_len;
 	size_t offset;
 	size_t chunk_size;
+	tau_test_response response;
 
 	while (used < sizeof(buffer) - 1) {
 		ssize_t received = recv(fd, buffer + used, sizeof(buffer) - 1 - used, 0);
@@ -171,22 +203,30 @@ static void handle_connection(tau_test_server *server, int fd) {
 		have += (size_t)received;
 	}
 	body[body_len] = '\0';
+	response = next_response(server);
 	store_request(server, method, path, body, body_len);
-	if (server->response.no_response) {
+	if (response.no_response) {
 		return;
 	}
-	if (server->response.delay_ms != 0) {
-		tau_sleep_ms(server->response.delay_ms);
+	if (response.delay_ms != 0) {
+		tau_sleep_ms(response.delay_ms);
 	}
 	header_len = snprintf(header, sizeof(header),
 						  "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nConnection: close\r\n",
-						  server->response.status, status_reason(server->response.status),
-						  server->response.content_type != NULL ? server->response.content_type
-																 : "text/plain");
+						  response.status, status_reason(response.status),
+						  response.content_type != NULL ? response.content_type : "text/plain");
 	if (header_len < 0 || (size_t)header_len >= sizeof(header)) {
 		return;
 	}
-	if (server->response.chunked) {
+	if (response.headers != NULL) {
+		int extra = snprintf(header + header_len, sizeof(header) - (size_t)header_len, "%s",
+							 response.headers);
+		if (extra < 0 || (size_t)extra >= sizeof(header) - (size_t)header_len) {
+			return;
+		}
+		header_len += extra;
+	}
+	if (response.chunked) {
 		int extra = snprintf(header + header_len, sizeof(header) - (size_t)header_len,
 							 "Transfer-Encoding: chunked\r\n\r\n");
 		if (extra < 0 || (size_t)extra >= sizeof(header) - (size_t)header_len) {
@@ -195,7 +235,7 @@ static void handle_connection(tau_test_server *server, int fd) {
 		header_len += extra;
 	} else {
 		int extra = snprintf(header + header_len, sizeof(header) - (size_t)header_len,
-							 "Content-Length: %zu\r\n\r\n", server->response.body_len);
+							 "Content-Length: %zu\r\n\r\n", response.body_len);
 		if (extra < 0 || (size_t)extra >= sizeof(header) - (size_t)header_len) {
 			return;
 		}
@@ -204,16 +244,16 @@ static void handle_connection(tau_test_server *server, int fd) {
 	if (!send_all(fd, header, (size_t)header_len)) {
 		return;
 	}
-	if (!server->response.chunked) {
-		if (server->response.body_len != 0) {
-			(void)send_all(fd, server->response.body, server->response.body_len);
+	if (!response.chunked) {
+		if (response.body_len != 0) {
+			(void)send_all(fd, response.body, response.body_len);
 		}
 		return;
 	}
-	chunk_size = server->response.chunk_size != 0 ? server->response.chunk_size : 4;
-	for (offset = 0; offset < server->response.body_len; offset += chunk_size) {
+	chunk_size = response.chunk_size != 0 ? response.chunk_size : 4;
+	for (offset = 0; offset < response.body_len; offset += chunk_size) {
 		char chunk_header[32];
-		size_t remaining = server->response.body_len - offset;
+		size_t remaining = response.body_len - offset;
 		size_t size = remaining < chunk_size ? remaining : chunk_size;
 		int chunk_len = snprintf(chunk_header, sizeof(chunk_header), "%zx\r\n", size);
 
@@ -221,12 +261,12 @@ static void handle_connection(tau_test_server *server, int fd) {
 			return;
 		}
 		if (!send_all(fd, chunk_header, (size_t)chunk_len) ||
-			!send_all(fd, server->response.body + offset, size) ||
+			!send_all(fd, response.body + offset, size) ||
 			!send_all(fd, "\r\n", 2)) {
 			return;
 		}
-		if (server->response.chunk_delay_ms != 0) {
-			tau_sleep_ms(server->response.chunk_delay_ms);
+		if (response.chunk_delay_ms != 0) {
+			tau_sleep_ms(response.chunk_delay_ms);
 		}
 	}
 	(void)send_all(fd, "0\r\n\r\n", 5);
@@ -271,13 +311,14 @@ static void *server_thread(void *arg) {
 	return NULL;
 }
 
-int tau_test_server_start(tau_test_server **out, const tau_test_response *response, tau_err *err) {
+int tau_test_server_start_sequence(tau_test_server **out, const tau_test_response *responses,
+								   size_t response_count, tau_err *err) {
 	tau_test_server *server;
 	struct sockaddr_in address;
 	socklen_t address_len;
 	int fd;
 
-	if (out == NULL || response == NULL) {
+	if (out == NULL || responses == NULL || response_count == 0) {
 		tau_err_set(err, TAU_ERR_INVALID, "test-server", "invalid parameters");
 		return TAU_ERR_INVALID;
 	}
@@ -288,9 +329,17 @@ int tau_test_server_start(tau_test_server **out, const tau_test_response *respon
 		tau_err_set(err, TAU_ERR_NOMEM, "test-server", "out of memory");
 		return TAU_ERR_NOMEM;
 	}
-	server->response = *response;
+	server->responses = (tau_test_response *)malloc(response_count * sizeof(*responses));
+	if (server->responses == NULL) {
+		free(server);
+		tau_err_set(err, TAU_ERR_NOMEM, "test-server", "out of memory");
+		return TAU_ERR_NOMEM;
+	}
+	memcpy(server->responses, responses, response_count * sizeof(*responses));
+	server->response_count = response_count;
 	server->listen_fd = -1;
 	if (pthread_mutex_init(&server->lock, NULL) != 0) {
+		free(server->responses);
 		free(server);
 		tau_err_set(err, TAU_ERR_STATE, "test-server", "failed to initialize mutex");
 		return TAU_ERR_STATE;
@@ -299,6 +348,7 @@ int tau_test_server_start(tau_test_server **out, const tau_test_response *respon
 	if (fd < 0) {
 		tau_err_set_errno(err, "test-server", "socket");
 		pthread_mutex_destroy(&server->lock);
+		free(server->responses);
 		free(server);
 		return TAU_ERR_IO;
 	}
@@ -315,6 +365,7 @@ int tau_test_server_start(tau_test_server **out, const tau_test_response *respon
 		tau_err_set_errno(err, "test-server", "bind/listen");
 		(void)close(fd);
 		pthread_mutex_destroy(&server->lock);
+		free(server->responses);
 		free(server);
 		return TAU_ERR_IO;
 	}
@@ -323,6 +374,7 @@ int tau_test_server_start(tau_test_server **out, const tau_test_response *respon
 		tau_err_set_errno(err, "test-server", "getsockname");
 		(void)close(fd);
 		pthread_mutex_destroy(&server->lock);
+		free(server->responses);
 		free(server);
 		return TAU_ERR_IO;
 	}
@@ -332,12 +384,17 @@ int tau_test_server_start(tau_test_server **out, const tau_test_response *respon
 		tau_err_set(err, TAU_ERR_STATE, "test-server", "failed to start thread");
 		(void)close(fd);
 		pthread_mutex_destroy(&server->lock);
+		free(server->responses);
 		free(server);
 		return TAU_ERR_STATE;
 	}
 	server->thread_started = true;
 	*out = server;
 	return TAU_OK;
+}
+
+int tau_test_server_start(tau_test_server **out, const tau_test_response *response, tau_err *err) {
+	return tau_test_server_start_sequence(out, response, 1, err);
 }
 
 uint16_t tau_test_server_port(const tau_test_server *server) {
@@ -380,6 +437,7 @@ void tau_test_server_stop(tau_test_server *server) {
 		server->listen_fd = -1;
 	}
 	free(server->body);
+	free(server->responses);
 	pthread_mutex_destroy(&server->lock);
 	free(server);
 }

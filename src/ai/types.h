@@ -101,10 +101,18 @@ typedef struct {
 } tau_ai_event;
 
 typedef struct {
+	const char *name;
+	const char *description;
+	const char *parameters_json;
+} tau_ai_tool;
+
+typedef struct {
 	const char *provider;
 	const char *model;
 	const tau_ai_message *messages;
 	size_t message_len;
+	const tau_ai_tool *tools;
+	size_t tool_len;
 	const char *system_prompt;
 	const char *api_key;
 	uint32_t max_tokens;
@@ -112,6 +120,8 @@ typedef struct {
 	bool has_temperature;
 	const char *thinking_level;
 	uint32_t timeout_ms;
+	unsigned max_retries;
+	uint32_t max_retry_delay_ms;
 } tau_ai_request;
 
 typedef void (*tau_ai_event_cb)(const tau_ai_event *event, void *ctx);
@@ -131,6 +141,7 @@ int tau_ai_content_set_tool_result(tau_ai_content *content, const char *call_id,
 
 void tau_ai_message_init(tau_ai_message *message, tau_ai_role role, int64_t timestamp_ms);
 void tau_ai_message_free(tau_ai_message *message);
+int tau_ai_message_copy(tau_ai_message *dst, const tau_ai_message *src, tau_err *err);
 tau_ai_content *tau_ai_message_add(tau_ai_message *message, tau_ai_content_type type, tau_err *err);
 int tau_ai_message_set_meta(tau_ai_message *message, const char *provider, const char *model,
 							tau_err *err);

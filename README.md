@@ -2,13 +2,19 @@
 
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
-Status: M2 in progress. The I/O runtime (reactor, streams, HTTP, SSE), core
-crypto/encoding helpers, the AI foundation (normalized message/types, model
-catalog, API-key resolution, and a deterministic `faux` provider), the
-streaming Anthropic and OpenAI adapters, the provider registry, auth-file
-storage, and `tau --print` are implemented. `tau models list` and one-shot
-`--print` runs are available. `--mode json`, the agent, sessions, and RPC are
-still in progress.
+Status: M2 complete; M3 (agent core) has a verified first pass. The I/O runtime
+(reactor, streams, HTTP, SSE), core crypto/encoding helpers, the AI foundation
+(normalized message/types, model catalog, API-key resolution, and a
+deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
+provider retries/backoff, the provider registry, auth-file storage, wire
+fixtures, and `tau --print` are implemented. The M3 first pass adds the opaque
+`Agent`, its loop, tool scheduling, steering/follow-up queues, hooks, and
+agent/turn/message events. `TAU_AGENT_TOOL_PARALLEL` follows pi's scheduling and
+event order while serializing the synchronous C callbacks. `prepare_request`
+and messages-only `prepare_next_turn` hooks are available. Remaining M3 work:
+true callback overlap, persistent context/model/tool replacement, context
+transforms, structured/image tool results, and in-flight request cancellation.
+`--mode json` (moved to M4), sessions, and RPC are still in progress.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -16,7 +22,8 @@ embedded C API. The interactive TUI is deferred.
 - Port plan: [docs/PORT-PLAN.md](docs/PORT-PLAN.md)
 - Immediate action plan: [PLAN-1.md](PLAN-1.md)
 - Work summaries: [RESUMEN-1.md](RESUMEN-1.md), [RESUMEN-2.md](RESUMEN-2.md),
-  [RESUMEN-3.md](RESUMEN-3.md)
+  [RESUMEN-3.md](RESUMEN-3.md), [RESUMEN-4.md](RESUMEN-4.md),
+  [RESUMEN-5.md](RESUMEN-5.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3, RPC/JSON event protocol, CLI behavior
 
@@ -64,17 +71,21 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
   SHA-256, base64, and UUID.
 - `src/ai/` — normalized AI messages/content/events, model catalog and parser,
   API-key resolution (env and `auth.json`), the deterministic `faux` provider,
-  the provider vtable/registry, and the streaming Anthropic Messages and OpenAI
-  Chat Completions adapters.
+  the provider vtable/registry, provider retry policy, and the streaming
+  Anthropic Messages and OpenAI Chat Completions adapters.
+- `src/agent/` — agent/tool/event types, the opaque `Agent` state, and the
+  loop (provider streaming, sequential/parallel-scheduled tools,
+  steering/follow-up, request/next-turn hooks, abort).
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries, and random bytes.
 - `src/cli/` — CLI entry point, `tau models list`, and `tau --print`.
-- `test/` — CTest suites, shared assertions, and the local HTTP test server.
+- `test/` — CTest suites, shared assertions, the local HTTP test server, and
+  ported SSE fixtures with provenance.
 - `third_party/` — pinned `yyjson` and `utf8proc`.
 - `docs/` — port plan.
 
 ## Current verification
 
-33 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
-Clang ASan/UBSan+LSan. Tests use only local `127.0.0.1` servers and never
-contact external networks.
+36 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+Clang ASan/UBSan+LSan. `test_agent` runs 227 checks. Tests use only local
+`127.0.0.1` servers and never contact external networks.

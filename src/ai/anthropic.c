@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ai/retry.h"
 #include "core/base64.h"
 #include "core/http.h"
 #include "core/sched.h"
@@ -27,6 +28,9 @@ typedef struct {
 	tau_ai_event_cb cb;
 	void *userdata;
 	tau_err_code result;
+	tau_err last_error;
+	tau_ai_retry_headers retry_headers;
+	long status;
 	bool sched_ready;
 	bool finished;
 	bool started;
@@ -147,27 +151,40 @@ static void emit_done(anthropic_stream *stream) {
 }
 
 static void emit_error(anthropic_stream *stream, tau_err_code code, const char *message) {
-	tau_err error;
-	tau_ai_event event;
-
 	if (stream->finished) {
 		return;
 	}
 	(void)tau_ai_message_set_error(&stream->message, message, NULL);
 	stream->message.stop_reason = TAU_AI_STOP_ERROR;
-	tau_err_set(&error, code, "anthropic", "%s", message != NULL ? message : "provider error");
-	memset(&event, 0, sizeof(event));
-	event.type = TAU_AI_EVENT_ERROR;
-	event.message = &stream->message;
-	event.partial = &stream->message;
-	event.reason = TAU_AI_STOP_ERROR;
-	event.error = &error;
-	stream->cb(&event, stream->userdata);
+	tau_err_set(&stream->last_error, code, "anthropic", "%s",
+				message != NULL ? message : "provider error");
 	stream->finished = true;
 	stream->result = code;
 	if (stream->sched_ready) {
 		tau_sched_stop(&stream->sched);
 	}
+}
+
+/*
+ * Transport failures are reported by the retry loop, not by a single attempt.
+ * This lets the loop discard a failed attempt without emitting duplicate or
+ * misleading error events. A partial message is preserved when an error occurs
+ * after the stream has started.
+ */
+static void notify_error(tau_ai_message *message, const tau_err *error, tau_ai_event_cb cb,
+						 void *ctx) {
+	tau_ai_event event;
+
+	if (message->stop_reason == TAU_AI_STOP_PENDING) {
+		message->stop_reason = TAU_AI_STOP_ERROR;
+	}
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_ERROR;
+	event.message = message;
+	event.partial = message;
+	event.reason = message->stop_reason;
+	event.error = error;
+	cb(&event, ctx);
 }
 
 static void ensure_started(anthropic_stream *stream) {
@@ -534,12 +551,19 @@ static void on_body(const char *data, size_t len, void *ctx) {
 	}
 }
 
+static void on_headers(const char *data, size_t len, void *ctx) {
+	anthropic_stream *stream = (anthropic_stream *)ctx;
+
+	tau_ai_retry_headers_capture(&stream->retry_headers, data, len);
+}
+
 static void on_complete(long status, const tau_err *err, void *ctx) {
 	anthropic_stream *stream = (anthropic_stream *)ctx;
 
 	if (stream->finished) {
 		return;
 	}
+	stream->status = status;
 	if (err != NULL && err->code != TAU_OK) {
 		emit_error(stream, err->code, err->message);
 		return;
@@ -710,6 +734,33 @@ static yyjson_mut_val *build_content_block(yyjson_mut_doc *doc, const tau_ai_con
 	return NULL;
 }
 
+static yyjson_mut_val *copy_schema(yyjson_mut_doc *doc, const char *json, tau_err *err) {
+	yyjson_doc *parsed;
+	yyjson_val *root;
+	yyjson_mut_val *copy;
+
+	if (json == NULL || json[0] == '\0') {
+		return yyjson_mut_obj(doc);
+	}
+	parsed = read_json(json, strlen(json));
+	if (parsed == NULL) {
+		tau_err_set(err, TAU_ERR_JSON, "anthropic", "invalid tool parameters JSON");
+		return NULL;
+	}
+	root = yyjson_doc_get_root(parsed);
+	if (root == NULL || !yyjson_is_obj(root)) {
+		tau_err_set(err, TAU_ERR_INVALID, "anthropic", "tool parameters must be an object");
+		yyjson_doc_free(parsed);
+		return NULL;
+	}
+	copy = yyjson_val_mut_copy(doc, root);
+	yyjson_doc_free(parsed);
+	if (copy == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "anthropic", "out of memory copying tool parameters");
+	}
+	return copy;
+}
+
 static uint32_t thinking_budget_for_level(const char *level) {
 	if (level == NULL || level[0] == '\0' || strcmp(level, "off") == 0) {
 		return 0;
@@ -735,6 +786,7 @@ static int build_request(const tau_ai_anthropic_options *options, tau_str *out, 
 	yyjson_mut_val *root;
 	yyjson_mut_val *messages;
 	yyjson_mut_val *thinking;
+	yyjson_mut_val *tools;
 	uint32_t max_tokens;
 	uint32_t thinking_budget;
 	size_t i;
@@ -860,6 +912,35 @@ static int build_request(const tau_ai_anthropic_options *options, tau_str *out, 
 		return TAU_ERR_INVALID;
 	}
 	yyjson_mut_obj_add_val(doc, root, "messages", messages);
+	if (options->tool_len != 0) {
+		tools = yyjson_mut_arr(doc);
+		if (tools == NULL) {
+			tau_err_set(err, TAU_ERR_NOMEM, "anthropic", "out of memory building tools");
+			yyjson_mut_doc_free(doc);
+			return TAU_ERR_NOMEM;
+		}
+		for (i = 0; i < options->tool_len; i++) {
+			const tau_ai_tool *tool = &options->tools[i];
+			yyjson_mut_val *tool_obj = yyjson_mut_obj(doc);
+			yyjson_mut_val *schema = copy_schema(doc, tool->parameters_json, err);
+			if (tool_obj == NULL || schema == NULL) {
+				if (err != NULL && err->code == TAU_OK) {
+					tau_err_set(err, TAU_ERR_NOMEM, "anthropic",
+								"out of memory building tools");
+				}
+				yyjson_mut_doc_free(doc);
+				return err != NULL ? err->code : TAU_ERR_NOMEM;
+			}
+			yyjson_mut_obj_add_strcpy(doc, tool_obj, "name",
+									  tool->name != NULL ? tool->name : "");
+			if (tool->description != NULL) {
+				yyjson_mut_obj_add_strcpy(doc, tool_obj, "description", tool->description);
+			}
+			yyjson_mut_obj_add_val(doc, tool_obj, "input_schema", schema);
+			yyjson_mut_arr_append(tools, tool_obj);
+		}
+		yyjson_mut_obj_add_val(doc, root, "tools", tools);
+	}
 	text = yyjson_mut_write(doc, YYJSON_WRITE_NOFLAG, &len);
 	if (text == NULL) {
 		tau_err_set(err, TAU_ERR_JSON, "anthropic", "failed to serialize request");
@@ -888,15 +969,124 @@ static char *build_url(const char *base_url) {
 	return url;
 }
 
-int tau_ai_anthropic_stream(const tau_ai_anthropic_options *options, tau_err *err) {
+typedef struct {
+	tau_err_code result;
+	tau_err error;
+	tau_ai_retry_headers retry_headers;
+	tau_ai_message message;
+	long status;
+	bool started;
+} anthropic_attempt_result;
+
+static int anthropic_attempt(const tau_ai_anthropic_options *options, const char *url,
+							 const char *const *headers, const tau_str *body,
+							 anthropic_attempt_result *out, tau_err *err) {
 	anthropic_stream stream;
 	tau_http_request request;
 	tau_http_callbacks callbacks;
 	tau_sse_callbacks sse_callbacks;
+	bool sched_initialized = false;
+	bool http_initialized = false;
+	bool sse_initialized = false;
+	int rc = TAU_OK;
+
+	memset(out, 0, sizeof(*out));
+	tau_err_clear(&out->error);
+	memset(&stream, 0, sizeof(stream));
+	stream.cb = options->on_event;
+	stream.userdata = options->ctx;
+	stream.result = TAU_OK;
+	tau_str_init(&stream.raw_body);
+	tau_ai_message_init(&stream.message, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_now_ms());
+	if (tau_ai_message_set_meta(&stream.message, "anthropic", options->model, err) != TAU_OK) {
+		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+		goto cleanup;
+	}
+	if (tau_sched_init(&stream.sched, err) != TAU_OK) {
+		rc = err != NULL ? err->code : TAU_ERR_STATE;
+		goto cleanup;
+	}
+	sched_initialized = true;
+	stream.sched_ready = true;
+	if (tau_http_init(&stream.http, &stream.sched, err) != TAU_OK) {
+		rc = err != NULL ? err->code : TAU_ERR_STATE;
+		goto cleanup;
+	}
+	http_initialized = true;
+	memset(&sse_callbacks, 0, sizeof(sse_callbacks));
+	sse_callbacks.on_event = on_sse_event;
+	if (tau_sse_init(&stream.sse, &sse_callbacks, &stream, TAU_SSE_DEFAULT_MAX_LINE,
+					 TAU_SSE_DEFAULT_MAX_EVENT, err) != TAU_OK) {
+		rc = err != NULL ? err->code : TAU_ERR_STATE;
+		goto cleanup;
+	}
+	sse_initialized = true;
+	memset(&callbacks, 0, sizeof(callbacks));
+	callbacks.on_headers = on_headers;
+	callbacks.on_body = on_body;
+	callbacks.on_complete = on_complete;
+	memset(&request, 0, sizeof(request));
+	request.method = "POST";
+	request.url = url;
+	request.headers = headers;
+	request.body = body->data;
+	request.body_len = body->len;
+	request.connect_timeout_ms = 10000;
+	request.total_timeout_ms = options->timeout_ms != 0 ? (long)options->timeout_ms
+													   : (long)ANTHROPIC_DEFAULT_TIMEOUT_MS;
+	request.follow_redirects = false;
+	request.user_agent = "tau/0.1.0";
+	stream.handle = tau_http_start(&stream.http, &request, &callbacks, &stream, err);
+	if (stream.handle == NULL) {
+		rc = err != NULL ? err->code : TAU_ERR_STATE;
+		goto cleanup;
+	}
+	while (!stream.finished) {
+		rc = tau_sched_run(&stream.sched);
+		if (rc != TAU_OK) {
+			if (!stream.finished) {
+				emit_error(&stream, rc, "scheduler stopped");
+			}
+			break;
+		}
+	}
+	if (stream.result != TAU_OK) {
+		rc = stream.result;
+	}
+
+cleanup:
+	if (stream.handle != NULL) {
+		tau_http_handle_free(stream.handle);
+	}
+	if (sse_initialized) {
+		tau_sse_free(&stream.sse);
+	}
+	if (http_initialized) {
+		tau_http_free(&stream.http);
+	}
+	if (sched_initialized) {
+		tau_sched_free(&stream.sched);
+	}
+	tau_str_free(&stream.raw_body);
+	out->message = stream.message;
+	memset(&stream.message, 0, sizeof(stream.message));
+	out->result = rc;
+	out->status = stream.status;
+	out->started = stream.started;
+	out->retry_headers = stream.retry_headers;
+	out->error = stream.last_error;
+	if (rc != TAU_OK && out->error.code == TAU_OK && err != NULL) {
+		out->error = *err;
+	}
+	return rc;
+}
+
+int tau_ai_anthropic_stream(const tau_ai_anthropic_options *options, tau_err *err) {
 	tau_str body;
 	char auth_header[1024];
 	const char *headers[6];
 	char *url;
+	unsigned attempt;
 	int rc;
 	int header_len;
 
@@ -909,67 +1099,20 @@ int tau_ai_anthropic_stream(const tau_ai_anthropic_options *options, tau_err *er
 		tau_err_set(err, TAU_ERR_INVALID, "anthropic", "null message array");
 		return TAU_ERR_INVALID;
 	}
-	memset(&stream, 0, sizeof(stream));
-	stream.cb = options->on_event;
-	stream.userdata = options->ctx;
-	stream.result = TAU_OK;
-	tau_str_init(&stream.raw_body);
 	tau_str_init(&body);
-	tau_ai_message_init(&stream.message, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_now_ms());
-	if (tau_ai_message_set_meta(&stream.message, "anthropic", options->model, err) != TAU_OK) {
-		tau_ai_message_free(&stream.message);
-		return err != NULL ? err->code : TAU_ERR_NOMEM;
-	}
 	if (build_request(options, &body, err) != TAU_OK) {
-		tau_ai_message_free(&stream.message);
 		tau_str_free(&body);
 		return err != NULL ? err->code : TAU_ERR_NOMEM;
 	}
 	url = build_url(options->base_url);
 	if (url == NULL) {
-		tau_ai_message_free(&stream.message);
 		tau_str_free(&body);
 		tau_err_set(err, TAU_ERR_NOMEM, "anthropic", "out of memory building URL");
 		return TAU_ERR_NOMEM;
 	}
-	if (tau_sched_init(&stream.sched, err) != TAU_OK) {
-		free(url);
-		tau_ai_message_free(&stream.message);
-		tau_str_free(&body);
-		return err != NULL ? err->code : TAU_ERR_STATE;
-	}
-	stream.sched_ready = true;
-	if (tau_http_init(&stream.http, &stream.sched, err) != TAU_OK) {
-		free(url);
-		tau_sched_free(&stream.sched);
-		tau_ai_message_free(&stream.message);
-		tau_str_free(&body);
-		return err != NULL ? err->code : TAU_ERR_STATE;
-	}
-	memset(&sse_callbacks, 0, sizeof(sse_callbacks));
-	sse_callbacks.on_event = on_sse_event;
-	if (tau_sse_init(&stream.sse, &sse_callbacks, &stream, TAU_SSE_DEFAULT_MAX_LINE,
-					 TAU_SSE_DEFAULT_MAX_EVENT, err) != TAU_OK) {
-		free(url);
-		tau_http_free(&stream.http);
-		tau_sched_free(&stream.sched);
-		tau_ai_message_free(&stream.message);
-		tau_str_free(&body);
-		return err != NULL ? err->code : TAU_ERR_STATE;
-	}
-	memset(&callbacks, 0, sizeof(callbacks));
-	callbacks.on_body = on_body;
-	callbacks.on_complete = on_complete;
-	memset(&request, 0, sizeof(request));
-	request.method = "POST";
-	request.url = url;
 	header_len = snprintf(auth_header, sizeof(auth_header), "x-api-key: %s", options->api_key);
 	if (header_len < 0 || header_len >= (int)sizeof(auth_header)) {
 		free(url);
-		tau_sse_free(&stream.sse);
-		tau_http_free(&stream.http);
-		tau_sched_free(&stream.sched);
-		tau_ai_message_free(&stream.message);
 		tau_str_free(&body);
 		tau_err_set(err, TAU_ERR_INVALID, "anthropic", "API key header is too long");
 		return TAU_ERR_INVALID;
@@ -979,40 +1122,51 @@ int tau_ai_anthropic_stream(const tau_ai_anthropic_options *options, tau_err *er
 	headers[2] = "anthropic-version: 2023-06-01";
 	headers[3] = auth_header;
 	headers[4] = NULL;
-	request.headers = headers;
-	request.body = body.data;
-	request.body_len = body.len;
-	request.connect_timeout_ms = 10000;
-	request.total_timeout_ms = options->timeout_ms != 0 ? (long)options->timeout_ms
-													   : (long)ANTHROPIC_DEFAULT_TIMEOUT_MS;
-	request.follow_redirects = false;
-	request.user_agent = "tau/0.1.0";
-	stream.handle = tau_http_start(&stream.http, &request, &callbacks, &stream, err);
-	if (stream.handle == NULL) {
-		free(url);
-		tau_sse_free(&stream.sse);
-		tau_http_free(&stream.http);
-		tau_sched_free(&stream.sched);
-		tau_ai_message_free(&stream.message);
-		tau_str_free(&body);
-		return err != NULL ? err->code : TAU_ERR_STATE;
-	}
-	while (!stream.finished) {
-		rc = tau_sched_run(&stream.sched);
-		if (rc != TAU_OK) {
-			if (!stream.finished) {
-				emit_error(&stream, rc, "scheduler stopped");
-			}
+
+	rc = TAU_OK;
+	for (attempt = 0;; attempt++) {
+		anthropic_attempt_result result;
+		tau_err delay_err;
+		uint32_t delay_ms = 0;
+		bool retryable = false;
+
+		rc = anthropic_attempt(options, url, headers, &body, &result, err);
+		if (rc == TAU_OK) {
+			tau_ai_message_free(&result.message);
 			break;
+		}
+		if (attempt >= options->max_retries || result.started) {
+			notify_error(&result.message, &result.error, options->on_event, options->ctx);
+			tau_ai_message_free(&result.message);
+			break;
+		}
+		if (result.status >= 400) {
+			retryable = tau_ai_retry_allowed(result.status, &result.retry_headers);
+		} else if (result.status == 0 &&
+				   (rc == TAU_ERR_IO || rc == TAU_ERR_TIMEOUT)) {
+			retryable = true;
+		}
+		if (!retryable) {
+			notify_error(&result.message, &result.error, options->on_event, options->ctx);
+			tau_ai_message_free(&result.message);
+			break;
+		}
+		tau_err_clear(&delay_err);
+		if (tau_ai_retry_delay_ms(&result.retry_headers, attempt, options->max_retry_delay_ms,
+								  &delay_ms, &delay_err) != TAU_OK) {
+			tau_err_set(err, delay_err.code, "anthropic", "%s. %s", delay_err.message,
+						result.error.message[0] != '\0' ? result.error.message : "provider error");
+			notify_error(&result.message, &result.error, options->on_event, options->ctx);
+			tau_ai_message_free(&result.message);
+			rc = delay_err.code;
+			break;
+		}
+		tau_ai_message_free(&result.message);
+		if (delay_ms != 0) {
+			tau_sleep_ms(delay_ms);
 		}
 	}
 	free(url);
-	tau_http_handle_free(stream.handle);
-	tau_sse_free(&stream.sse);
-	tau_http_free(&stream.http);
-	tau_sched_free(&stream.sched);
-	tau_ai_message_free(&stream.message);
-	tau_str_free(&stream.raw_body);
 	tau_str_free(&body);
-	return stream.result;
+	return rc;
 }
