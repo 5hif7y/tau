@@ -21,6 +21,7 @@ typedef enum {
 	TAU_ERR_PROVIDER,
 	TAU_ERR_CANCELED,
 	TAU_ERR_TIMEOUT,
+	TAU_ERR_AGAIN,
 	TAU_ERR_UNSUPPORTED
 } tau_err_code;
 

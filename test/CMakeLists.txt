@@ -1,9 +1,15 @@
 file(GLOB tau_test_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.c)
 
+find_package(Threads REQUIRED)
+
+add_library(tau_test_support STATIC support/test_server.c)
+target_include_directories(tau_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(tau_test_support PUBLIC tau_core tau_warnings Threads::Threads)
+
 foreach(source ${tau_test_sources})
 	get_filename_component(test_name ${source} NAME_WE)
 	add_executable(${test_name} ${source})
-	target_link_libraries(${test_name} PRIVATE tau_core tau_warnings)
+	target_link_libraries(${test_name} PRIVATE tau_core tau_test_support tau_warnings)
 	add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
 

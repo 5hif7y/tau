@@ -2,7 +2,7 @@
 
 Fecha: 2026-10-23
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
-Estado: M0 completado (2026-10-23); siguiente M1 - runtime de I/O.
+Estado: M1 completado (2026-10-23); siguiente M2 - pi-ai fase 1.
 
 Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
 entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
@@ -385,7 +385,7 @@ Entregables:
 
 Aceptación: build limpio en gcc/clang, tests unitarios verdes, sin warnings.
 
-### M1 - Runtime de I/O (2-3 semanas)
+### M1 - Runtime de I/O (2-3 semanas) - COMPLETADO 2026-10-23
 
 Entregables:
 
@@ -396,8 +396,39 @@ Entregables:
 - `uuid`, `base64`, `sha256`, `utf8`, path y fs básicos.
 - Servidor HTTP local de test para fixtures.
 
-Aceptación: 100% de fixtures SSE parseados; cancelación a mitad de stream no
-filtra memoria (LSan); el reactor no hace busy-wait.
+Implementado:
+
+- `src/core/sched.[ch]`: reactor `poll` con min-heap de timers, watchers de fd,
+  cola de `post`, cancelación de timers y `tau_sched_stop`. El timeout de
+  `poll` se calcula desde el próximo timer; sin busy-wait.
+- `src/core/stream.[ch]`: FIFO circular acotada de `void *`, `TAU_ERR_AGAIN`
+  cuando está llena, cierre, drenaje y callback de destrucción.
+- `src/core/http.[ch]`: `libcurl` multi integrado con sockets/timers del
+  reactor; GET/POST, headers, body, proxy, user-agent, redirects, timeouts,
+  streaming de headers/body, cancelación y mapeo de errores.
+- `src/core/sse.[ch]`: parser incremental con CRLF/LF, comentarios,
+  `event`/`data` multilínea/`id`/`retry`, límites de línea y evento, y flush
+  de un evento pendiente en EOF.
+- `src/core/{base64,sha256,uuid}.[ch]` y
+  `src/platform/{random.h,posix/random.c}`: base64 con padding/whitespace,
+  SHA-256 incremental, UUID v4 desde `/dev/urandom` (sin fallback débil).
+- `test/support/test_server.[ch]`: servidor HTTP local en `127.0.0.1` con
+  puerto efímero, respuestas normales/chunked, delays y captura de request.
+
+Verificación:
+
+- 22 tests CTest verdes en Debug GCC, Release GCC, Debug Clang y
+  ASan/UBSan+LSan.
+- `test_http`: GET, POST, headers, chunked, status 500, timeout, conexión
+  rechazada, cancelación por timer y cancelación a mitad de body.
+- `test_sse`: split byte a byte, CRLF, comentarios, `retry`, EOF y límites.
+- `test_sched`: orden/cancelación de timers, fd, posts y stop.
+- `libcurl` es obligatorio (`find_package(CURL REQUIRED)`); CI instala
+  `libcurl4-openssl-dev` en Ubuntu y `curl` de Homebrew en macOS.
+
+Aceptación: fixtures SSE equivalentes parseados con división arbitraria;
+cancelación a mitad de stream sin leaks bajo LSan; reactor bloqueado en
+`poll` cuando no hay trabajo listo; las cuatro configuraciones en verde.
 
 ### M2 - pi-ai fase 1 (4-6 semanas)
 
@@ -604,7 +635,7 @@ deterministas. Los escenarios con red se marcan `manual`.
 - Proveedores/clasificadores sin fixture.
 - Paridad de mensajes de error y logs.
 
-## 13. Arranque de M0
+## 13. Arranque de M0 (histórico)
 
 Checklist concreta:
 

@@ -60,6 +60,8 @@ const char *tau_err_code_name(tau_err_code code) {
 		return "canceled";
 	case TAU_ERR_TIMEOUT:
 		return "timeout";
+	case TAU_ERR_AGAIN:
+		return "again";
 	case TAU_ERR_UNSUPPORTED:
 		return "unsupported";
 	}

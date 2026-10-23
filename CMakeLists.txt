@@ -39,6 +39,8 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 	endif()
 endif()
 
+find_package(CURL REQUIRED)
+
 add_library(tau_yyjson STATIC third_party/yyjson/yyjson.c)
 target_include_directories(tau_yyjson SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/yyjson)
 set_target_properties(tau_yyjson PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -49,21 +51,29 @@ set_target_properties(tau_utf8proc PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED 
 
 add_library(tau_core STATIC
 	src/core/arena.c
+	src/core/base64.c
 	src/core/buf.c
 	src/core/err.c
+	src/core/http.c
 	src/core/json.c
 	src/core/log.c
 	src/core/map.c
+	src/core/sched.c
+	src/core/sha256.c
+	src/core/sse.c
 	src/core/str.c
+	src/core/stream.c
 	src/core/utf8.c
+	src/core/uuid.c
 	src/core/vec.c
 	src/platform/posix/fs.c
 	src/platform/posix/path.c
 	src/platform/posix/proc.c
+	src/platform/posix/random.c
 	src/platform/posix/time.c
 )
 target_include_directories(tau_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(tau_core PUBLIC tau_yyjson tau_utf8proc)
+target_link_libraries(tau_core PUBLIC tau_yyjson tau_utf8proc CURL::libcurl)
 target_link_libraries(tau_core PRIVATE tau_warnings)
 
 add_executable(tau src/cli/main.c)
