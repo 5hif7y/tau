@@ -89,6 +89,9 @@ typedef struct {
 	bool replace_tools;
 	const tau_agent_tool *tools;
 	size_t tool_len;
+	bool replace_context;
+	const tau_ai_message *context_messages;
+	size_t context_message_len;
 } tau_agent_next_turn_update;
 
 /*
@@ -102,8 +105,10 @@ typedef int (*tau_agent_prepare_request_fn)(tau_agent *agent, tau_ai_request *re
 /*
  * Called after a completed turn when another turn will run. Messages in the
  * update are copied into the transcript and emitted with normal lifecycle
- * events; model, thinking and tool updates persist for subsequent requests.
- * Pointers are borrowed only for the duration of the callback.
+ * events. Model, thinking and tool updates persist for subsequent requests.
+ * When replace_context is true, context_messages replaces the provider-visible
+ * conversation while the public transcript remains append-only. Pointers are
+ * borrowed only for the duration of the callback.
  */
 typedef int (*tau_agent_prepare_next_turn_fn)(
 	tau_agent *agent, const tau_ai_message *assistant, const tau_ai_message *tool_results,

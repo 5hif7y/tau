@@ -17,9 +17,11 @@ struct tau_agent {
 	tau_ai_tool *declarations;
 	size_t declaration_len;
 	tau_vec messages;
+	tau_vec context;
 	tau_vec steering;
 	tau_vec follow_up;
 	tau_err error;
+	bool context_active;
 	bool streaming;
 	bool aborted;
 };
@@ -27,6 +29,8 @@ struct tau_agent {
 tau_ai_message *tau_agent__push_message(tau_agent *agent, tau_ai_message *message, tau_err *err);
 int tau_agent__set_tools(tau_agent *agent, const tau_agent_tool *tools, size_t tool_len,
 						 tau_err *err);
+int tau_agent__replace_context(tau_agent *agent, const tau_ai_message *messages, size_t len,
+							   tau_err *err);
 int tau_agent__loop(tau_agent *agent, const tau_ai_message *prompts, size_t prompt_len,
 					bool skip_initial_steering, tau_err *err);
 int tau_agent__take_queue(tau_agent *agent, tau_vec *queue, tau_agent_queue_mode mode,

@@ -283,15 +283,17 @@ static void on_ai_event(const tau_ai_event *event, void *ctx) {
 }
 
 static int build_request(tau_agent *agent, tau_ai_request *request, tau_err *err) {
-	if (agent->messages.len == 0) {
+	const tau_vec *context = agent->context_active ? &agent->context : &agent->messages;
+
+	if (context->len == 0) {
 		tau_err_set(err, TAU_ERR_INVALID, "agent", "request has no messages");
 		return TAU_ERR_INVALID;
 	}
 	memset(request, 0, sizeof(*request));
 	request->provider = agent->config.provider != NULL ? agent->config.provider->api : "agent";
 	request->model = agent->config.model;
-	request->messages = (const tau_ai_message *)agent->messages.data;
-	request->message_len = agent->messages.len;
+	request->messages = (const tau_ai_message *)context->data;
+	request->message_len = context->len;
 	request->tools = agent->declarations;
 	request->tool_len = agent->declaration_len;
 	request->system_prompt = agent->config.system_prompt;
@@ -951,6 +953,14 @@ static int run_loop(tau_agent *agent, size_t first_new, bool skip_initial_steeri
 					if (rc != TAU_OK) {
 						tau_agent__free_messages(&pending);
 						return rc;
+					}
+					if (update.replace_context) {
+						rc = tau_agent__replace_context(agent, update.context_messages,
+														update.context_message_len, err);
+						if (rc != TAU_OK) {
+							tau_agent__free_messages(&pending);
+							return rc;
+						}
 					}
 					if (update.model != NULL) {
 						rc = set_agent_model(agent, update.model, err);

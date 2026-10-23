@@ -44,14 +44,72 @@ void tau_agent__free_messages(tau_vec *messages) {
 
 tau_ai_message *tau_agent__push_message(tau_agent *agent, tau_ai_message *message, tau_err *err) {
 	tau_ai_message *slot;
+	tau_ai_message context_copy;
+	bool copied_to_context = false;
 
+	if (agent->context_active) {
+		if (tau_ai_message_copy(&context_copy, message, err) != TAU_OK) {
+			return NULL;
+		}
+		slot = (tau_ai_message *)tau_vec_push(&agent->context, err);
+		if (slot == NULL) {
+			tau_ai_message_free(&context_copy);
+			return NULL;
+		}
+		*slot = context_copy;
+		memset(&context_copy, 0, sizeof(context_copy));
+		copied_to_context = true;
+	}
 	slot = (tau_ai_message *)tau_vec_push(&agent->messages, err);
 	if (slot == NULL) {
+		if (copied_to_context && agent->context.len != 0) {
+			tau_ai_message *last =
+				(tau_ai_message *)tau_vec_at(&agent->context, agent->context.len - 1);
+
+			tau_ai_message_free(last);
+			memset(last, 0, sizeof(*last));
+			agent->context.len--;
+		}
 		return NULL;
 	}
 	*slot = *message;
 	memset(message, 0, sizeof(*message));
 	return slot;
+}
+
+int tau_agent__replace_context(tau_agent *agent, const tau_ai_message *messages, size_t len,
+							   tau_err *err) {
+	tau_vec next;
+	size_t i;
+	int rc;
+
+	if (len != 0 && messages == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "agent", "context messages pointer is null");
+		return TAU_ERR_INVALID;
+	}
+	rc = tau_vec_init(&next, sizeof(tau_ai_message), err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	for (i = 0; i < len; i++) {
+		tau_ai_message *slot = (tau_ai_message *)tau_vec_push(&next, err);
+
+		if (slot == NULL) {
+			tau_agent__free_messages(&next);
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		rc = tau_ai_message_copy(slot, &messages[i], err);
+		if (rc != TAU_OK) {
+			next.len--;
+			memset(slot, 0, sizeof(*slot));
+			tau_agent__free_messages(&next);
+			return rc;
+		}
+	}
+	tau_agent__free_messages(&agent->context);
+	agent->context = next;
+	agent->context_active = true;
+	return TAU_OK;
 }
 
 static int push_queue(tau_vec *queue, const tau_ai_message *message, tau_err *err) {
@@ -292,6 +350,7 @@ tau_agent *tau_agent_new(const tau_agent_config *config, tau_err *err) {
 		return NULL;
 	}
 	if (tau_vec_init(&agent->messages, sizeof(tau_ai_message), err) != TAU_OK ||
+		tau_vec_init(&agent->context, sizeof(tau_ai_message), err) != TAU_OK ||
 		tau_vec_init(&agent->steering, sizeof(tau_ai_message), err) != TAU_OK ||
 		tau_vec_init(&agent->follow_up, sizeof(tau_ai_message), err) != TAU_OK) {
 		tau_agent_free(agent);
@@ -306,6 +365,7 @@ void tau_agent_free(tau_agent *agent) {
 		return;
 	}
 	tau_agent__free_messages(&agent->messages);
+	tau_agent__free_messages(&agent->context);
 	tau_agent__free_messages(&agent->steering);
 	tau_agent__free_messages(&agent->follow_up);
 	free(agent->base_url);

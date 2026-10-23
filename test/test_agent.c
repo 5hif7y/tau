@@ -52,10 +52,14 @@ typedef struct {
 	uint32_t last_max_tokens;
 	char request_models[4][64];
 	char request_thinking[4][64];
+	size_t request_message_count[4];
+	char request_first_text[4][64];
+	char request_last_text[4][64];
 	int request_log_count;
 	const char *next_model;
 	tau_agent_tool next_tools[2];
 	size_t next_tool_len;
+	tau_ai_message next_context_message;
 } script_ctx;
 
 enum {
@@ -80,6 +84,20 @@ static void copy_str(char *dst, size_t cap, const char *src) {
 	}
 	memcpy(dst, src, len);
 	dst[len] = '\0';
+}
+
+static const char *message_text(const tau_ai_message *message) {
+	size_t i;
+
+	if (message == NULL) {
+		return "";
+	}
+	for (i = 0; i < message->content_len; i++) {
+		if (message->content[i].type == TAU_AI_CONTENT_TEXT) {
+			return message->content[i].text != NULL ? message->content[i].text : "";
+		}
+	}
+	return "";
 }
 
 static void record(const tau_agent_event *event, void *ctx) {
@@ -263,10 +281,21 @@ static int script_stream(void *userdata, const tau_ai_request *request, tau_ai_e
 				 request->thinking_level);
 		script->last_max_tokens = request->max_tokens;
 		if (script->request_log_count < 4) {
-			copy_str(script->request_models[script->request_log_count],
-					 sizeof(script->request_models[0]), request->model);
-			copy_str(script->request_thinking[script->request_log_count],
-					 sizeof(script->request_thinking[0]), request->thinking_level);
+			int index = script->request_log_count;
+
+			copy_str(script->request_models[index], sizeof(script->request_models[0]),
+					 request->model);
+			copy_str(script->request_thinking[index], sizeof(script->request_thinking[0]),
+					 request->thinking_level);
+			script->request_message_count[index] = request->message_len;
+			if (request->message_len != 0 && request->messages != NULL) {
+				copy_str(script->request_first_text[index],
+						 sizeof(script->request_first_text[0]),
+						 message_text(&request->messages[0]));
+				copy_str(script->request_last_text[index],
+						 sizeof(script->request_last_text[0]),
+						 message_text(&request->messages[request->message_len - 1]));
+			}
 			script->request_log_count++;
 		}
 	}
@@ -521,6 +550,28 @@ static int prepare_next_tools_hook(tau_agent *agent, const tau_ai_message *assis
 		update->replace_tools = true;
 		update->tools = script->next_tools;
 		update->tool_len = script->next_tool_len;
+	}
+	return TAU_OK;
+}
+
+static int prepare_context_hook(tau_agent *agent, const tau_ai_message *assistant,
+								const tau_ai_message *tool_results, size_t tool_result_len,
+								tau_agent_next_turn_update *update, void *userdata,
+								tau_err *err) {
+	script_ctx *script = (script_ctx *)userdata;
+
+	(void)agent;
+	(void)assistant;
+	(void)tool_results;
+	(void)tool_result_len;
+	(void)err;
+	script->prepare_next_count++;
+	if (script->prepare_next_count == 1) {
+		update->replace_context = true;
+		update->context_messages = &script->next_context_message;
+		update->context_message_len = 1;
+		update->messages = &script->next_message;
+		update->message_len = 1;
 	}
 	return TAU_OK;
 }
@@ -1032,6 +1083,58 @@ static void test_prepare_next_turn_replaces_tools(void) {
 	tau_agent_free(agent);
 }
 
+static void test_prepare_next_turn_replaces_context(void) {
+	script_ctx script;
+	tau_agent_tool tools[1];
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TOOL_THEN_TEXT;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+	init_message(&script.next_context_message, TAU_AI_ROLE_USER, "canonical");
+	init_message(&script.next_message, TAU_AI_ROLE_USER, "prepared");
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.prepare_next_turn = prepare_context_hook;
+	config.prepare_next_turn_ctx = &script;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(script.execute_count, 1);
+	TAU_CHECK_INT_EQ(script.prepare_next_count, 1);
+	TAU_CHECK_INT_EQ(script.request_log_count, 2);
+	TAU_CHECK_INT_EQ(script.request_message_count[0], 1);
+	TAU_CHECK_STR_EQ(script.request_first_text[0], "go");
+	TAU_CHECK_STR_EQ(script.request_last_text[0], "go");
+	TAU_CHECK_INT_EQ(script.request_message_count[1], 2);
+	TAU_CHECK_STR_EQ(script.request_first_text[1], "canonical");
+	TAU_CHECK_STR_EQ(script.request_last_text[1], "prepared");
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 5);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[3].content[0].text, "prepared");
+	TAU_CHECK_STR_EQ(messages[4].content[0].text, "done");
+	tau_ai_message_free(&script.next_context_message);
+	tau_ai_message_free(&script.next_message);
+	tau_agent_free(agent);
+}
+
 static void test_tool_failures_and_hooks(void) {
 	script_ctx script;
 	tau_agent_tool tools[2];
@@ -1245,6 +1348,7 @@ int main(void) {
 	test_prepare_next_turn();
 	test_prepare_next_turn_rejects_empty_model();
 	test_prepare_next_turn_replaces_tools();
+	test_prepare_next_turn_replaces_context();
 	test_tool_failures_and_hooks();
 	test_abort_before_tool();
 	test_provider_error();

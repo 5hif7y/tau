@@ -507,7 +507,7 @@ con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
 
 Estado 2026-10-23: primera pasada implementada y verificada; M3 no está
 cerrado. La suite completa pasa 36/36 en Debug GCC, Release GCC, Debug Clang
-y ASan/UBSan+LSan; `test_agent` ejecuta 248 checks.
+y ASan/UBSan+LSan; `test_agent` ejecuta 267 checks.
 
 Implementado:
 
@@ -528,8 +528,8 @@ Implementado:
   agregar los mensajes en orden de call. Los callbacks síncronos se ejecutan
   serialmente, sin hilos.
 - Hooks `beforeToolCall` (block/terminate), `afterToolCall` (override),
-  `prepareRequest` (request actual), `prepareNextTurn` (mensajes y
-  modelo/thinking/tools persistentes) y `finishTurn`
+  `prepareRequest` (request actual), `prepareNextTurn` (mensajes,
+  modelo/thinking/tools y contexto persistentes) y `finishTurn`
   (`default`/`continue`/`end`), incluido en errores de proveedor.
 - Abort antes/después de cada tool y al finalizar el stream; no cancela un
   request HTTP en vuelo.
@@ -546,10 +546,8 @@ Pendiente para cerrar M3:
 
 - Overlap real de ejecución de tools. El scheduling paralelo ya sigue el orden
   de eventos de `pi`, pero los callbacks C síncronos se ejecutan uno por uno.
-- Reemplazo del contexto de mensajes entre turnos. `prepareNextTurn` ya
-  reemplaza modelo/thinking/tools y agrega mensajes; `prepareRequest` ajusta el
-  request actual.
-- `convertToLlm`/`transformContext`.
+- `convertToLlm`/`transformContext` por request. El reemplazo de contexto entre
+  turnos ya existe en `prepareNextTurn`.
 - Tool results con contenido estructurado o imágenes y `details` serializados.
 - Cancelación del request HTTP en vuelo al abortar.
 - Portar el resto de escenarios de `packages/agent/test/agent-loop.test.ts`

@@ -22,6 +22,11 @@ bool tau_agent_is_streaming(const tau_agent *agent);
 int tau_agent_steer(tau_agent *agent, const tau_ai_message *message, tau_err *err);
 int tau_agent_follow_up(tau_agent *agent, const tau_ai_message *message, tau_err *err);
 
+/*
+ * Full, append-only event transcript. prepare_next_turn context replacement
+ * changes only the provider-visible conversation; it never removes messages
+ * from this transcript.
+ */
 const tau_ai_message *tau_agent_messages(const tau_agent *agent);
 size_t tau_agent_message_count(const tau_agent *agent);
 const tau_err *tau_agent_error(const tau_agent *agent);
