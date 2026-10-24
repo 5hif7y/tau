@@ -508,7 +508,7 @@ con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
 
 Estado 2026-10-23: primera pasada implementada y verificada; M3 no está
 cerrado. La suite completa pasa 36/36 en Debug GCC, Release GCC, Debug Clang
-y ASan/UBSan+LSan; `test_agent` ejecuta 320 checks.
+y ASan/UBSan+LSan; `test_agent` ejecuta 342 checks.
 
 Implementado:
 
@@ -551,9 +551,10 @@ Implementado:
   de los callbacks transitorios.
 - Tests de loop con `faux`: texto, tool calls, steering `all`/default,
   follow-up, `continue` con cola, unknown tool, argumentos inválidos,
-  `transformContext`, `beforeToolCall`, `afterToolCall`, abort, finish turn y
-  tool results con partes de texto/imagen. Los tests de los adaptadores
-  verifican la cancelación en vuelo y que no hay reintento.
+  `transformContext`, `beforeToolCall`, `afterToolCall`, abort, finish turn,
+  stop `length`, terminación total/mixta de tools y tool results con partes de
+  texto/imagen. Los tests de los adaptadores verifican la cancelación en vuelo y
+  que no hay reintento.
 
 Pendiente para cerrar M3:
 

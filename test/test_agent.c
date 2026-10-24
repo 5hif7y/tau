@@ -63,6 +63,8 @@ typedef struct {
 	char request_first_text[4][64];
 	char request_last_text[4][64];
 	int request_log_count;
+	bool terminate_all;
+	bool terminate_first;
 	const char *next_model;
 	tau_agent_tool next_tools[2];
 	size_t next_tool_len;
@@ -75,6 +77,8 @@ enum {
 	SCRIPT_MULTI_TOOL,
 	SCRIPT_PARALLEL_TOOLS,
 	SCRIPT_EDIT_TOOL,
+	SCRIPT_TWO_TOOLS,
+	SCRIPT_LENGTH_TOOL,
 	SCRIPT_REPLACEMENT_TOOLS,
 	SCRIPT_ERROR,
 	SCRIPT_ERROR_EVENT_ONLY
@@ -445,6 +449,23 @@ static int script_stream(void *userdata, const tau_ai_request *request, tau_ai_e
 			return rc;
 		}
 		message.stop_reason = TAU_AI_STOP_TOOL_USE;
+	} else if (script->mode == SCRIPT_TWO_TOOLS && script->calls == 0) {
+		rc = add_tool_call(&message, "call_a", "echo", "{\"text\":\"a\"}", err);
+		if (rc == TAU_OK) {
+			rc = add_tool_call(&message, "call_b", "echo", "{\"text\":\"b\"}", err);
+		}
+		if (rc != TAU_OK) {
+			tau_ai_message_free(&message);
+			return rc;
+		}
+		message.stop_reason = TAU_AI_STOP_TOOL_USE;
+	} else if (script->mode == SCRIPT_LENGTH_TOOL && script->calls == 0) {
+		rc = add_tool_call(&message, "call_length", "echo", "{\"text\":\"cut\"}", err);
+		if (rc != TAU_OK) {
+			tau_ai_message_free(&message);
+			return rc;
+		}
+		message.stop_reason = TAU_AI_STOP_LENGTH;
 	} else if (script->mode == SCRIPT_REPLACEMENT_TOOLS && script->calls < 2) {
 		const char *name = script->calls == 0 ? "echo" : "echo2";
 		const char *text = script->calls == 0 ? "first" : "second";
@@ -524,6 +545,10 @@ static int echo_execute(tau_agent *agent, const tau_agent_tool_call *call,
 		return tau_agent_tool_result_set_error(result, "missing text", 12, err);
 	}
 	(void)snprintf(buffer, sizeof(buffer), "echo:%s", yyjson_get_str(text));
+	if (script->terminate_all ||
+		(script->terminate_first && strcmp(yyjson_get_str(text), "a") == 0)) {
+		result->terminate = true;
+	}
 	yyjson_doc_free(doc);
 	tau_agent_tool_update(agent, call, "partial", 7);
 	return tau_agent_tool_result_set_text(result, buffer, strlen(buffer), err);
@@ -863,6 +888,90 @@ static void test_prepare_tool_arguments(void) {
 	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
 	messages = tau_agent_messages(agent);
 	TAU_CHECK_STR_EQ(messages[2].content[0].text, "edited");
+	tau_agent_free(agent);
+}
+
+static void test_length_truncated_tool(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent_tool tools[1];
+	tau_agent *agent;
+	tau_err err;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_LENGTH_TOOL;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+	agent = make_agent(&script, &rec, tools, 1, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.execute_count, 0);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	TAU_CHECK_INT_EQ(rec.tool_end_count, 1);
+	TAU_CHECK_INT_EQ(rec.tool_error[0], true);
+	TAU_CHECK(strstr(rec.tool_text[0], "output token limit") != NULL);
+	TAU_CHECK_INT_EQ(rec.last_stop, TAU_AI_STOP_STOP);
+	tau_agent_free(agent);
+}
+
+static void test_terminate_all_tool_batch(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent_tool tools[1];
+	tau_agent *agent;
+	tau_err err;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TWO_TOOLS;
+	script.second_text = "done";
+	script.terminate_all = true;
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+	agent = make_agent(&script, &rec, tools, 1, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.execute_count, 2);
+	TAU_CHECK_INT_EQ(script.calls, 1);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 1);
+	tau_agent_free(agent);
+}
+
+static void test_mixed_terminate_tool_batch(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent_tool tools[1];
+	tau_agent *agent;
+	tau_err err;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TWO_TOOLS;
+	script.second_text = "done";
+	script.terminate_first = true;
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+	agent = make_agent(&script, &rec, tools, 1, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.execute_count, 2);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 5);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 2);
+	TAU_CHECK_INT_EQ(rec.last_stop, TAU_AI_STOP_STOP);
 	tau_agent_free(agent);
 }
 
@@ -1647,6 +1756,9 @@ int main(void) {
 	test_invalid_tool_config();
 	test_tool_then_text();
 	test_prepare_tool_arguments();
+	test_length_truncated_tool();
+	test_terminate_all_tool_batch();
+	test_mixed_terminate_tool_batch();
 	test_structured_tool_result();
 	test_steering();
 	test_follow_up();

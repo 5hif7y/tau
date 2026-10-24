@@ -29,6 +29,7 @@ coincidan con `pi`.
 - `30ed714 feat: add per-request context transforms`
 - `170b859 feat: support structured text and image tool results`
 - `ef45029 feat: honor per-tool sequential execution mode`
+- `c62b790 feat: normalize tool arguments before validation`
 
 ## 3. Cancelación en vuelo
 
@@ -178,7 +179,7 @@ ASan/UBSan+LSan.
 
 Conteos actuales:
 
-- `test_agent`: **320 checks**.
+- `test_agent`: **342 checks**.
 - `test_ai_types`: **128 checks**.
 
 Todos los tests usan solo `127.0.0.1` y no acceden a red externa.

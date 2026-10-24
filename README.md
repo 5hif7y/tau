@@ -95,5 +95,5 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
 ## Current verification
 
 36 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
-Clang ASan/UBSan+LSan. `test_agent` runs 320 checks. Tests use only local
+Clang ASan/UBSan+LSan. `test_agent` runs 342 checks. Tests use only local
 `127.0.0.1` servers and never contact external networks.
