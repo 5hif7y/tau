@@ -17,7 +17,8 @@ Este bloque implementa la primera pasada de M3:
   `pi`.
 - Scheduling secuencial y paralelo; el modo paralelo respeta el orden de
   eventos de `pi` y serializa los callbacks C síncronos.
-- Hooks `prepare_request` (por request) y `prepare_next_turn` (mensajes,
+- Hooks `transform_context` (filtra/reordena el contexto por request),
+  `prepare_request` (por request) y `prepare_next_turn` (mensajes,
   modelo/thinking, tools y contexto persistentes).
 - Soporte de declaraciones de tools en `tau_ai_request` y copia profunda de
   mensajes para retenerlos fuera de los callbacks transitorios.
@@ -25,8 +26,10 @@ Este bloque implementa la primera pasada de M3:
   `tau_ai_request.should_abort`.
 - Tests deterministas con el proveedor `faux`.
 
-M3 no queda cerrado: el overlap real de callbacks, `convertToLlm`/
-`transformContext` y los tool results estructurados quedan pendientes.
+M3 no queda cerrado: el overlap real de callbacks y los tool results
+estructurados quedan pendientes. No hay `convertToLlm` porque el transcript ya
+almacena `tau_ai_message`; `transform_context` cubre la transformación previa
+al request.
 
 ## 2. Archivos
 
@@ -38,7 +41,7 @@ Nuevos:
 - `src/agent/loop.[ch]`: loop principal y continuación.
 - `src/agent/internal.h`: estado interno y funciones compartidas entre
   `agent.c` y `loop.c`.
-- `test/test_agent.c`: 278 checks del loop, herramientas, colas, hooks y abort.
+- `test/test_agent.c`: 287 checks del loop, herramientas, colas, hooks y abort.
 
 Modificados:
 
@@ -103,8 +106,10 @@ Se implementan:
   los `end` de results inmediatos), luego se ejecutan los calls preparados y
   finalmente se agregan los mensajes de result en orden de call. El caso de
   test produce la secuencia de eventos de tools `SSESEE`.
-- `prepare_request` se invoca antes de cada request y puede ajustar modelo,
-  mensajes, tools, system prompt, API key y sampling para ese request.
+- `transform_context` se invoca antes de `prepare_request` y puede filtrar,
+  reordenar o reemplazar los mensajes visibles al proveedor para ese request.
+  `prepare_request` se invoca después y puede ajustar modelo, mensajes, tools,
+  system prompt, API key y sampling para ese request.
 - `prepare_next_turn` se invoca antes del siguiente turno, copia los mensajes
   devueltos al transcript, reemplaza modelo/thinking/tools/contexto de forma
   persistente y emite los eventos; luego se hace el poll de steering si no
@@ -224,7 +229,7 @@ ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
 ```
 
 Resultado: **36/36** en Debug GCC, Release GCC, Debug Clang y
-ASan/UBSan+LSan. `test_agent` reporta **278 checks**. Los tests usan solo
+ASan/UBSan+LSan. `test_agent` reporta **287 checks**. Los tests usan solo
 `127.0.0.1` y no acceden a red externa.
 
 ## 9. Pendientes y siguiente paso
@@ -233,12 +238,10 @@ Pendientes de M3:
 
 - Overlap real de ejecución de tools; el scheduling y orden de eventos ya son
   compatibles, pero los callbacks síncronos se serializan.
-- `convertToLlm`/`transformContext` por request. El reemplazo de contexto entre
-  turnos ya existe en `prepare_next_turn`.
 - Tool results estructurados e imágenes.
 - Portar los escenarios restantes de `packages/agent/test/agent-loop.test.ts`
   que dependan de esos hooks.
 
-Siguiente paso recomendado: completar las transformaciones de contexto y el
-resto de pendientes de M3 antes de iniciar M4 (`--mode json`, sesiones y coding
-core).
+Siguiente paso recomendado: completar los tool results estructurados, el resto
+de escenarios de M3 y documentar el overlap de callbacks como divergencia antes
+de iniciar M4 (`--mode json`, sesiones y coding core).

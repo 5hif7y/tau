@@ -508,7 +508,7 @@ con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
 
 Estado 2026-10-23: primera pasada implementada y verificada; M3 no está
 cerrado. La suite completa pasa 36/36 en Debug GCC, Release GCC, Debug Clang
-y ASan/UBSan+LSan; `test_agent` ejecuta 278 checks.
+y ASan/UBSan+LSan; `test_agent` ejecuta 287 checks.
 
 Implementado:
 
@@ -529,9 +529,11 @@ Implementado:
   agregar los mensajes en orden de call. Los callbacks síncronos se ejecutan
   serialmente, sin hilos.
 - Hooks `beforeToolCall` (block/terminate), `afterToolCall` (override),
-  `prepareRequest` (request actual), `prepareNextTurn` (mensajes,
-  modelo/thinking/tools y contexto persistentes) y `finishTurn`
-  (`default`/`continue`/`end`), incluido en errores de proveedor.
+  `transformContext` (filtra/reordena `request->messages` antes de
+  `prepareRequest`), `prepareRequest` (request actual), `prepareNextTurn`
+  (mensajes, modelo/thinking/tools y contexto persistentes) y `finishTurn`
+  (`default`/`continue`/`end`), incluido en errores de proveedor. No hay
+  `convertToLlm` porque el transcript ya usa `tau_ai_message`.
 - Abort antes/después de cada tool y al finalizar el stream. La cancelación en
   vuelo es cooperativa: `tau_ai_request.should_abort` se consulta antes y
   después de cada evento SSE; los adaptadores emiten un error `canceled`,
@@ -544,15 +546,14 @@ Implementado:
   de los callbacks transitorios.
 - Tests de loop con `faux`: texto, tool calls, steering `all`/default,
   follow-up, `continue` con cola, unknown tool, argumentos inválidos,
-  `beforeToolCall`, `afterToolCall`, abort y finish turn. Los tests de los
-  adaptadores verifican la cancelación en vuelo y que no hay reintento.
+  `transformContext`, `beforeToolCall`, `afterToolCall`, abort y finish turn.
+  Los tests de los adaptadores verifican la cancelación en vuelo y que no hay
+  reintento.
 
 Pendiente para cerrar M3:
 
 - Overlap real de ejecución de tools. El scheduling paralelo ya sigue el orden
   de eventos de `pi`, pero los callbacks C síncronos se ejecutan uno por uno.
-- `convertToLlm`/`transformContext` por request. El reemplazo de contexto entre
-  turnos ya existe en `prepareNextTurn`.
 - Tool results con contenido estructurado o imágenes y `details` serializados.
 - Portar el resto de escenarios de `packages/agent/test/agent-loop.test.ts`
   que dependan de esos hooks.

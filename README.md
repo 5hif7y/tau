@@ -10,13 +10,13 @@ provider retries/backoff, the provider registry, auth-file storage, wire
 fixtures, and `tau --print` are implemented. The M3 first pass adds the opaque
 `Agent`, its loop, tool scheduling, steering/follow-up queues, hooks, and
 agent/turn/message events. `TAU_AGENT_TOOL_PARALLEL` follows pi's scheduling and
-event order while serializing the synchronous C callbacks. `prepare_request`
-and `prepare_next_turn` hooks are available; the latter can append messages and
-replace the model, thinking level, tools, and provider-visible context for
-subsequent turns. Abort is cooperative: when called from an agent event
-callback, the streaming providers stop at the next SSE event, emit a canceled
-error, and skip retries. Remaining M3 work: true callback overlap, context
-transforms, and structured/image tool results.
+event order while serializing the synchronous C callbacks. `transform_context`,
+`prepare_request`, and `prepare_next_turn` hooks are available; the latter can
+append messages and replace the model, thinking level, tools, and
+provider-visible context for subsequent turns. Abort is cooperative: when
+called from an agent event callback, the streaming providers stop at the next
+SSE event, emit a canceled error, and skip retries. Remaining M3 work: true
+callback overlap and structured/image tool results.
 `--mode json` (moved to M4), sessions, and RPC are still in progress.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
@@ -78,7 +78,8 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
   Anthropic Messages and OpenAI Chat Completions adapters.
 - `src/agent/` — agent/tool/event types, the opaque `Agent` state, and the
   loop (provider streaming, sequential/parallel-scheduled tools,
-  steering/follow-up, request/next-turn hooks, abort, in-flight cancellation).
+  steering/follow-up, context/request/next-turn hooks, abort, in-flight
+  cancellation).
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries, and random bytes.
 - `src/cli/` — CLI entry point, `tau models list`, and `tau --print`.
@@ -90,5 +91,5 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
 ## Current verification
 
 36 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
-Clang ASan/UBSan+LSan. `test_agent` runs 278 checks. Tests use only local
+Clang ASan/UBSan+LSan. `test_agent` runs 287 checks. Tests use only local
 `127.0.0.1` servers and never contact external networks.

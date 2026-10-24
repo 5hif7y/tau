@@ -95,9 +95,21 @@ typedef struct {
 } tau_agent_next_turn_update;
 
 /*
- * Called immediately before every provider request, including the first.
- * The hook may modify the request for this call only. Any replacement pointers
- * it installs must remain valid until the provider stream returns.
+ * Called once per provider request, after the request is built from the
+ * provider-visible context and before prepare_request. This is the C
+ * equivalent of pi's transformContext: the hook may filter, reorder, or
+ * replace request->messages for this request. Any replacement pointers must
+ * remain valid until the provider stream returns. There is no convertToLlm
+ * hook because the transcript already stores tau_ai_message values.
+ */
+typedef int (*tau_agent_transform_context_fn)(tau_agent *agent, tau_ai_request *request,
+											  void *userdata, tau_err *err);
+
+/*
+ * Called immediately before every provider request, including the first,
+ * after transform_context. The hook may modify the request for this call only.
+ * Any replacement pointers it installs must remain valid until the provider
+ * stream returns.
  */
 typedef int (*tau_agent_prepare_request_fn)(tau_agent *agent, tau_ai_request *request,
 											void *userdata, tau_err *err);
@@ -185,6 +197,8 @@ typedef struct {
 	void *after_tool_ctx;
 	tau_agent_finish_turn_fn finish_turn;
 	void *finish_turn_ctx;
+	tau_agent_transform_context_fn transform_context;
+	void *transform_context_ctx;
 	tau_agent_prepare_request_fn prepare_request;
 	void *prepare_request_ctx;
 	tau_agent_prepare_next_turn_fn prepare_next_turn;

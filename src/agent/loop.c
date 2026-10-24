@@ -328,6 +328,13 @@ static int stream_assistant(tau_agent *agent, const tau_ai_message **assistant, 
 	if (rc != TAU_OK) {
 		return rc;
 	}
+	if (agent->config.transform_context != NULL) {
+		rc = agent->config.transform_context(agent, &request,
+											 agent->config.transform_context_ctx, err);
+		if (rc != TAU_OK) {
+			return rc;
+		}
+	}
 	if (agent->config.prepare_request != NULL) {
 		rc = agent->config.prepare_request(agent, &request, agent->config.prepare_request_ctx,
 										  err);

@@ -321,6 +321,20 @@ static int cancel_stream(void *userdata, const tau_ai_request *request, tau_ai_e
 	return rc;
 }
 
+static int keep_last_context(tau_agent *agent, tau_ai_request *request, void *userdata,
+							 tau_err *err) {
+	int *calls = (int *)userdata;
+
+	(void)agent;
+	(void)err;
+	(*calls)++;
+	if (request != NULL && request->message_len > 1) {
+		request->messages = &request->messages[request->message_len - 1];
+		request->message_len = 1;
+	}
+	return TAU_OK;
+}
+
 static int script_stream(void *userdata, const tau_ai_request *request, tau_ai_event_cb cb,
 						 void *ctx, tau_err *err) {
 	script_ctx *script = (script_ctx *)userdata;
@@ -963,6 +977,39 @@ static void test_parallel_tool_events(void) {
 	tau_agent_free(agent);
 }
 
+static void test_transform_context(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent_config config;
+	tau_agent *agent;
+	tau_err err;
+	int calls = 0;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TEXT;
+	script.first_text = "answer";
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.transform_context = keep_last_context;
+	config.transform_context_ctx = &calls;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "one", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "two", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(calls, 2);
+	TAU_CHECK_INT_EQ(script.request_log_count, 2);
+	TAU_CHECK_INT_EQ(script.request_message_count[0], 1);
+	TAU_CHECK_INT_EQ(script.request_message_count[1], 1);
+	TAU_CHECK_STR_EQ(script.request_last_text[1], "two");
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	tau_agent_free(agent);
+}
+
 static void test_prepare_request(void) {
 	script_ctx script;
 	agent_ctx rec;
@@ -1430,6 +1477,7 @@ int main(void) {
 	test_queue_one_at_a_time();
 	test_continue_with_queued_steering();
 	test_parallel_tool_events();
+	test_transform_context();
 	test_prepare_request();
 	test_prepare_next_turn();
 	test_prepare_next_turn_rejects_empty_model();
