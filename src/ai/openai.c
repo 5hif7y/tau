@@ -822,8 +822,59 @@ static int append_tool_result_messages(yyjson_mut_doc *doc, yyjson_mut_val *mess
 		yyjson_mut_obj_add_strcpy(doc, message_obj, "role", "tool");
 		yyjson_mut_obj_add_strcpy(doc, message_obj, "tool_call_id",
 								  content->tool_call_id != NULL ? content->tool_call_id : "");
-		yyjson_mut_obj_add_strcpy(doc, message_obj, "content",
-								  content->text != NULL ? content->text : "");
+		if (content->part_len != 0) {
+			yyjson_mut_val *parts = yyjson_mut_arr(doc);
+			size_t j;
+
+			if (parts == NULL) {
+				tau_err_set(err, TAU_ERR_NOMEM, "openai", "out of memory");
+				return TAU_ERR_NOMEM;
+			}
+			for (j = 0; j < content->part_len; j++) {
+				const tau_ai_content *part = &content->parts[j];
+
+				if (part->type == TAU_AI_CONTENT_TEXT) {
+					yyjson_mut_val *text = yyjson_mut_obj(doc);
+
+					if (text == NULL) {
+						tau_err_set(err, TAU_ERR_NOMEM, "openai", "out of memory");
+						return TAU_ERR_NOMEM;
+					}
+					yyjson_mut_obj_add_strcpy(doc, text, "type", "text");
+					yyjson_mut_obj_add_strcpy(doc, text, "text",
+											  part->text != NULL ? part->text : "");
+					yyjson_mut_arr_append(parts, text);
+				} else if (part->type == TAU_AI_CONTENT_IMAGE) {
+					tau_str url;
+					yyjson_mut_val *image;
+					yyjson_mut_val *wrapper;
+					int rc;
+
+					tau_str_init(&url);
+					rc = build_image_url(part, &url, err);
+					if (rc != TAU_OK) {
+						tau_str_free(&url);
+						return rc;
+					}
+					image = yyjson_mut_obj(doc);
+					wrapper = yyjson_mut_obj(doc);
+					if (image == NULL || wrapper == NULL) {
+						tau_str_free(&url);
+						tau_err_set(err, TAU_ERR_NOMEM, "openai", "out of memory");
+						return TAU_ERR_NOMEM;
+					}
+					yyjson_mut_obj_add_strcpy(doc, image, "type", "image_url");
+					yyjson_mut_obj_add_strcpy(doc, wrapper, "url", tau_str_cstr(&url));
+					yyjson_mut_obj_add_val(doc, image, "image_url", wrapper);
+					yyjson_mut_arr_append(parts, image);
+					tau_str_free(&url);
+				}
+			}
+			yyjson_mut_obj_add_val(doc, message_obj, "content", parts);
+		} else {
+			yyjson_mut_obj_add_strcpy(doc, message_obj, "content",
+									  content->text != NULL ? content->text : "");
+		}
 		yyjson_mut_arr_append(messages, message_obj);
 	}
 	return TAU_OK;

@@ -520,6 +520,22 @@ static int echo_execute(tau_agent *agent, const tau_agent_tool_call *call,
 	return tau_agent_tool_result_set_text(result, buffer, strlen(buffer), err);
 }
 
+static int image_execute(tau_agent *agent, const tau_agent_tool_call *call,
+						 tau_agent_tool_result *result, void *userdata, tau_err *err) {
+	static const unsigned char image[] = {0x01, 0x02, 0x03};
+	script_ctx *script = (script_ctx *)userdata;
+	int rc;
+
+	(void)agent;
+	(void)call;
+	script->execute_count++;
+	rc = tau_agent_tool_result_add_text(result, "caption", 7, err);
+	if (rc == TAU_OK) {
+		rc = tau_agent_tool_result_add_image(result, "image/png", image, sizeof(image), err);
+	}
+	return rc;
+}
+
 static int blocked_execute(tau_agent *agent, const tau_agent_tool_call *call,
 						   tau_agent_tool_result *result, void *userdata, tau_err *err) {
 	script_ctx *script = (script_ctx *)userdata;
@@ -775,6 +791,44 @@ static void test_tool_then_text(void) {
 	TAU_CHECK_INT_EQ(rec.turn_end_count, 2);
 	TAU_CHECK_INT_EQ(rec.message_start_count, 4);
 	TAU_CHECK_INT_EQ(rec.message_end_count, 4);
+	tau_agent_free(agent);
+}
+
+static void test_structured_tool_result(void) {
+	static const unsigned char image[] = {0x01, 0x02, 0x03};
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent_tool tools[1];
+	tau_agent *agent;
+	tau_err err;
+	const tau_ai_message *messages;
+	const tau_ai_content *content;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TOOL_THEN_TEXT;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_SEQUENTIAL, image_execute, &script};
+	agent = make_agent(&script, &rec, tools, 1, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.execute_count, 1);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_INT_EQ(messages[2].role, TAU_AI_ROLE_TOOL_RESULT);
+	TAU_CHECK_INT_EQ(messages[2].content_len, 1);
+	content = &messages[2].content[0];
+	TAU_CHECK_INT_EQ(content->type, TAU_AI_CONTENT_TOOL_RESULT);
+	TAU_CHECK_INT_EQ(content->part_len, 2);
+	TAU_CHECK_INT_EQ(content->parts[0].type, TAU_AI_CONTENT_TEXT);
+	TAU_CHECK_STR_EQ(content->parts[0].text, "caption");
+	TAU_CHECK_INT_EQ(content->parts[1].type, TAU_AI_CONTENT_IMAGE);
+	TAU_CHECK_STR_EQ(content->parts[1].mime_type, "image/png");
+	TAU_CHECK_MEM_EQ(content->parts[1].data, image, sizeof(image));
 	tau_agent_free(agent);
 }
 
@@ -1452,6 +1506,7 @@ static void test_finish_turn_end(void) {
 }
 
 static void test_tool_result_helpers(void) {
+	static const unsigned char image[] = {0x01, 0x02, 0x03};
 	tau_agent_tool_result result;
 	tau_err err;
 
@@ -1464,14 +1519,25 @@ static void test_tool_result_helpers(void) {
 	TAU_CHECK_INT_EQ(tau_agent_tool_result_set_error(&result, "fail", 4, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(result.is_error, true);
 	TAU_CHECK_STR_EQ(result.text, "fail");
+	TAU_CHECK_INT_EQ(tau_agent_tool_result_add_text(&result, "part", 4, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_tool_result_add_image(&result, "image/png", image,
+													 sizeof(image), &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(result.part_len, 2);
+	TAU_CHECK_INT_EQ(result.parts[0].type, TAU_AI_CONTENT_TEXT);
+	TAU_CHECK_STR_EQ(result.parts[0].text, "part");
+	TAU_CHECK_INT_EQ(result.parts[1].type, TAU_AI_CONTENT_IMAGE);
+	TAU_CHECK_MEM_EQ(result.parts[1].data, image, sizeof(image));
 	tau_agent_tool_result_free(&result);
 	TAU_CHECK(result.text == NULL);
+	TAU_CHECK(result.parts == NULL);
 }
 
 int main(void) {
 	test_faux_text();
 	test_invalid_tool_config();
 	test_tool_then_text();
+	test_structured_tool_result();
 	test_steering();
 	test_follow_up();
 	test_queue_one_at_a_time();

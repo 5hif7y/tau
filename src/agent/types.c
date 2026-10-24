@@ -33,12 +33,42 @@ void tau_agent_tool_result_init(tau_agent_tool_result *result) {
 }
 
 void tau_agent_tool_result_free(tau_agent_tool_result *result) {
+	size_t i;
+
 	if (result == NULL) {
 		return;
 	}
+	for (i = 0; i < result->part_len; i++) {
+		tau_ai_content_free(&result->parts[i]);
+	}
+	free(result->parts);
 	free(result->text);
 	free(result->details_json);
 	memset(result, 0, sizeof(*result));
+}
+
+static tau_ai_content *add_part(tau_agent_tool_result *result, tau_ai_content_type type,
+								tau_err *err) {
+	tau_ai_content *next;
+	size_t cap;
+
+	if (result->part_len == result->part_cap) {
+		cap = result->part_cap == 0 ? 4 : result->part_cap * 2;
+		if (cap < result->part_cap || cap > ((size_t)-1) / sizeof(*next)) {
+			tau_err_set(err, TAU_ERR_NOMEM, "agent", "tool result parts are too large");
+			return NULL;
+		}
+		next = (tau_ai_content *)realloc(result->parts, cap * sizeof(*next));
+		if (next == NULL) {
+			tau_err_set(err, TAU_ERR_NOMEM, "agent", "out of memory growing tool result parts");
+			return NULL;
+		}
+		result->parts = next;
+		result->part_cap = cap;
+	}
+	memset(&result->parts[result->part_len], 0, sizeof(result->parts[result->part_len]));
+	result->parts[result->part_len].type = type;
+	return &result->parts[result->part_len++];
 }
 
 int tau_agent_tool_result_set_text(tau_agent_tool_result *result, const char *text, size_t len,
@@ -86,6 +116,48 @@ int tau_agent_tool_result_append_text(tau_agent_tool_result *result, const char 
 	result->text = next;
 	result->text_len = total;
 	return TAU_OK;
+}
+
+int tau_agent_tool_result_add_text(tau_agent_tool_result *result, const char *text, size_t len,
+								   tau_err *err) {
+	tau_ai_content *part;
+	int rc;
+
+	if (result == NULL || (text == NULL && len != 0)) {
+		tau_err_set(err, TAU_ERR_INVALID, "agent", "invalid tool result text");
+		return TAU_ERR_INVALID;
+	}
+	part = add_part(result, TAU_AI_CONTENT_TEXT, err);
+	if (part == NULL) {
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	rc = tau_ai_content_set_text(part, text != NULL ? text : "", len, err);
+	if (rc != TAU_OK) {
+		result->part_len--;
+		memset(part, 0, sizeof(*part));
+	}
+	return rc;
+}
+
+int tau_agent_tool_result_add_image(tau_agent_tool_result *result, const char *mime_type,
+									const void *data, size_t len, tau_err *err) {
+	tau_ai_content *part;
+	int rc;
+
+	if (result == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "agent", "null tool result");
+		return TAU_ERR_INVALID;
+	}
+	part = add_part(result, TAU_AI_CONTENT_IMAGE, err);
+	if (part == NULL) {
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	rc = tau_ai_content_set_image(part, mime_type, data, len, err);
+	if (rc != TAU_OK) {
+		result->part_len--;
+		memset(part, 0, sizeof(*part));
+	}
+	return rc;
 }
 
 int tau_agent_tool_result_set_details(tau_agent_tool_result *result, const char *json,

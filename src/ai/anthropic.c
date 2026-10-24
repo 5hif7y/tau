@@ -703,16 +703,38 @@ static yyjson_mut_val *build_tool_call_block(yyjson_mut_doc *doc, const tau_ai_c
 	return block;
 }
 
-static yyjson_mut_val *build_tool_result_block(yyjson_mut_doc *doc, const tau_ai_content *content) {
+static yyjson_mut_val *build_content_block(yyjson_mut_doc *doc, const tau_ai_content *content,
+											tau_err *err);
+
+static yyjson_mut_val *build_tool_result_block(yyjson_mut_doc *doc, const tau_ai_content *content,
+											   tau_err *err) {
 	yyjson_mut_val *block = yyjson_mut_obj(doc);
 
 	if (block == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "anthropic", "out of memory building tool result");
 		return NULL;
 	}
 	yyjson_mut_obj_add_strcpy(doc, block, "type", "tool_result");
 	yyjson_mut_obj_add_strcpy(doc, block, "tool_use_id",
 							  content->tool_call_id != NULL ? content->tool_call_id : "");
-	if (content->text != NULL) {
+	if (content->part_len != 0) {
+		yyjson_mut_val *parts = yyjson_mut_arr(doc);
+		size_t i;
+
+		if (parts == NULL) {
+			tau_err_set(err, TAU_ERR_NOMEM, "anthropic", "out of memory building tool result");
+			return NULL;
+		}
+		for (i = 0; i < content->part_len; i++) {
+			yyjson_mut_val *part = build_content_block(doc, &content->parts[i], err);
+
+			if (part == NULL) {
+				return NULL;
+			}
+			yyjson_mut_arr_append(parts, part);
+		}
+		yyjson_mut_obj_add_val(doc, block, "content", parts);
+	} else if (content->text != NULL) {
 		yyjson_mut_obj_add_strcpy(doc, block, "content", content->text);
 	}
 	if (content->is_error) {
@@ -739,7 +761,7 @@ static yyjson_mut_val *build_content_block(yyjson_mut_doc *doc, const tau_ai_con
 	case TAU_AI_CONTENT_TOOL_CALL:
 		return build_tool_call_block(doc, content);
 	case TAU_AI_CONTENT_TOOL_RESULT:
-		return build_tool_result_block(doc, content);
+		return build_tool_result_block(doc, content, err);
 	case TAU_AI_CONTENT_THINKING:
 		return NULL;
 	}

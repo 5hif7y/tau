@@ -31,7 +31,7 @@ typedef enum {
 	TAU_AI_STOP_ABORTED
 } tau_ai_stop_reason;
 
-typedef struct {
+typedef struct tau_ai_content {
 	tau_ai_content_type type;
 	char *text;
 	size_t text_len;
@@ -42,6 +42,10 @@ typedef struct {
 	char *tool_call_id;
 	char *tool_name;
 	char *arguments_json;
+	/* Structured content parts for a tool result (text/image). */
+	struct tau_ai_content *parts;
+	size_t part_len;
+	size_t part_cap;
 	bool is_error;
 } tau_ai_content;
 
@@ -146,6 +150,8 @@ void tau_ai_message_init(tau_ai_message *message, tau_ai_role role, int64_t time
 void tau_ai_message_free(tau_ai_message *message);
 int tau_ai_message_copy(tau_ai_message *dst, const tau_ai_message *src, tau_err *err);
 tau_ai_content *tau_ai_message_add(tau_ai_message *message, tau_ai_content_type type, tau_err *err);
+tau_ai_content *tau_ai_content_add_part(tau_ai_content *content, tau_ai_content_type type,
+										tau_err *err);
 int tau_ai_message_set_meta(tau_ai_message *message, const char *provider, const char *model,
 							tau_err *err);
 int tau_ai_message_set_response_id(tau_ai_message *message, const char *response_id, tau_err *err);

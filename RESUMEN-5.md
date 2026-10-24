@@ -24,12 +24,13 @@ Este bloque implementa la primera pasada de M3:
   mensajes para retenerlos fuera de los callbacks transitorios.
 - Cancelación cooperativa de requests en vuelo mediante
   `tau_ai_request.should_abort`.
+- Tool results con partes ordenadas de texto/imagen, serializadas por Anthropic
+  y OpenAI.
 - Tests deterministas con el proveedor `faux`.
 
-M3 no queda cerrado: el overlap real de callbacks y los tool results
-estructurados quedan pendientes. No hay `convertToLlm` porque el transcript ya
-almacena `tau_ai_message`; `transform_context` cubre la transformación previa
-al request.
+M3 no queda cerrado: el overlap real de callbacks queda pendiente. No hay
+`convertToLlm` porque el transcript ya almacena `tau_ai_message`;
+`transform_context` cubre la transformación previa al request.
 
 ## 2. Archivos
 
@@ -41,7 +42,7 @@ Nuevos:
 - `src/agent/loop.[ch]`: loop principal y continuación.
 - `src/agent/internal.h`: estado interno y funciones compartidas entre
   `agent.c` y `loop.c`.
-- `test/test_agent.c`: 287 checks del loop, herramientas, colas, hooks y abort.
+- `test/test_agent.c`: 308 checks del loop, herramientas, colas, hooks y abort.
 
 Modificados:
 
@@ -124,6 +125,9 @@ Se implementan:
   después de cada evento SSE; Anthropic/OpenAI emiten `canceled`, detienen el
   scheduler y no reintentan. Un stream custom puede usar el mismo callback.
 - Tests de cancelación en `test_agent`, `test_anthropic` y `test_openai`.
+- Tool results estructurados: `tau_agent_tool_result_add_text` y
+  `tau_agent_tool_result_add_image` agregan partes ordenadas; los adaptadores
+  las serializan y `tau_ai_message_copy` las copia en profundidad.
 - Steering inyectado antes del siguiente turno.
 - Follow-up inyectado después de que el turno termina sin más tools.
 - Rechazo de `continue` con transcript vacío, solo-system o último mensaje del
@@ -229,7 +233,7 @@ ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
 ```
 
 Resultado: **36/36** en Debug GCC, Release GCC, Debug Clang y
-ASan/UBSan+LSan. `test_agent` reporta **287 checks**. Los tests usan solo
+ASan/UBSan+LSan. `test_agent` reporta **308 checks**. Los tests usan solo
 `127.0.0.1` y no acceden a red externa.
 
 ## 9. Pendientes y siguiente paso
@@ -238,10 +242,9 @@ Pendientes de M3:
 
 - Overlap real de ejecución de tools; el scheduling y orden de eventos ya son
   compatibles, pero los callbacks síncronos se serializan.
-- Tool results estructurados e imágenes.
 - Portar los escenarios restantes de `packages/agent/test/agent-loop.test.ts`
   que dependan de esos hooks.
 
-Siguiente paso recomendado: completar los tool results estructurados, el resto
-de escenarios de M3 y documentar el overlap de callbacks como divergencia antes
-de iniciar M4 (`--mode json`, sesiones y coding core).
+Siguiente paso recomendado: portar el resto de escenarios de M3 y documentar
+el overlap de callbacks como divergencia de la API síncrona antes de iniciar M4
+(`--mode json`, sesiones y coding core).

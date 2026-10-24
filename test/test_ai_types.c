@@ -151,6 +151,41 @@ static void test_copy(void) {
 	tau_ai_message_free(&source);
 }
 
+static void test_copy_tool_result_parts(void) {
+	static const unsigned char image[] = {0x01, 0x02, 0x03};
+	tau_ai_message source;
+	tau_ai_message copy;
+	tau_ai_content *content;
+	tau_ai_content *part;
+	tau_err err;
+
+	tau_ai_message_init(&source, TAU_AI_ROLE_TOOL_RESULT, 5);
+	content = tau_ai_message_add(&source, TAU_AI_CONTENT_TOOL_RESULT, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_result(content, "call_1", "image_tool", "", 0,
+													 false, &err),
+					 TAU_OK);
+	part = tau_ai_content_add_part(content, TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(part != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_text(part, "caption", 7, &err), TAU_OK);
+	part = tau_ai_content_add_part(content, TAU_AI_CONTENT_IMAGE, &err);
+	TAU_CHECK(part != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_image(part, "image/png", image, sizeof(image), &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_ai_message_copy(&copy, &source, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(copy.content_len, 1);
+	TAU_CHECK_INT_EQ(copy.content[0].part_len, 2);
+	TAU_CHECK_INT_EQ(copy.content[0].parts[0].type, TAU_AI_CONTENT_TEXT);
+	TAU_CHECK_STR_EQ(copy.content[0].parts[0].text, "caption");
+	TAU_CHECK_INT_EQ(copy.content[0].parts[1].type, TAU_AI_CONTENT_IMAGE);
+	TAU_CHECK_STR_EQ(copy.content[0].parts[1].mime_type, "image/png");
+	TAU_CHECK_MEM_EQ(copy.content[0].parts[1].data, image, sizeof(image));
+	TAU_CHECK(source.content[0].parts[0].text != copy.content[0].parts[0].text);
+	TAU_CHECK(source.content[0].parts[1].data != copy.content[0].parts[1].data);
+	tau_ai_message_free(&copy);
+	tau_ai_message_free(&source);
+}
+
 static void test_names(void) {
 	TAU_CHECK_STR_EQ(tau_ai_role_name(TAU_AI_ROLE_SYSTEM), "system");
 	TAU_CHECK_STR_EQ(tau_ai_role_name(TAU_AI_ROLE_USER), "user");
@@ -170,6 +205,7 @@ int main(void) {
 	test_content();
 	test_message();
 	test_copy();
+	test_copy_tool_result_parts();
 	test_names();
 	TAU_TEST_REPORT("test_ai_types");
 }

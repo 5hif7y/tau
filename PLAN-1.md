@@ -5,9 +5,8 @@ Estado: M2 completado. M3 (agent core) tiene una primera pasada implementada y
 verificada: tipos, `Agent`, loop, steering/follow-up, hooks, eventos,
 scheduling paralelo con callbacks síncronos serializados, `transform_context`,
 `prepare_request` y `prepare_next_turn` (mensajes, modelo/thinking, tools y
-contexto) y cancelación cooperativa de requests en vuelo. Siguiente: cerrar los
-pendientes de M3 (overlap real de tools y tool results estructurados) o iniciar
-M4. Este documento es el plan operativo para retomar
+contexto) y cancelación cooperativa de requests en vuelo. Siguiente: cerrar el
+pendiente de overlap real de tools o iniciar M4. Este documento es el plan operativo para retomar
 el trabajo después de una compactación de contexto.
 
 Documentos relacionados:
@@ -83,8 +82,6 @@ proveedores.
 - Overlap real de callbacks de tools; `TAU_AGENT_TOOL_PARALLEL` ya respeta el
   scheduling y orden de eventos de `pi`, pero los callbacks síncronos se
   ejecutan serialmente.
-- Tool results con imágenes/estructurados; por ahora el resultado es texto más
-  `details_json` (no enviado al proveedor).
 - `--mode json` (se traslada a M4; requiere eventos de sesión/agente).
 - Sesiones, tools de coding, RPC.
 - TUI.
@@ -266,16 +263,17 @@ Progreso 2026-10-23:
   emitir `TAU_ERR_CANCELED` y no reintentar. Un stream custom recibe el mismo
   callback y puede cancelar del mismo modo.
 - Tool results de texto con `is_error`, `duration_ms` y `details_json`
-  retenido en el result (no se serializa al proveedor).
+  retenido en el result (no se serializa al proveedor). También aceptan partes
+  ordenadas de texto/imagen; Anthropic las serializa como bloques y OpenAI como
+  partes de `content`.
 - `tau_agent_loop_continue` rechaza transcript vacío, solo-system y último
   mensaje assistant, con los mismos casos que `pi`.
-- 287 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
+- 308 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
 
 Pendientes para cerrar M3:
 
 - Overlap real de ejecución de tools; el scheduling paralelo ya es compatible,
   pero los callbacks C síncronos no pueden solaparse sin una API asíncrona.
-- Tool results con contenido estructurado/imágenes y `details` serializados.
 - Portar el resto de escenarios de `packages/agent/test/agent-loop.test.ts`
   que dependan de esos hooks.
 
@@ -354,5 +352,5 @@ Criterios de cierre:
 20. [x] Implementar scheduling paralelo (event order de `pi`) y hooks
     `prepare_request`/`prepare_next_turn` (mensajes, modelo/thinking, tools y
     contexto).
-21. [ ] Cerrar los pendientes de M3: overlap real de tools y tool results
-    estructurados.
+21. [ ] Cerrar el pendiente de M3: overlap real de tools (o documentarlo como
+    divergencia de la API síncrona).

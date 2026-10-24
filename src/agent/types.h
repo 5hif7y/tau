@@ -44,6 +44,10 @@ typedef struct tau_agent_tool_result {
 	char *text;
 	size_t text_len;
 	char *details_json;
+	/* Optional structured parts. When non-empty they replace text for the LLM. */
+	tau_ai_content *parts;
+	size_t part_len;
+	size_t part_cap;
 	tau_ai_usage usage;
 	bool is_error;
 	bool terminate;
@@ -214,6 +218,10 @@ int tau_agent_tool_result_set_text(tau_agent_tool_result *result, const char *te
 								   tau_err *err);
 int tau_agent_tool_result_append_text(tau_agent_tool_result *result, const char *text, size_t len,
 									  tau_err *err);
+int tau_agent_tool_result_add_text(tau_agent_tool_result *result, const char *text, size_t len,
+								   tau_err *err);
+int tau_agent_tool_result_add_image(tau_agent_tool_result *result, const char *mime_type,
+									const void *data, size_t len, tau_err *err);
 int tau_agent_tool_result_set_details(tau_agent_tool_result *result, const char *json,
 									  tau_err *err);
 int tau_agent_tool_result_set_error(tau_agent_tool_result *result, const char *text, size_t len,

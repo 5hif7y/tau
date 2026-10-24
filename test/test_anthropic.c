@@ -552,6 +552,84 @@ static void test_thinking_tool_stream(void) {
 	tau_test_server_stop(server);
 }
 
+static void test_structured_tool_result_request(void) {
+	static const char sse[] =
+		"event: message_start\n"
+		"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_parts\","
+		"\"usage\":{\"input_tokens\":1}}}\n\n"
+		"event: content_block_start\n"
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":"
+		"{\"type\":\"text\",\"text\":\"\"}}\n\n"
+		"event: content_block_delta\n"
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":"
+		"{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"
+		"event: content_block_stop\n"
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+		"event: message_stop\n"
+		"data: {\"type\":\"message_stop\"}\n\n";
+	static const unsigned char image[] = {0x01, 0x02, 0x03};
+	tau_ai_message messages[3];
+	tau_ai_content *content;
+	tau_ai_content *part;
+	tau_ai_anthropic_options options;
+	tau_test_response response;
+	tau_test_server *server = NULL;
+	anthropic_ctx ctx;
+	tau_err err;
+	char base_url[128];
+	const char *request_body;
+
+	memset(&response, 0, sizeof(response));
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	response.status = 200;
+	response.content_type = "text/event-stream";
+	response.body = sse;
+	response.body_len = strlen(sse);
+	init_message(&messages[0], TAU_AI_ROLE_USER, "go");
+	tau_ai_message_init(&messages[1], TAU_AI_ROLE_ASSISTANT, 0);
+	content = tau_ai_message_add(&messages[1], TAU_AI_CONTENT_TOOL_CALL, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_call(content, "call_1", "image_tool",
+												  "{}", &err),
+					 TAU_OK);
+	tau_ai_message_init(&messages[2], TAU_AI_ROLE_TOOL_RESULT, 0);
+	content = tau_ai_message_add(&messages[2], TAU_AI_CONTENT_TOOL_RESULT, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_result(content, "call_1", "image_tool", "", 0,
+													 false, &err),
+					 TAU_OK);
+	part = tau_ai_content_add_part(content, TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(part != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_text(part, "caption", 7, &err), TAU_OK);
+	part = tau_ai_content_add_part(content, TAU_AI_CONTENT_IMAGE, &err);
+	TAU_CHECK(part != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_image(part, "image/png", image, sizeof(image), &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_test_server_start(&server, &response, &err), TAU_OK);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "claude-test";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = messages;
+	options.message_len = 3;
+	options.on_event = record;
+	options.ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_OK);
+	request_body = tau_test_server_last_body(server);
+	TAU_CHECK(strstr(request_body, "\"type\":\"tool_result\"") != NULL);
+	TAU_CHECK(strstr(request_body, "\"tool_use_id\":\"call_1\"") != NULL);
+	TAU_CHECK(strstr(request_body,
+					 "\"content\":[{\"type\":\"text\",\"text\":\"caption\"},"
+					 "{\"type\":\"image\"") != NULL);
+	TAU_CHECK(strstr(request_body, "\"media_type\":\"image/png\"") != NULL);
+	TAU_CHECK(strstr(request_body, "\"data\":\"AQID\"") != NULL);
+	tau_ai_message_free(&messages[0]);
+	tau_ai_message_free(&messages[1]);
+	tau_ai_message_free(&messages[2]);
+	tau_test_server_stop(server);
+}
+
 static void test_cancel_stream(void) {
 	static const char sse[] =
 		"event: message_start\n"
@@ -615,6 +693,7 @@ static void test_cancel_stream(void) {
 int main(void) {
 	test_text_stream();
 	test_thinking_tool_stream();
+	test_structured_tool_result_request();
 	test_cancel_stream();
 	test_http_error();
 	test_retry_success();

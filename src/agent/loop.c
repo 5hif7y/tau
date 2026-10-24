@@ -529,7 +529,9 @@ static int make_tool_result_message(tau_agent *agent, const tau_agent_tool_call 
 									const tau_agent_tool_result *result, tau_ai_message *out,
 									tau_err *err) {
 	tau_ai_content *content;
-	const char *text = result->text != NULL ? result->text : "";
+	const char *text = result->part_len == 0 && result->text != NULL ? result->text : "";
+	size_t text_len = result->part_len == 0 ? result->text_len : 0;
+	size_t i;
 	int rc;
 
 	tau_ai_message_init(out, TAU_AI_ROLE_TOOL_RESULT, (int64_t)tau_now_ms());
@@ -540,7 +542,20 @@ static int make_tool_result_message(tau_agent *agent, const tau_agent_tool_call 
 	}
 	rc = tau_ai_content_set_tool_result(content, call->id != NULL ? call->id : "",
 										call->name != NULL ? call->name : "", text,
-										result->text_len, result->is_error, err);
+										text_len, result->is_error, err);
+	for (i = 0; rc == TAU_OK && i < result->part_len; i++) {
+		const tau_ai_content *part = &result->parts[i];
+		tau_ai_content *copy = tau_ai_content_add_part(content, part->type, err);
+
+		if (copy == NULL) {
+			rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+		} else if (part->type == TAU_AI_CONTENT_TEXT) {
+			rc = tau_ai_content_set_text(copy, part->text != NULL ? part->text : "",
+										 part->text_len, err);
+		} else if (part->type == TAU_AI_CONTENT_IMAGE) {
+			rc = tau_ai_content_set_image(copy, part->mime_type, part->data, part->data_len, err);
+		}
+	}
 	if (rc != TAU_OK) {
 		tau_ai_message_free(out);
 		return rc;

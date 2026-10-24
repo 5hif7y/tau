@@ -42,9 +42,15 @@ void tau_ai_content_init(tau_ai_content *content, tau_ai_content_type type) {
 }
 
 void tau_ai_content_free(tau_ai_content *content) {
+	size_t i;
+
 	if (content == NULL) {
 		return;
 	}
+	for (i = 0; i < content->part_len; i++) {
+		tau_ai_content_free(&content->parts[i]);
+	}
+	free(content->parts);
 	free(content->text);
 	free(content->signature);
 	free(content->mime_type);
@@ -53,6 +59,34 @@ void tau_ai_content_free(tau_ai_content *content) {
 	free(content->tool_name);
 	free(content->arguments_json);
 	memset(content, 0, sizeof(*content));
+}
+
+tau_ai_content *tau_ai_content_add_part(tau_ai_content *content, tau_ai_content_type type,
+										tau_err *err) {
+	tau_ai_content *next;
+	size_t cap;
+
+	if (content == NULL || (type != TAU_AI_CONTENT_TEXT && type != TAU_AI_CONTENT_IMAGE)) {
+		tau_err_set(err, TAU_ERR_INVALID, "ai-types", "invalid tool result part");
+		return NULL;
+	}
+	if (content->part_len == content->part_cap) {
+		cap = content->part_cap == 0 ? 4 : content->part_cap * 2;
+		if (cap < content->part_cap || cap > ((size_t)-1) / sizeof(*next)) {
+			tau_err_set(err, TAU_ERR_NOMEM, "ai-types", "tool result parts are too large");
+			return NULL;
+		}
+		next = (tau_ai_content *)realloc(content->parts, cap * sizeof(*next));
+		if (next == NULL) {
+			tau_err_set(err, TAU_ERR_NOMEM, "ai-types", "out of memory growing tool result parts");
+			return NULL;
+		}
+		content->parts = next;
+		content->part_cap = cap;
+	}
+	memset(&content->parts[content->part_len], 0, sizeof(content->parts[content->part_len]));
+	content->parts[content->part_len].type = type;
+	return &content->parts[content->part_len++];
 }
 
 int tau_ai_content_set_text(tau_ai_content *content, const char *text, size_t len, tau_err *err) {
@@ -312,6 +346,7 @@ int tau_ai_message_set_error(tau_ai_message *message, const char *text, tau_err 
 
 int tau_ai_message_copy(tau_ai_message *dst, const tau_ai_message *src, tau_err *err) {
 	size_t i;
+	size_t j;
 	int rc;
 
 	if (dst == NULL || src == NULL) {
@@ -363,6 +398,21 @@ int tau_ai_message_copy(tau_ai_message *dst, const tau_ai_message *src, tau_err 
 			rc = tau_ai_content_set_tool_result(copy, content->tool_call_id, content->tool_name,
 											   content->text != NULL ? content->text : "",
 											   content->text_len, content->is_error, err);
+			for (j = 0; rc == TAU_OK && j < content->part_len; j++) {
+				const tau_ai_content *part = &content->parts[j];
+				tau_ai_content *part_copy =
+					tau_ai_content_add_part(copy, part->type, err);
+
+				if (part_copy == NULL) {
+					rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+				} else if (part->type == TAU_AI_CONTENT_TEXT) {
+					rc = tau_ai_content_set_text(part_copy, part->text != NULL ? part->text : "",
+												 part->text_len, err);
+				} else if (part->type == TAU_AI_CONTENT_IMAGE) {
+					rc = tau_ai_content_set_image(part_copy, part->mime_type, part->data,
+												  part->data_len, err);
+				}
+			}
 			break;
 		default:
 			rc = TAU_ERR_INVALID;

@@ -508,7 +508,7 @@ con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
 
 Estado 2026-10-23: primera pasada implementada y verificada; M3 no está
 cerrado. La suite completa pasa 36/36 en Debug GCC, Release GCC, Debug Clang
-y ASan/UBSan+LSan; `test_agent` ejecuta 287 checks.
+y ASan/UBSan+LSan; `test_agent` ejecuta 308 checks.
 
 Implementado:
 
@@ -540,21 +540,22 @@ Implementado:
   detienen el scheduler y no reintentan. Los streams custom reciben el mismo
   callback.
 - Tool results de texto con `is_error`, `duration_ms` y `details_json`
-  retenido en el resultado (no se envía al proveedor).
+  retenido en el resultado (no se envía al proveedor). Los tool results también
+  aceptan partes ordenadas de texto/imagen: Anthropic las serializa como
+  bloques de `content` y OpenAI como partes de `content`.
 - `tau_ai_request.tools`: Anthropic serializa `input_schema` y OpenAI
   `function.parameters`; `tau_ai_message_copy` permite retener mensajes fuera
   de los callbacks transitorios.
 - Tests de loop con `faux`: texto, tool calls, steering `all`/default,
   follow-up, `continue` con cola, unknown tool, argumentos inválidos,
-  `transformContext`, `beforeToolCall`, `afterToolCall`, abort y finish turn.
-  Los tests de los adaptadores verifican la cancelación en vuelo y que no hay
-  reintento.
+  `transformContext`, `beforeToolCall`, `afterToolCall`, abort, finish turn y
+  tool results con partes de texto/imagen. Los tests de los adaptadores
+  verifican la cancelación en vuelo y que no hay reintento.
 
 Pendiente para cerrar M3:
 
 - Overlap real de ejecución de tools. El scheduling paralelo ya sigue el orden
   de eventos de `pi`, pero los callbacks C síncronos se ejecutan uno por uno.
-- Tool results con contenido estructurado o imágenes y `details` serializados.
 - Portar el resto de escenarios de `packages/agent/test/agent-loop.test.ts`
   que dependan de esos hooks.
 
