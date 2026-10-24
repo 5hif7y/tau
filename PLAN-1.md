@@ -1,11 +1,11 @@
 # PLAN-1 - Plan de acción inmediato
 
 Fecha: 2026-10-23
-Estado: M2 y M3 completados. M3 (agent core) queda cerrado con una divergencia
-consciente: los callbacks C de tools son síncronos y no se solapan, aunque el
-scheduling paralelo y el orden de eventos siguen a `pi`. Siguiente: M4 (coding
-core). Este documento es el plan operativo para retomar el trabajo después de
-una compactación de contexto.
+Estado: M2 y M3 completados. M4 (coding core) en progreso: `read` y `write`
+implementados. M3 (agent core) queda cerrado con una divergencia consciente:
+los callbacks C de tools son síncronos y no se solapan, aunque el scheduling
+paralelo y el orden de eventos siguen a `pi`. Este documento es el plan
+operativo para retomar el trabajo después de una compactación de contexto.
 
 Documentos relacionados:
 
@@ -71,9 +71,11 @@ proveedores.
 - `tau_ai_request.tools`: Anthropic serializa `input_schema` y OpenAI
   `function.parameters`; `tau_ai_message_copy` permite conservar mensajes
   fuera de los callbacks transitorios.
+- `src/coding/tools.[ch]`: `read` (offset/limit, truncado por líneas/bytes,
+  rechazo de binarios) y `write` (crea directorios padre y sobrescribe).
 - `src/cli/main.c`: `--version`, `--help`, `models list` y `--print`.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 36 tests CTest (29 unitarios + 7 CLI), verdes en Debug/Release GCC,
+- 37 tests CTest (30 unitarios + 7 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
@@ -87,7 +89,7 @@ proveedores.
 ### No implementado (M4+)
 
 - `--mode json` (M4; requiere eventos de sesión/agente).
-- Sesiones, tools de coding, RPC.
+- Sesiones, tools `edit`/`bash`/`ls`/`grep`/`find`, RPC.
 - TUI.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
@@ -284,7 +286,8 @@ Progreso 2026-10-23:
   `finishTurn` pide continuar sin tools ni colas.
 - `tau_agent_loop_continue` rechaza transcript vacío, solo-system y último
   mensaje assistant, con los mismos casos que `pi`.
-- 373 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
+- 373 checks en `test_agent`, 53 en `test_coding_tools`; 37 CTest en las cuatro
+  configuraciones.
 
 M3 cerrado. La única divergencia es el overlap real de ejecución de tools: el
 scheduling paralelo y el orden de eventos son compatibles, pero los callbacks C
@@ -302,6 +305,9 @@ Criterios de cierre (cumplidos):
 - Cuatro configuraciones de build en verde.
 
 ### M4 - Coding core
+
+Progreso: `read` y `write` implementados y testeados. Siguiente: `edit`,
+`bash`, `ls`, `grep`, `find`, sesiones JSONL v3 y `--mode json`.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
 - System prompt, AGENTS/CLAUDE, skills, prompt templates, settings, trust.
@@ -371,4 +377,7 @@ Criterios de cierre (cumplidos):
     API síncrona.
 22. [x] Actualizar `docs/PORT-PLAN.md` (M3 cerrado), `README.md` y
     `RESUMEN-7.md`.
-23. [ ] Iniciar M4: `--mode json`, sesiones y coding tools.
+23. [x] Iniciar M4: `--mode json`, sesiones y coding tools.
+24. [x] Implementar `read` y `write` con tests y cuatro configuraciones.
+25. [ ] Implementar `edit`, `bash`, `ls`, `grep`, `find`, sesiones JSONL v3 y
+    `--mode json`.

@@ -2,7 +2,8 @@
 
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
-Status: M2 and M3 complete. M4 (coding core) is next. The I/O runtime
+Status: M2 and M3 complete. M4 (coding core) is in progress: the `read` and
+`write` tools are implemented. The I/O runtime
 (reactor, streams, HTTP, SSE), core crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
 deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
@@ -23,7 +24,7 @@ is cooperative: when called from an agent event callback, the streaming
 providers stop at the next SSE event, emit a canceled error, and skip retries.
 M3 is closed with one accepted divergence: synchronous C tool callbacks do not
 overlap, although parallel scheduling and event order match `pi`. M4 adds
-`--mode json`, sessions, and coding tools; RPC remains in M5.
+`--mode json`, sessions, and the remaining coding tools; RPC remains in M5.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -87,6 +88,9 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
   loop (provider streaming, sequential/parallel-scheduled tools,
   steering/follow-up, context/request/next-turn hooks, abort, in-flight
   cancellation).
+- `src/coding/` — built-in coding tools. The first pair is `read` (line/byte
+  truncation, offset/limit, binary rejection) and `write` (parent directories
+  and overwrite).
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries, and random bytes.
 - `src/cli/` — CLI entry point, `tau models list`, and `tau --print`.
@@ -97,6 +101,7 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
 
 ## Current verification
 
-36 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
-Clang ASan/UBSan+LSan. `test_agent` runs 373 checks. Tests use only local
-`127.0.0.1` servers and never contact external networks.
+37 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+Clang ASan/UBSan+LSan. `test_agent` runs 373 checks and `test_coding_tools`
+runs 53 checks. Tests use only local `127.0.0.1` servers and never contact
+external networks.

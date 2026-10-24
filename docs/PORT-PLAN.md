@@ -2,9 +2,10 @@
 
 Fecha: 2026-10-23
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
-Estado: M2 y M3 completados (2026-10-23); M4 (coding core) es el siguiente
-hito. M1 completado, adaptadores Anthropic/OpenAI, vtable/registro de
-proveedores, auth `0600`, `--print`, retries/backoff y fixtures de wire listos.
+Estado: M2 y M3 completados (2026-10-23); M4 (coding core) en progreso con
+`read` y `write`. M1 completado, adaptadores Anthropic/OpenAI, vtable/registro
+de proveedores, auth `0600`, `--print`, retries/backoff y fixtures de wire
+listos.
 M3 agrega `Agent`, loop, tools secuenciales/paralelas, colas steering/follow-up,
 hooks y eventos. La única divergencia aceptada es que los callbacks C de tools
 son síncronos y no se solapan. `--mode json` se traslada a M4 porque depende de
@@ -507,8 +508,8 @@ con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
 ### M3 - Agent core (3-4 semanas)
 
 Estado 2026-10-23: M3 cerrado con una divergencia documentada. La suite completa
-pasa 36/36 en Debug GCC, Release GCC, Debug Clang y ASan/UBSan+LSan;
-`test_agent` ejecuta 373 checks.
+pasa 37/37 en Debug GCC, Release GCC, Debug Clang y ASan/UBSan+LSan;
+`test_agent` ejecuta 373 checks y `test_coding_tools` 53.
 
 Implementado:
 
@@ -574,15 +575,16 @@ abortos. La aceptación se cumple salvo el overlap real, documentado arriba.
 
 ### M4 - Coding core (5-7 semanas)
 
-Estado: siguiente hito. `--mode json`, sesiones y coding tools.
+Estado: en progreso. `read` y `write` implementados; faltan `edit`, `bash`,
+`ls`, `grep`, `find`, sesiones y `--mode json`.
 
 Entregables:
 
 - `AgentSession`, `SessionManager`, JSONL v3, ramas, fork/clone, migración.
 - Contexto: `AGENTS.md`/`CLAUDE.md`, skills, prompt templates, settings,
   project trust.
-- Tools `read`, `write`, `edit`, `bash`, `ls`, `grep`, `find`, con truncado,
-  límites de bytes/líneas y diff unificado.
+- Tools `read` (hecho), `write` (hecho), `edit`, `bash`, `ls`, `grep`, `find`,
+  con truncado, límites de bytes/líneas y diff unificado.
 - Compactación automática y manual, usage/costos, cache stats básicos.
 - Modos `text`/`print` y `json`.
 - `tau -c`, `--session`, `--session-id`, `--fork`, `--no-session`, `--tools`.
