@@ -16,6 +16,7 @@ Este bloque cierra tres pendientes de M3:
   proveedores y copiadas en profundidad.
 - Override secuencial por tool, que fuerza todo el batch a modo secuencial
   incluso con `tool_mode=TAU_AGENT_TOOL_PARALLEL`.
+- Normalización de argumentos por tool antes de la validación.
 
 Con esto, el único pendiente funcional de M3 es el overlap real de callbacks de
 tools. La API C es síncrona, por lo que los cuerpos de las tools se ejecutan
@@ -27,6 +28,7 @@ coincidan con `pi`.
 - `a7df45f feat: cancel in-flight provider streams on abort`
 - `30ed714 feat: add per-request context transforms`
 - `170b859 feat: support structured text and image tool results`
+- `ef45029 feat: honor per-tool sequential execution mode`
 
 ## 3. Cancelación en vuelo
 
@@ -124,6 +126,13 @@ Esto replica `executionMode: "sequential"` de `pi` y evita que una tool con
 requisitos de orden se mezcle con otras en el scheduling paralelo. El default
 `TAU_AGENT_TOOL_EXEC_INHERIT` hereda el modo del agente.
 
+También se agregó `prepare_arguments`, que normaliza el JSON antes de la
+validación y de `beforeToolCall`. El callback recibe un `tau_str` de salida
+propiedad del agente; un buffer vacío significa usar los argumentos originales.
+El buffer preparado se libera al terminar el call. Esto replica
+`prepareArguments` de `pi` y permite que las coding tools acepten formatos
+legacy sin duplicar la normalización en `execute`.
+
 ## 7. Archivos
 
 Modificados:
@@ -132,12 +141,12 @@ Modificados:
 - `src/ai/anthropic.c`: cancelación SSE y bloques estructurados.
 - `src/ai/openai.c`: cancelación SSE y partes estructuradas.
 - `src/ai/provider.c`: propagación de los campos de cancelación.
-- `src/agent/types.[ch]`: hooks, partes de tool result, helpers y modo de
-  ejecución por tool.
-- `src/agent/loop.c`: cancelación, `transform_context`, conversión de results y
-  batch secuencial forzado por tool.
-- `test/test_agent.c`: cancelación, transform, tool results estructurados y modo
-  secuencial por tool.
+- `src/agent/types.[ch]`: hooks, partes de tool result, helpers, modo de
+  ejecución por tool y `prepare_arguments`.
+- `src/agent/loop.c`: cancelación, `transform_context`, conversión de results,
+  batch secuencial forzado por tool y normalización de argumentos.
+- `test/test_agent.c`: cancelación, transform, tool results estructurados, modo
+  secuencial por tool y `prepare_arguments`.
 - `test/test_ai_types.c`: copia profunda de partes anidadas.
 - `test/test_anthropic.c` y `test/test_openai.c`: request y cancelación.
 - `README.md`, `PLAN-1.md`, `docs/PORT-PLAN.md`, `RESUMEN-5.md`.
@@ -169,7 +178,7 @@ ASan/UBSan+LSan.
 
 Conteos actuales:
 
-- `test_agent`: **315 checks**.
+- `test_agent`: **320 checks**.
 - `test_ai_types`: **128 checks**.
 
 Todos los tests usan solo `127.0.0.1` y no acceden a red externa.

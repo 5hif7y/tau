@@ -251,6 +251,9 @@ Progreso 2026-10-23:
 - `TAU_AGENT_TOOL_EXEC_SEQUENTIAL` en una tool fuerza todo el batch a modo
   secuencial, incluso con `tool_mode=TAU_AGENT_TOOL_PARALLEL`, como
   `executionMode` de `pi`. `TAU_AGENT_TOOL_EXEC_INHERIT` es el default.
+- `prepare_arguments` normaliza el JSON de argumentos antes de la validación y
+  del `beforeToolCall`, equivalente a `prepareArguments` de `pi`; el buffer
+  preparado se libera al terminar el call.
 - `transform_context` filtra, reordena o reemplaza `request->messages` por
   request antes de `prepare_request`, equivalente a `transformContext` de `pi`.
   No hay `convertToLlm` porque el transcript ya almacena `tau_ai_message`.
@@ -271,7 +274,7 @@ Progreso 2026-10-23:
   partes de `content`.
 - `tau_agent_loop_continue` rechaza transcript vacío, solo-system y último
   mensaje assistant, con los mismos casos que `pi`.
-- 315 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
+- 320 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
 
 Pendientes para cerrar M3:
 

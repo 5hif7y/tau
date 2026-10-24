@@ -585,6 +585,23 @@ static int append_tool_result(tau_agent *agent, const tau_agent_tool_call *call,
 	return TAU_OK;
 }
 
+static int prepare_tool_arguments(const tau_agent_tool *tool, tau_agent_tool_call *call,
+								  tau_str *prepared, tau_err *err) {
+	int rc;
+
+	if (tool->prepare_arguments == NULL) {
+		return TAU_OK;
+	}
+	rc = tool->prepare_arguments(call->arguments_json, prepared, tool->userdata, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	if (prepared->len != 0) {
+		call->arguments_json = tau_str_cstr(prepared);
+	}
+	return TAU_OK;
+}
+
 static int execute_tool_batch_sequential(tau_agent *agent, const tau_ai_message *assistant,
 										 size_t *result_start, size_t *result_count,
 										 bool *terminate, tau_err *err) {
@@ -599,6 +616,7 @@ static int execute_tool_batch_sequential(tau_agent *agent, const tau_ai_message 
 		const tau_ai_content *content = &assistant->content[i];
 		tau_agent_tool_call call;
 		tau_agent_tool_result result;
+		tau_str prepared;
 		const tau_agent_tool *tool;
 		tau_agent_event event;
 		tau_agent_before_tool_decision decision;
@@ -613,6 +631,7 @@ static int execute_tool_batch_sequential(tau_agent *agent, const tau_ai_message 
 		call.arguments_json = content->arguments_json != NULL ? content->arguments_json : "{}";
 		call.content_index = i;
 		tau_agent_tool_result_init(&result);
+		tau_str_init(&prepared);
 		memset(&event, 0, sizeof(event));
 		event.type = TAU_AGENT_EVENT_TOOL_EXECUTION_START;
 		event.tool_call = &call;
@@ -637,8 +656,13 @@ static int execute_tool_batch_sequential(tau_agent *agent, const tau_ai_message 
 				set_result_error(&result, message);
 			} else {
 				tau_err_clear(&tool_err);
-				rc = validate_tool_arguments(tool, call.arguments_json, &tool_err);
+				rc = prepare_tool_arguments(tool, &call, &prepared, &tool_err);
 				if (rc != TAU_OK) {
+					set_result_error(&result, tool_err.message[0] != '\0'
+												 ? tool_err.message
+												 : "tool argument preparation failed");
+				} else if (validate_tool_arguments(tool, call.arguments_json,
+												   &tool_err) != TAU_OK) {
 					set_result_error(&result, tool_err.message);
 				} else {
 					memset(&decision, 0, sizeof(decision));
@@ -688,6 +712,7 @@ static int execute_tool_batch_sequential(tau_agent *agent, const tau_ai_message 
 		rc = append_tool_result(agent, &call, &result, err);
 		if (rc != TAU_OK) {
 			tau_agent_tool_result_free(&result);
+			tau_str_free(&prepared);
 			return rc;
 		}
 		if (!result.terminate) {
@@ -695,6 +720,7 @@ static int execute_tool_batch_sequential(tau_agent *agent, const tau_ai_message 
 		}
 		completed++;
 		tau_agent_tool_result_free(&result);
+		tau_str_free(&prepared);
 		if (agent->aborted) {
 			break;
 		}
@@ -708,6 +734,7 @@ typedef struct {
 	tau_agent_tool_call call;
 	const tau_agent_tool *tool;
 	tau_agent_tool_result result;
+	tau_str prepared_args;
 	bool pending;
 } tool_batch_item;
 
@@ -778,6 +805,7 @@ static int execute_tool_batch_parallel(tau_agent *agent, const tau_ai_message *a
 			content->arguments_json != NULL ? content->arguments_json : "{}";
 		item->call.content_index = i;
 		tau_agent_tool_result_init(&item->result);
+		tau_str_init(&item->prepared_args);
 		emit_tool_start(agent, &item->call);
 
 		if (agent->aborted) {
@@ -810,6 +838,17 @@ static int execute_tool_batch_parallel(tau_agent *agent, const tau_ai_message *a
 			continue;
 		}
 		tau_err_clear(&tool_err);
+		rc = prepare_tool_arguments(item->tool, &item->call, &item->prepared_args,
+									&tool_err);
+		if (rc != TAU_OK) {
+			set_result_error(&item->result, tool_err.message[0] != '\0'
+											 ? tool_err.message
+											 : "tool argument preparation failed");
+			emit_tool_end(agent, &item->call, &item->result);
+			item_count++;
+			rc = TAU_OK;
+			continue;
+		}
 		rc = validate_tool_arguments(item->tool, item->call.arguments_json, &tool_err);
 		if (rc != TAU_OK) {
 			set_result_error(&item->result, tool_err.message);
@@ -895,6 +934,7 @@ static int execute_tool_batch_parallel(tau_agent *agent, const tau_ai_message *a
 done:
 	for (i = 0; i < item_count; i++) {
 		tau_agent_tool_result_free(&items[i].result);
+		tau_str_free(&items[i].prepared_args);
 	}
 	free(items);
 	return rc;

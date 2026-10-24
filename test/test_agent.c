@@ -74,6 +74,7 @@ enum {
 	SCRIPT_TOOL_THEN_TEXT,
 	SCRIPT_MULTI_TOOL,
 	SCRIPT_PARALLEL_TOOLS,
+	SCRIPT_EDIT_TOOL,
 	SCRIPT_REPLACEMENT_TOOLS,
 	SCRIPT_ERROR,
 	SCRIPT_ERROR_EVENT_ONLY
@@ -436,6 +437,14 @@ static int script_stream(void *userdata, const tau_ai_request *request, tau_ai_e
 			return rc;
 		}
 		message.stop_reason = TAU_AI_STOP_TOOL_USE;
+	} else if (script->mode == SCRIPT_EDIT_TOOL && script->calls == 0) {
+		rc = add_tool_call(&message, "call_edit", "edit",
+						   "{\"oldText\":\"before\",\"newText\":\"after\"}", err);
+		if (rc != TAU_OK) {
+			tau_ai_message_free(&message);
+			return rc;
+		}
+		message.stop_reason = TAU_AI_STOP_TOOL_USE;
 	} else if (script->mode == SCRIPT_REPLACEMENT_TOOLS && script->calls < 2) {
 		const char *name = script->calls == 0 ? "echo" : "echo2";
 		const char *text = script->calls == 0 ? "first" : "second";
@@ -533,6 +542,42 @@ static int image_execute(tau_agent *agent, const tau_agent_tool_call *call,
 	if (rc == TAU_OK) {
 		rc = tau_agent_tool_result_add_image(result, "image/png", image, sizeof(image), err);
 	}
+	return rc;
+}
+
+static int prepare_edit_arguments(const char *arguments_json, tau_str *out, void *userdata,
+								  tau_err *err) {
+	(void)userdata;
+	if (arguments_json != NULL && strstr(arguments_json, "\"edits\"") != NULL) {
+		return TAU_OK;
+	}
+	return tau_str_append_cstr(out,
+							   "{\"edits\":[{\"oldText\":\"before\",\"newText\":\"after\"}]}",
+							   err);
+}
+
+static int edit_execute(tau_agent *agent, const tau_agent_tool_call *call,
+						tau_agent_tool_result *result, void *userdata, tau_err *err) {
+	script_ctx *script = (script_ctx *)userdata;
+	yyjson_doc *doc;
+	yyjson_val *root;
+	yyjson_val *edits;
+	int rc;
+
+	(void)agent;
+	script->execute_count++;
+	doc = yyjson_read(call->arguments_json, strlen(call->arguments_json), YYJSON_READ_NOFLAG);
+	if (doc == NULL) {
+		return tau_agent_tool_result_set_error(result, "bad args", 8, err);
+	}
+	root = yyjson_doc_get_root(doc);
+	edits = yyjson_obj_get(root, "edits");
+	if (edits == NULL || !yyjson_is_arr(edits) || yyjson_arr_size(edits) != 1) {
+		yyjson_doc_free(doc);
+		return tau_agent_tool_result_set_error(result, "edits missing", 12, err);
+	}
+	yyjson_doc_free(doc);
+	rc = tau_agent_tool_result_set_text(result, "edited", 6, err);
 	return rc;
 }
 
@@ -764,7 +809,7 @@ static void test_tool_then_text(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
 	agent = make_agent(&script, &rec, tools, 1, &err);
 	TAU_CHECK(agent != NULL);
 	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
@@ -794,6 +839,33 @@ static void test_tool_then_text(void) {
 	tau_agent_free(agent);
 }
 
+static void test_prepare_tool_arguments(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent_tool tools[1];
+	tau_agent *agent;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_EDIT_TOOL;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"edit", "Edit text",
+		"{\"type\":\"object\",\"properties\":{\"edits\":{\"type\":\"array\"}},"
+		"\"required\":[\"edits\"]}",
+		TAU_AGENT_TOOL_EXEC_INHERIT, edit_execute, &script, prepare_edit_arguments};
+	agent = make_agent(&script, &rec, tools, 1, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "edit", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.execute_count, 1);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "edited");
+	tau_agent_free(agent);
+}
+
 static void test_structured_tool_result(void) {
 	static const unsigned char image[] = {0x01, 0x02, 0x03};
 	script_ctx script;
@@ -812,7 +884,7 @@ static void test_structured_tool_result(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, image_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, image_execute, &script, NULL};
 	agent = make_agent(&script, &rec, tools, 1, &err);
 	TAU_CHECK(agent != NULL);
 	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
@@ -996,7 +1068,7 @@ static void test_parallel_tool_events(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_PARALLEL, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_PARALLEL, echo_execute, &script, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1047,7 +1119,7 @@ static void test_tool_execution_mode_forces_sequential(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_SEQUENTIAL, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_SEQUENTIAL, echo_execute, &script, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1151,7 +1223,7 @@ static void test_prepare_next_turn(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.thinking_level = "low";
@@ -1206,7 +1278,7 @@ static void test_prepare_next_turn_rejects_empty_model(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1243,12 +1315,12 @@ static void test_prepare_next_turn_replaces_tools(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
 	script.next_tools[0] = (tau_agent_tool){
 		"echo2", "Echo text 2",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
 	script.next_tool_len = 1;
 	config = (tau_agent_config){0};
 	config.model = "script-model";
@@ -1293,7 +1365,7 @@ static void test_prepare_next_turn_replaces_context(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
 	init_message(&script.next_context_message, TAU_AI_ROLE_USER, "canonical");
 	init_message(&script.next_message, TAU_AI_ROLE_USER, "prepared");
 	config = (tau_agent_config){0};
@@ -1345,12 +1417,12 @@ static void test_tool_failures_and_hooks(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
 	tools[1] = (tau_agent_tool){
 		"blocked", "Blocked tool",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, blocked_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, blocked_execute, &script, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1438,7 +1510,7 @@ static void test_abort_before_tool(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1574,6 +1646,7 @@ int main(void) {
 	test_faux_text();
 	test_invalid_tool_config();
 	test_tool_then_text();
+	test_prepare_tool_arguments();
 	test_structured_tool_result();
 	test_steering();
 	test_follow_up();

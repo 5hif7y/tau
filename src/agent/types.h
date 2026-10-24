@@ -7,6 +7,7 @@
 
 #include "ai/provider.h"
 #include "ai/types.h"
+#include "core/str.h"
 
 typedef struct tau_agent tau_agent;
 
@@ -64,6 +65,14 @@ typedef struct tau_agent_tool_result {
 	uint64_t duration_ms;
 } tau_agent_tool_result;
 
+/*
+ * Optional argument normalization before schema validation, equivalent to
+ * pi's prepareArguments. The callback appends the prepared JSON to out and
+ * receives the tool userdata. An empty out means "use the original arguments".
+ */
+typedef int (*tau_agent_prepare_arguments_fn)(const char *arguments_json, tau_str *out,
+											  void *userdata, tau_err *err);
+
 typedef struct tau_agent_tool {
 	const char *name;
 	const char *description;
@@ -72,6 +81,7 @@ typedef struct tau_agent_tool {
 	int (*execute)(tau_agent *agent, const tau_agent_tool_call *call,
 				   tau_agent_tool_result *result, void *userdata, tau_err *err);
 	void *userdata;
+	tau_agent_prepare_arguments_fn prepare_arguments;
 } tau_agent_tool;
 
 typedef struct {
