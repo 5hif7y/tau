@@ -34,6 +34,13 @@ typedef struct {
 } agent_ctx;
 
 typedef struct {
+	tau_agent *agent;
+	bool abort_observed;
+	int message_starts;
+	int message_ends;
+} cancel_ctx;
+
+typedef struct {
 	int calls;
 	int mode;
 	const char *first_text;
@@ -264,6 +271,54 @@ static int add_tool_call(tau_ai_message *message, const char *id, const char *na
 		return TAU_ERR_NOMEM;
 	}
 	return tau_ai_content_set_tool_call(content, id, name, args, err);
+}
+
+static void cancel_record(const tau_agent_event *event, void *ctx) {
+	cancel_ctx *cancel = (cancel_ctx *)ctx;
+
+	if (event->type == TAU_AGENT_EVENT_MESSAGE_START) {
+		cancel->message_starts++;
+		if (event->message != NULL && event->message->role == TAU_AI_ROLE_ASSISTANT) {
+			tau_agent_abort(cancel->agent);
+		}
+	} else if (event->type == TAU_AGENT_EVENT_MESSAGE_END) {
+		cancel->message_ends++;
+	}
+}
+
+static int cancel_stream(void *userdata, const tau_ai_request *request, tau_ai_event_cb cb,
+						 void *ctx, tau_err *err) {
+	cancel_ctx *cancel = (cancel_ctx *)userdata;
+	tau_ai_message message;
+	tau_ai_content *content;
+	tau_ai_event event;
+	tau_err cancel_err;
+	int rc;
+
+	tau_ai_message_init(&message, TAU_AI_ROLE_ASSISTANT, 0);
+	content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, err);
+	if (content == NULL || tau_ai_content_set_text(content, "partial", 7, err) != TAU_OK) {
+		tau_ai_message_free(&message);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_START;
+	event.partial = &message;
+	cb(&event, ctx);
+	cancel->abort_observed =
+		request != NULL && request->should_abort != NULL &&
+		request->should_abort(request->abort_ctx);
+	tau_err_set(&cancel_err, TAU_ERR_CANCELED, "test", "Operation aborted");
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_ERROR;
+	event.message = &message;
+	event.partial = &message;
+	event.reason = TAU_AI_STOP_ERROR;
+	event.error = &cancel_err;
+	cb(&event, ctx);
+	rc = TAU_ERR_CANCELED;
+	tau_ai_message_free(&message);
+	return rc;
 }
 
 static int script_stream(void *userdata, const tau_ai_request *request, tau_ai_event_cb cb,
@@ -1198,6 +1253,37 @@ static void test_tool_failures_and_hooks(void) {
 	tau_agent_free(agent);
 }
 
+static void test_request_cancellation(void) {
+	cancel_ctx cancel;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&cancel, 0, sizeof(cancel));
+	config = (tau_agent_config){0};
+	config.model = "cancel-model";
+	config.stream = cancel_stream;
+	config.stream_userdata = &cancel;
+	config.on_event = cancel_record;
+	config.event_ctx = &cancel;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	cancel.agent = agent;
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK(cancel.abort_observed);
+	TAU_CHECK_INT_EQ(cancel.message_starts, 2);
+	TAU_CHECK_INT_EQ(cancel.message_ends, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 2);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_INT_EQ(messages[0].role, TAU_AI_ROLE_USER);
+	TAU_CHECK_INT_EQ(messages[1].role, TAU_AI_ROLE_ASSISTANT);
+	TAU_CHECK_INT_EQ(messages[1].stop_reason, TAU_AI_STOP_ABORTED);
+	TAU_CHECK_STR_EQ(messages[1].error_message, "Operation aborted");
+	TAU_CHECK_INT_EQ(tau_agent_aborted(agent), true);
+	tau_agent_free(agent);
+}
+
 static void test_abort_before_tool(void) {
 	script_ctx script;
 	tau_agent_tool tools[1];
@@ -1350,6 +1436,7 @@ int main(void) {
 	test_prepare_next_turn_replaces_tools();
 	test_prepare_next_turn_replaces_context();
 	test_tool_failures_and_hooks();
+	test_request_cancellation();
 	test_abort_before_tool();
 	test_provider_error();
 	test_provider_error_event_without_message();

@@ -4,11 +4,11 @@ Fecha: 2026-10-23
 Estado: M2 completado. M3 (agent core) tiene una primera pasada implementada y
 verificada: tipos, `Agent`, loop, steering/follow-up, hooks, eventos,
 scheduling paralelo con callbacks síncronos serializados, `prepare_request` y
-`prepare_next_turn` (mensajes, modelo/thinking, tools y contexto). Siguiente:
-cerrar los pendientes de M3 (overlap real de tools, transformaciones de
-contexto, tool results estructurados y cancelación de requests en vuelo) o
-iniciar M4. Este documento es el plan operativo para retomar el trabajo después
-de una compactación de contexto.
+`prepare_next_turn` (mensajes, modelo/thinking, tools y contexto) y
+cancelación cooperativa de requests en vuelo. Siguiente: cerrar los pendientes
+de M3 (overlap real de tools, transformaciones de contexto y tool results
+estructurados) o iniciar M4. Este documento es el plan operativo para retomar
+el trabajo después de una compactación de contexto.
 
 Documentos relacionados:
 
@@ -87,7 +87,6 @@ proveedores.
   de contexto entre turnos ya existe en `prepare_next_turn`).
 - Tool results con imágenes/estructurados; por ahora el resultado es texto más
   `details_json` (no enviado al proveedor).
-- Cancelación de un request HTTP en vuelo al abortar.
 - `--mode json` (se traslada a M4; requiere eventos de sesión/agente).
 - Sesiones, tools de coding, RPC.
 - TUI.
@@ -261,11 +260,15 @@ Progreso 2026-10-23:
   reemplazado afecta los requests sin borrar el transcript público.
 - `finishTurn` con `default`/`continue`/`end`, incluido en errores de
   proveedor; abort se evalúa antes y después de cada tool.
+- Abort cooperativo en vuelo: `tau_ai_request.should_abort` permite a los
+  adaptadores Anthropic/OpenAI cortar el stream en el siguiente evento SSE,
+  emitir `TAU_ERR_CANCELED` y no reintentar. Un stream custom recibe el mismo
+  callback y puede cancelar del mismo modo.
 - Tool results de texto con `is_error`, `duration_ms` y `details_json`
   retenido en el result (no se serializa al proveedor).
 - `tau_agent_loop_continue` rechaza transcript vacío, solo-system y último
   mensaje assistant, con los mismos casos que `pi`.
-- 267 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
+- 278 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
 
 Pendientes para cerrar M3:
 
@@ -273,8 +276,6 @@ Pendientes para cerrar M3:
   pero los callbacks C síncronos no pueden solaparse sin una API asíncrona.
 - `convertToLlm`/`transformContext` por request.
 - Tool results con contenido estructurado/imágenes y `details` serializados.
-- Cancelación del request HTTP en vuelo cuando se aborta; hoy el abort se
-  aplica al terminar el stream.
 - Portar el resto de escenarios de `packages/agent/test/agent-loop.test.ts`
   que dependan de esos hooks.
 
@@ -283,7 +284,8 @@ Criterios de cierre:
 - Orden de eventos idéntico a `pi` en escenarios con steering y follow-up.
 - Tool calls desconocidas, argumentos inválidos, `beforeToolCall` bloqueante y
   `afterToolCall` con overrides generan results equivalentes.
-- Abort produce `stop_reason=aborted` y termina sin ejecutar tools pendientes.
+- Abort produce `stop_reason=aborted`, cancela el request en vuelo y termina
+  sin ejecutar tools pendientes.
 - Cuatro configuraciones de build en verde.
 
 ### M4 - Coding core
@@ -352,5 +354,5 @@ Criterios de cierre:
 20. [x] Implementar scheduling paralelo (event order de `pi`) y hooks
     `prepare_request`/`prepare_next_turn` (mensajes, modelo/thinking, tools y
     contexto).
-21. [ ] Cerrar los pendientes de M3: overlap real de tools, context transforms,
-    tool results estructurados y cancelación de requests en vuelo.
+21. [ ] Cerrar los pendientes de M3: overlap real de tools, context transforms
+    y tool results estructurados.

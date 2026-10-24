@@ -28,6 +28,8 @@ static int stream_anthropic(void *state, const tau_ai_request *request, const ch
 	options.timeout_ms = request->timeout_ms;
 	options.max_retries = request->max_retries;
 	options.max_retry_delay_ms = request->max_retry_delay_ms;
+	options.should_abort = request->should_abort;
+	options.abort_ctx = request->abort_ctx;
 	return tau_ai_anthropic_stream(&options, err);
 }
 
@@ -54,6 +56,8 @@ static int stream_openai(void *state, const tau_ai_request *request, const char 
 	options.timeout_ms = request->timeout_ms;
 	options.max_retries = request->max_retries;
 	options.max_retry_delay_ms = request->max_retry_delay_ms;
+	options.should_abort = request->should_abort;
+	options.abort_ctx = request->abort_ctx;
 	return tau_ai_openai_stream(&options, err);
 }
 

@@ -21,11 +21,12 @@ Este bloque implementa la primera pasada de M3:
   modelo/thinking, tools y contexto persistentes).
 - Soporte de declaraciones de tools en `tau_ai_request` y copia profunda de
   mensajes para retenerlos fuera de los callbacks transitorios.
+- Cancelación cooperativa de requests en vuelo mediante
+  `tau_ai_request.should_abort`.
 - Tests deterministas con el proveedor `faux`.
 
 M3 no queda cerrado: el overlap real de callbacks, `convertToLlm`/
-`transformContext`, los tool results estructurados y la cancelación del request
-HTTP en vuelo quedan pendientes.
+`transformContext` y los tool results estructurados quedan pendientes.
 
 ## 2. Archivos
 
@@ -37,7 +38,7 @@ Nuevos:
 - `src/agent/loop.[ch]`: loop principal y continuación.
 - `src/agent/internal.h`: estado interno y funciones compartidas entre
   `agent.c` y `loop.c`.
-- `test/test_agent.c`: 267 checks del loop, herramientas, colas, hooks y abort.
+- `test/test_agent.c`: 278 checks del loop, herramientas, colas, hooks y abort.
 
 Modificados:
 
@@ -114,6 +115,10 @@ Se implementan:
 - Hooks `finish_turn` con `default`, `continue` y `end`, incluso cuando el
   proveedor falla.
 - Abort que marca `stop_reason=aborted` y evita ejecutar tools pendientes.
+- Cancelación en vuelo: `tau_ai_request.should_abort` se consulta antes y
+  después de cada evento SSE; Anthropic/OpenAI emiten `canceled`, detienen el
+  scheduler y no reintentan. Un stream custom puede usar el mismo callback.
+- Tests de cancelación en `test_agent`, `test_anthropic` y `test_openai`.
 - Steering inyectado antes del siguiente turno.
 - Follow-up inyectado después de que el turno termina sin más tools.
 - Rechazo de `continue` con transcript vacío, solo-system o último mensaje del
@@ -219,7 +224,7 @@ ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
 ```
 
 Resultado: **36/36** en Debug GCC, Release GCC, Debug Clang y
-ASan/UBSan+LSan. `test_agent` reporta **267 checks**. Los tests usan solo
+ASan/UBSan+LSan. `test_agent` reporta **278 checks**. Los tests usan solo
 `127.0.0.1` y no acceden a red externa.
 
 ## 9. Pendientes y siguiente paso
@@ -231,8 +236,6 @@ Pendientes de M3:
 - `convertToLlm`/`transformContext` por request. El reemplazo de contexto entre
   turnos ya existe en `prepare_next_turn`.
 - Tool results estructurados e imágenes.
-- Cancelar el request HTTP en vuelo al abortar; hoy el abort se aplica cuando
-  termina el stream.
 - Portar los escenarios restantes de `packages/agent/test/agent-loop.test.ts`
   que dependan de esos hooks.
 

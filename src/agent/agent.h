@@ -15,6 +15,10 @@ int tau_agent_prompt_message(tau_agent *agent, const tau_ai_message *message, ta
  */
 int tau_agent_continue(tau_agent *agent, tau_err *err);
 
+/*
+ * Request cooperative cancellation. Safe from an agent event callback; the
+ * active provider stream stops at its next SSE event and skips retries.
+ */
 void tau_agent_abort(tau_agent *agent);
 bool tau_agent_aborted(const tau_agent *agent);
 bool tau_agent_is_streaming(const tau_agent *agent);

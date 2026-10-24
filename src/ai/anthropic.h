@@ -26,6 +26,8 @@ typedef struct {
 	uint32_t timeout_ms;
 	unsigned max_retries;
 	uint32_t max_retry_delay_ms;
+	bool (*should_abort)(void *ctx);
+	void *abort_ctx;
 } tau_ai_anthropic_options;
 
 int tau_ai_anthropic_stream(const tau_ai_anthropic_options *options, tau_err *err);

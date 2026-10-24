@@ -29,6 +29,8 @@ typedef struct {
 	char done_tool_arguments[128];
 	bool saw_tool;
 	bool saw_thinking;
+	bool abort_on_text;
+	bool canceled;
 } anthropic_ctx;
 
 static void copy_str(char *dst, size_t cap, const char *src) {
@@ -50,6 +52,9 @@ static void record(const tau_ai_event *event, void *userdata) {
 
 	if (ctx->type_count < sizeof(ctx->types) / sizeof(ctx->types[0])) {
 		ctx->types[ctx->type_count++] = event->type;
+	}
+	if (event->type == TAU_AI_EVENT_TEXT_DELTA && ctx->abort_on_text) {
+		ctx->canceled = true;
 	}
 	if (event->type == TAU_AI_EVENT_TEXT_START && event->text != NULL) {
 		copy_str(ctx->text, sizeof(ctx->text), event->text);
@@ -113,6 +118,10 @@ static void record(const tau_ai_event *event, void *userdata) {
 	if (event->type == TAU_AI_EVENT_ERROR && event->error != NULL) {
 		copy_str(ctx->error, sizeof(ctx->error), event->error->message);
 	}
+}
+
+static bool should_cancel(void *userdata) {
+	return ((anthropic_ctx *)userdata)->canceled;
 }
 
 static void init_message(tau_ai_message *message, tau_ai_role role, const char *text) {
@@ -543,9 +552,70 @@ static void test_thinking_tool_stream(void) {
 	tau_test_server_stop(server);
 }
 
+static void test_cancel_stream(void) {
+	static const char sse[] =
+		"event: message_start\n"
+		"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_cancel\","
+		"\"usage\":{\"input_tokens\":1}}}\n\n"
+		"event: content_block_start\n"
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":"
+		"{\"type\":\"text\",\"text\":\"\"}}\n\n"
+		"event: content_block_delta\n"
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":"
+		"{\"type\":\"text_delta\",\"text\":\"first\"}}\n\n"
+		"event: content_block_delta\n"
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":"
+		"{\"type\":\"text_delta\",\"text\":\"second\"}}\n\n"
+		"event: content_block_stop\n"
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+		"event: message_stop\n"
+		"data: {\"type\":\"message_stop\"}\n\n";
+	tau_ai_message user;
+	tau_ai_anthropic_options options;
+	tau_test_response response;
+	tau_test_server *server = NULL;
+	anthropic_ctx ctx;
+	tau_err err;
+	char base_url[128];
+
+	memset(&response, 0, sizeof(response));
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	response.status = 200;
+	response.content_type = "text/event-stream";
+	response.body = sse;
+	response.body_len = strlen(sse);
+	response.chunked = true;
+	response.chunk_size = 1;
+	ctx.abort_on_text = true;
+	init_message(&user, TAU_AI_ROLE_USER, "Cancel this");
+	TAU_CHECK_INT_EQ(tau_test_server_start(&server, &response, &err), TAU_OK);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "claude-test";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = &user;
+	options.message_len = 1;
+	options.on_event = record;
+	options.ctx = &ctx;
+	options.max_retries = 3;
+	options.should_abort = should_cancel;
+	options.abort_ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_ERR_CANCELED);
+	TAU_CHECK(ctx.canceled);
+	TAU_CHECK_STR_EQ(ctx.text, "first");
+	TAU_CHECK(ctx.type_count >= 4);
+	TAU_CHECK_INT_EQ(ctx.types[ctx.type_count - 1], TAU_AI_EVENT_ERROR);
+	TAU_CHECK_STR_EQ(ctx.error, "Operation aborted");
+	TAU_CHECK_INT_EQ(tau_test_server_request_count(server), 1);
+	tau_ai_message_free(&user);
+	tau_test_server_stop(server);
+}
+
 int main(void) {
 	test_text_stream();
 	test_thinking_tool_stream();
+	test_cancel_stream();
 	test_http_error();
 	test_retry_success();
 	test_retry_not_allowed();

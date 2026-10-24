@@ -260,10 +260,11 @@ int  tau_sched_run(tau_sched *s);   /* corre hasta que no queden tareas */
   `bash` usa `/bin/bash -lc` (o el shell configurado en Windows).
 - **Trabajo CPU** (resize de imágenes, diff grande, highlight): pool de
   `pthread` acotado, con `tau_sched_post` al terminar. POSIX threads, no C99.
-- **Cancelación**: `tau_cancel` usa un flag atómico de la capa `platform` (en
-  C99 sin `stdatomic.h`: `volatile sig_atomic_t` + mutex cuando hay hilos);
-  aborta `curl_multi`, cierra pipes de tools y notifica al loop. Se replica el
-  contrato de `AbortSignal`. El resultado se emite como `stopReason: "aborted"`.
+- **Cancelación**: `tau_ai_request.should_abort` es un callback cooperativo con
+  contexto; los adaptadores lo consultan antes y después de cada evento SSE,
+  abortan `curl_multi`, cierran SSE y emiten un error `canceled` una sola vez.
+  El loop del agente lo conecta a `tau_agent_abort` y marca el mensaje con
+  `stopReason: "aborted"`, sin hilos ni flags compartidos.
 
 Orden de eventos: el loop del agente es el único que decide el orden. Los
 adaptadores de proveedor solo emiten eventos `AssistantMessageEvent`; el loop
@@ -507,7 +508,7 @@ con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
 
 Estado 2026-10-23: primera pasada implementada y verificada; M3 no está
 cerrado. La suite completa pasa 36/36 en Debug GCC, Release GCC, Debug Clang
-y ASan/UBSan+LSan; `test_agent` ejecuta 267 checks.
+y ASan/UBSan+LSan; `test_agent` ejecuta 278 checks.
 
 Implementado:
 
@@ -531,8 +532,11 @@ Implementado:
   `prepareRequest` (request actual), `prepareNextTurn` (mensajes,
   modelo/thinking/tools y contexto persistentes) y `finishTurn`
   (`default`/`continue`/`end`), incluido en errores de proveedor.
-- Abort antes/después de cada tool y al finalizar el stream; no cancela un
-  request HTTP en vuelo.
+- Abort antes/después de cada tool y al finalizar el stream. La cancelación en
+  vuelo es cooperativa: `tau_ai_request.should_abort` se consulta antes y
+  después de cada evento SSE; los adaptadores emiten un error `canceled`,
+  detienen el scheduler y no reintentan. Los streams custom reciben el mismo
+  callback.
 - Tool results de texto con `is_error`, `duration_ms` y `details_json`
   retenido en el resultado (no se envía al proveedor).
 - `tau_ai_request.tools`: Anthropic serializa `input_schema` y OpenAI
@@ -540,7 +544,8 @@ Implementado:
   de los callbacks transitorios.
 - Tests de loop con `faux`: texto, tool calls, steering `all`/default,
   follow-up, `continue` con cola, unknown tool, argumentos inválidos,
-  `beforeToolCall`, `afterToolCall`, abort y finish turn.
+  `beforeToolCall`, `afterToolCall`, abort y finish turn. Los tests de los
+  adaptadores verifican la cancelación en vuelo y que no hay reintento.
 
 Pendiente para cerrar M3:
 
@@ -549,14 +554,13 @@ Pendiente para cerrar M3:
 - `convertToLlm`/`transformContext` por request. El reemplazo de contexto entre
   turnos ya existe en `prepareNextTurn`.
 - Tool results con contenido estructurado o imágenes y `details` serializados.
-- Cancelación del request HTTP en vuelo al abortar.
 - Portar el resto de escenarios de `packages/agent/test/agent-loop.test.ts`
   que dependan de esos hooks.
 
 Aceptación: los tests de `packages/agent/test` relevantes portados y verdes;
 orden de eventos idéntico al de `pi` en escenarios con colas, tools
 paralelas y abortos. La aceptación queda parcialmente cumplida hasta cerrar
-los pendientes anteriores.
+los pendientes restantes.
 
 ### M4 - Coding core (5-7 semanas)
 

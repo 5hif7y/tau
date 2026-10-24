@@ -122,6 +122,9 @@ typedef struct {
 	uint32_t timeout_ms;
 	unsigned max_retries;
 	uint32_t max_retry_delay_ms;
+	/* Optional cooperative cancellation, polled by transports and streams. */
+	bool (*should_abort)(void *ctx);
+	void *abort_ctx;
 } tau_ai_request;
 
 typedef void (*tau_ai_event_cb)(const tau_ai_event *event, void *ctx);

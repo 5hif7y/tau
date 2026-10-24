@@ -282,6 +282,12 @@ static void on_ai_event(const tau_ai_event *event, void *ctx) {
 	}
 }
 
+static bool agent_should_abort(void *ctx) {
+	tau_agent *agent = (tau_agent *)ctx;
+
+	return agent != NULL && agent->aborted;
+}
+
 static int build_request(tau_agent *agent, tau_ai_request *request, tau_err *err) {
 	const tau_vec *context = agent->context_active ? &agent->context : &agent->messages;
 
@@ -305,6 +311,8 @@ static int build_request(tau_agent *agent, tau_ai_request *request, tau_err *err
 	request->timeout_ms = agent->config.timeout_ms;
 	request->max_retries = agent->config.max_retries;
 	request->max_retry_delay_ms = agent->config.max_retry_delay_ms;
+	request->should_abort = agent_should_abort;
+	request->abort_ctx = agent;
 	return TAU_OK;
 }
 

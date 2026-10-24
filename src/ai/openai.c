@@ -27,6 +27,8 @@ typedef struct {
 	tau_str raw_body;
 	tau_ai_event_cb cb;
 	void *userdata;
+	bool (*should_abort)(void *ctx);
+	void *abort_ctx;
 	tau_err_code result;
 	tau_err last_error;
 	tau_ai_retry_headers retry_headers;
@@ -211,6 +213,15 @@ static void notify_error(tau_ai_message *message, const tau_err *error, tau_ai_e
 	event.reason = message->stop_reason;
 	event.error = error;
 	cb(&event, ctx);
+}
+
+static bool check_abort(openai_stream *stream) {
+	if (stream->finished || stream->should_abort == NULL ||
+		!stream->should_abort(stream->abort_ctx)) {
+		return false;
+	}
+	emit_error(stream, TAU_ERR_CANCELED, "Operation aborted");
+	return true;
 }
 
 static tau_ai_stop_reason map_finish_reason(const char *reason) {
@@ -473,7 +484,7 @@ static void on_sse_event(const char *event, const char *data, size_t data_len, v
 	const char *message;
 
 	(void)event;
-	if (stream->finished) {
+	if (check_abort(stream) || stream->finished) {
 		return;
 	}
 	if (data_len == 6 && memcmp(data, "[DONE]", 6) == 0) {
@@ -495,6 +506,7 @@ static void on_sse_event(const char *event, const char *data, size_t data_len, v
 	}
 	handle_chunk(stream, root);
 	yyjson_doc_free(doc);
+	(void)check_abort(stream);
 }
 
 static void on_body(const char *data, size_t len, void *ctx) {
@@ -1054,6 +1066,8 @@ static int openai_attempt(const tau_ai_openai_options *options, const char *url,
 	memset(&stream, 0, sizeof(stream));
 	stream.cb = options->on_event;
 	stream.userdata = options->ctx;
+	stream.should_abort = options->should_abort;
+	stream.abort_ctx = options->abort_ctx;
 	stream.result = TAU_OK;
 	tau_str_init(&stream.raw_body);
 	tau_ai_message_init(&stream.message, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_now_ms());
@@ -1067,6 +1081,10 @@ static int openai_attempt(const tau_ai_openai_options *options, const char *url,
 	}
 	sched_initialized = true;
 	stream.sched_ready = true;
+	if (check_abort(&stream)) {
+		rc = TAU_ERR_CANCELED;
+		goto cleanup;
+	}
 	if (tau_http_init(&stream.http, &stream.sched, err) != TAU_OK) {
 		rc = err != NULL ? err->code : TAU_ERR_STATE;
 		goto cleanup;
