@@ -184,7 +184,7 @@ ASan/UBSan+LSan.
 
 Conteos actuales:
 
-- `test_agent`: **366 checks**.
+- `test_agent`: **373 checks**.
 - `test_ai_types`: **128 checks**.
 
 Todos los tests usan solo `127.0.0.1` y no acceden a red externa.

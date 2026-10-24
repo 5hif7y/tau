@@ -789,6 +789,19 @@ static tau_agent_turn_action end_turn(tau_agent *agent, const tau_ai_message *as
 	return TAU_AGENT_TURN_END;
 }
 
+static tau_agent_turn_action continue_once(tau_agent *agent, const tau_ai_message *assistant,
+										   const tau_ai_message *tool_results,
+										   size_t tool_result_len, void *userdata) {
+	agent_ctx *rec = (agent_ctx *)userdata;
+
+	(void)agent;
+	(void)assistant;
+	(void)tool_results;
+	(void)tool_result_len;
+	rec->finish_calls++;
+	return rec->finish_calls == 1 ? TAU_AGENT_TURN_CONTINUE : TAU_AGENT_TURN_DEFAULT;
+}
+
 static tau_agent_turn_action finish_record(tau_agent *agent, const tau_ai_message *assistant,
 										   const tau_ai_message *tool_results,
 										   size_t tool_result_len, void *userdata) {
@@ -1816,6 +1829,39 @@ static void test_provider_error_event_without_message(void) {
 	tau_agent_free(agent);
 }
 
+static void test_context_only_continuation(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TEXT;
+	script.first_text = "first";
+	script.second_text = "second";
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.finish_turn = continue_once;
+	config.finish_turn_ctx = &rec;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(rec.finish_calls, 2);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 3);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "second");
+	tau_agent_free(agent);
+}
+
 static void test_finish_turn_ordering(void) {
 	script_ctx script;
 	agent_ctx rec;
@@ -1984,6 +2030,7 @@ int main(void) {
 	test_abort_before_tool();
 	test_provider_error();
 	test_provider_error_event_without_message();
+	test_context_only_continuation();
 	test_finish_turn_ordering();
 	test_prepare_next_turn_steering();
 	test_finish_turn_end();
