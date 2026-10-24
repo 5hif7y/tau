@@ -31,7 +31,17 @@ typedef struct {
 	size_t tool_result_count;
 	char error[128];
 	tau_ai_stop_reason last_stop;
+	size_t finish_calls;
+	size_t finish_tool_results;
+	size_t finish_message_end_count;
+	size_t finish_turn_end_count;
+	tau_ai_role finish_last_role;
 } agent_ctx;
+
+typedef struct {
+	tau_ai_message steering;
+	int calls;
+} next_steer_ctx;
 
 typedef struct {
 	tau_agent *agent;
@@ -740,6 +750,43 @@ static tau_agent_turn_action end_turn(tau_agent *agent, const tau_ai_message *as
 	(void)tool_result_len;
 	(void)userdata;
 	return TAU_AGENT_TURN_END;
+}
+
+static tau_agent_turn_action finish_record(tau_agent *agent, const tau_ai_message *assistant,
+										   const tau_ai_message *tool_results,
+										   size_t tool_result_len, void *userdata) {
+	agent_ctx *rec = (agent_ctx *)userdata;
+
+	(void)assistant;
+	(void)tool_results;
+	if (rec->finish_calls++ == 0) {
+		size_t count = tau_agent_message_count(agent);
+		const tau_ai_message *messages = tau_agent_messages(agent);
+
+		rec->finish_tool_results = tool_result_len;
+		rec->finish_message_end_count = rec->message_end_count;
+		rec->finish_turn_end_count = rec->turn_end_count;
+		rec->finish_last_role =
+			count != 0 ? messages[count - 1].role : TAU_AI_ROLE_SYSTEM;
+	}
+	return TAU_AGENT_TURN_DEFAULT;
+}
+
+static int prepare_next_steer(tau_agent *agent, const tau_ai_message *assistant,
+							  const tau_ai_message *tool_results, size_t tool_result_len,
+							  tau_agent_next_turn_update *update, void *userdata,
+							  tau_err *err) {
+	next_steer_ctx *ctx = (next_steer_ctx *)userdata;
+
+	(void)assistant;
+	(void)tool_results;
+	(void)tool_result_len;
+	(void)update;
+	ctx->calls++;
+	if (ctx->calls == 1) {
+		return tau_agent_steer(agent, &ctx->steering, err);
+	}
+	return TAU_OK;
 }
 
 static void test_faux_text(void) {
@@ -1692,6 +1739,88 @@ static void test_provider_error_event_without_message(void) {
 	tau_agent_free(agent);
 }
 
+static void test_finish_turn_ordering(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent_tool tools[1];
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TOOL_THEN_TEXT;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.finish_turn = finish_record;
+	config.finish_turn_ctx = &rec;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rec.finish_calls, 2);
+	TAU_CHECK_INT_EQ(rec.finish_tool_results, 1);
+	TAU_CHECK_INT_EQ(rec.finish_message_end_count, 3);
+	TAU_CHECK_INT_EQ(rec.finish_turn_end_count, 0);
+	TAU_CHECK_INT_EQ(rec.finish_last_role, TAU_AI_ROLE_TOOL_RESULT);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	tau_agent_free(agent);
+}
+
+static void test_prepare_next_turn_steering(void) {
+	script_ctx script;
+	agent_ctx rec;
+	next_steer_ctx steer;
+	tau_agent_tool tools[1];
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	memset(&steer, 0, sizeof(steer));
+	script.mode = SCRIPT_TOOL_THEN_TEXT;
+	script.second_text = "done";
+	init_message(&steer.steering, TAU_AI_ROLE_USER, "late");
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.prepare_next_turn = prepare_next_steer;
+	config.prepare_next_turn_ctx = &steer;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(steer.calls, 1);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(script.request_log_count, 2);
+	TAU_CHECK_STR_EQ(script.request_last_text[1], "late");
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 5);
+	tau_ai_message_free(&steer.steering);
+	tau_agent_free(agent);
+}
+
 static void test_finish_turn_end(void) {
 	script_ctx script;
 	agent_ctx rec;
@@ -1777,6 +1906,8 @@ int main(void) {
 	test_abort_before_tool();
 	test_provider_error();
 	test_provider_error_event_without_message();
+	test_finish_turn_ordering();
+	test_prepare_next_turn_steering();
 	test_finish_turn_end();
 	test_tool_result_helpers();
 	TAU_TEST_REPORT("test_agent");

@@ -273,11 +273,12 @@ Progreso 2026-10-23:
   ordenadas de texto/imagen; Anthropic las serializa como bloques y OpenAI como
   partes de `content`.
 - Tests de stop `length` (no ejecuta tools y genera results de error),
-  terminación de todo el batch y batch mixto que continúa, además de los
-  escenarios de colas y hooks.
+  terminación de todo el batch y batch mixto que continúa, orden de
+  `finishTurn` antes de `turn_end` con tool results ya persistidos, y steering
+  encolado durante `prepare_next_turn`.
 - `tau_agent_loop_continue` rechaza transcript vacío, solo-system y último
   mensaje assistant, con los mismos casos que `pi`.
-- 342 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
+- 360 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
 
 Pendientes para cerrar M3:
 
