@@ -764,7 +764,7 @@ static void test_tool_then_text(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
 	agent = make_agent(&script, &rec, tools, 1, &err);
 	TAU_CHECK(agent != NULL);
 	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
@@ -812,7 +812,7 @@ static void test_structured_tool_result(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_SEQUENTIAL, image_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, image_execute, &script};
 	agent = make_agent(&script, &rec, tools, 1, &err);
 	TAU_CHECK(agent != NULL);
 	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
@@ -996,7 +996,7 @@ static void test_parallel_tool_events(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_PARALLEL, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_PARALLEL, echo_execute, &script};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1028,6 +1028,43 @@ static void test_parallel_tool_events(void) {
 	TAU_CHECK_INT_EQ(rec.tool_error[1], false);
 	TAU_CHECK_STR_EQ(rec.tool_text[2], "echo:b");
 	TAU_CHECK_INT_EQ(rec.turn_start_count, 2);
+	tau_agent_free(agent);
+}
+
+static void test_tool_execution_mode_forces_sequential(void) {
+	script_ctx script;
+	tau_agent_tool tools[1];
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_PARALLEL_TOOLS;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_EXEC_SEQUENTIAL, echo_execute, &script};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.tool_mode = TAU_AGENT_TOOL_PARALLEL;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.execute_count, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 6);
+	TAU_CHECK_INT_EQ(rec.tool_start_count, 3);
+	TAU_CHECK_INT_EQ(rec.tool_end_count, 3);
+	TAU_CHECK_STR_EQ(rec.tool_events, "SESESE");
 	tau_agent_free(agent);
 }
 
@@ -1114,7 +1151,7 @@ static void test_prepare_next_turn(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.thinking_level = "low";
@@ -1169,7 +1206,7 @@ static void test_prepare_next_turn_rejects_empty_model(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1206,12 +1243,12 @@ static void test_prepare_next_turn_replaces_tools(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
 	script.next_tools[0] = (tau_agent_tool){
 		"echo2", "Echo text 2",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
 	script.next_tool_len = 1;
 	config = (tau_agent_config){0};
 	config.model = "script-model";
@@ -1256,7 +1293,7 @@ static void test_prepare_next_turn_replaces_context(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
 	init_message(&script.next_context_message, TAU_AI_ROLE_USER, "canonical");
 	init_message(&script.next_message, TAU_AI_ROLE_USER, "prepared");
 	config = (tau_agent_config){0};
@@ -1308,12 +1345,12 @@ static void test_tool_failures_and_hooks(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
 	tools[1] = (tau_agent_tool){
 		"blocked", "Blocked tool",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_SEQUENTIAL, blocked_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, blocked_execute, &script};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1401,7 +1438,7 @@ static void test_abort_before_tool(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_SEQUENTIAL, echo_execute, &script};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1543,6 +1580,7 @@ int main(void) {
 	test_queue_one_at_a_time();
 	test_continue_with_queued_steering();
 	test_parallel_tool_events();
+	test_tool_execution_mode_forces_sequential();
 	test_transform_context();
 	test_prepare_request();
 	test_prepare_next_turn();

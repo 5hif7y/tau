@@ -508,7 +508,7 @@ con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
 
 Estado 2026-10-23: primera pasada implementada y verificada; M3 no está
 cerrado. La suite completa pasa 36/36 en Debug GCC, Release GCC, Debug Clang
-y ASan/UBSan+LSan; `test_agent` ejecuta 308 checks.
+y ASan/UBSan+LSan; `test_agent` ejecuta 315 checks.
 
 Implementado:
 
@@ -527,7 +527,8 @@ Implementado:
 - Scheduling paralelo: todos los calls se preparan primero, los results
   inmediatos terminan durante la preparación y los preparados terminan antes de
   agregar los mensajes en orden de call. Los callbacks síncronos se ejecutan
-  serialmente, sin hilos.
+  serialmente, sin hilos. Una tool con `execution_mode` secuencial fuerza todo
+  el batch a modo secuencial, igual que `executionMode` de `pi`.
 - Hooks `beforeToolCall` (block/terminate), `afterToolCall` (override),
   `transformContext` (filtra/reordena `request->messages` antes de
   `prepareRequest`), `prepareRequest` (request actual), `prepareNextTurn`

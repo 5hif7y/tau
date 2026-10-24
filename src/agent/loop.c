@@ -900,10 +900,29 @@ done:
 	return rc;
 }
 
+static bool batch_requires_sequential(tau_agent *agent, const tau_ai_message *assistant) {
+	size_t i;
+
+	for (i = 0; i < assistant->content_len; i++) {
+		const tau_ai_content *content = &assistant->content[i];
+		const tau_agent_tool *tool;
+
+		if (content->type != TAU_AI_CONTENT_TOOL_CALL) {
+			continue;
+		}
+		tool = find_tool(agent, content->tool_name != NULL ? content->tool_name : "");
+		if (tool != NULL && tool->execution_mode == TAU_AGENT_TOOL_EXEC_SEQUENTIAL) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static int execute_tool_batch(tau_agent *agent, const tau_ai_message *assistant,
 							  size_t *result_start, size_t *result_count, bool *terminate,
 							  tau_err *err) {
-	if (agent->config.tool_mode == TAU_AGENT_TOOL_PARALLEL) {
+	if (agent->config.tool_mode == TAU_AGENT_TOOL_PARALLEL &&
+		!batch_requires_sequential(agent, assistant)) {
 		return execute_tool_batch_parallel(agent, assistant, result_start, result_count,
 										   terminate, err);
 	}

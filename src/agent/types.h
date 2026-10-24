@@ -21,6 +21,16 @@ typedef enum {
 	TAU_AGENT_TOOL_PARALLEL
 } tau_agent_tool_mode;
 
+/*
+ * Per-tool override. INHERIT follows the agent's tool_mode; SEQUENTIAL forces
+ * the whole batch to run sequentially, matching pi's executionMode.
+ */
+typedef enum {
+	TAU_AGENT_TOOL_EXEC_INHERIT,
+	TAU_AGENT_TOOL_EXEC_SEQUENTIAL,
+	TAU_AGENT_TOOL_EXEC_PARALLEL
+} tau_agent_tool_execution_mode;
+
 /* Default (zero-initialized) queue mode is one-at-a-time, matching pi. */
 typedef enum {
 	TAU_AGENT_QUEUE_ONE_AT_A_TIME,
@@ -58,7 +68,7 @@ typedef struct tau_agent_tool {
 	const char *name;
 	const char *description;
 	const char *parameters_json;
-	tau_agent_tool_mode execution_mode;
+	tau_agent_tool_execution_mode execution_mode;
 	int (*execute)(tau_agent *agent, const tau_agent_tool_call *call,
 				   tau_agent_tool_result *result, void *userdata, tau_err *err);
 	void *userdata;
