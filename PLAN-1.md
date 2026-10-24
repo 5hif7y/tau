@@ -1,10 +1,10 @@
 # PLAN-1 - Plan de acción inmediato
 
 Fecha: 2026-10-23
-Estado: M2 y M3 completados. M4 (coding core) en progreso: `read` y `write`
-implementados. M3 (agent core) queda cerrado con una divergencia consciente:
-los callbacks C de tools son síncronos y no se solapan, aunque el scheduling
-paralelo y el orden de eventos siguen a `pi`. Este documento es el plan
+Estado: M2 y M3 completados. M4 (coding core) en progreso: `read`, `write` y
+`edit` implementados. M3 (agent core) queda cerrado con una divergencia
+consciente: los callbacks C de tools son síncronos y no se solapan, aunque el
+scheduling paralelo y el orden de eventos siguen a `pi`. Este documento es el plan
 operativo para retomar el trabajo después de una compactación de contexto.
 
 Documentos relacionados:
@@ -72,7 +72,8 @@ proveedores.
   `function.parameters`; `tau_ai_message_copy` permite conservar mensajes
   fuera de los callbacks transitorios.
 - `src/coding/tools.[ch]`: `read` (offset/limit, truncado por líneas/bytes,
-  rechazo de binarios) y `write` (crea directorios padre y sobrescribe).
+  rechazo de binarios), `write` (crea directorios padre y sobrescribe) y `edit`
+  (reemplazos exactos múltiples, unicidad/no solapamiento, BOM y CRLF).
 - `src/cli/main.c`: `--version`, `--help`, `models list` y `--print`.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
 - 37 tests CTest (30 unitarios + 7 CLI), verdes en Debug/Release GCC,
@@ -89,7 +90,7 @@ proveedores.
 ### No implementado (M4+)
 
 - `--mode json` (M4; requiere eventos de sesión/agente).
-- Sesiones, tools `edit`/`bash`/`ls`/`grep`/`find`, RPC.
+- Sesiones, tools `bash`/`ls`/`grep`/`find`, RPC.
 - TUI.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
@@ -286,7 +287,7 @@ Progreso 2026-10-23:
   `finishTurn` pide continuar sin tools ni colas.
 - `tau_agent_loop_continue` rechaza transcript vacío, solo-system y último
   mensaje assistant, con los mismos casos que `pi`.
-- 373 checks en `test_agent`, 53 en `test_coding_tools`; 37 CTest en las cuatro
+- 373 checks en `test_agent`, 99 en `test_coding_tools`; 37 CTest en las cuatro
   configuraciones.
 
 M3 cerrado. La única divergencia es el overlap real de ejecución de tools: el
@@ -306,7 +307,7 @@ Criterios de cierre (cumplidos):
 
 ### M4 - Coding core
 
-Progreso: `read` y `write` implementados y testeados. Siguiente: `edit`,
+Progreso: `read`, `write` y `edit` implementados y testeados. Siguiente:
 `bash`, `ls`, `grep`, `find`, sesiones JSONL v3 y `--mode json`.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
@@ -378,6 +379,6 @@ Progreso: `read` y `write` implementados y testeados. Siguiente: `edit`,
 22. [x] Actualizar `docs/PORT-PLAN.md` (M3 cerrado), `README.md` y
     `RESUMEN-7.md`.
 23. [x] Iniciar M4: `--mode json`, sesiones y coding tools.
-24. [x] Implementar `read` y `write` con tests y cuatro configuraciones.
-25. [ ] Implementar `edit`, `bash`, `ls`, `grep`, `find`, sesiones JSONL v3 y
+24. [x] Implementar `read`, `write` y `edit` con tests y cuatro configuraciones.
+25. [ ] Implementar `bash`, `ls`, `grep`, `find`, sesiones JSONL v3 y
     `--mode json`.

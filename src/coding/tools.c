@@ -6,6 +6,7 @@
 
 #include "yyjson.h"
 
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +26,14 @@ static const char *const WRITE_SCHEMA =
 	"\"content\":{\"type\":\"string\",\"description\":\"Content to write to the file\"}},"
 	"\"required\":[\"path\",\"content\"]}";
 
+static const char *const EDIT_SCHEMA =
+	"{\"type\":\"object\",\"properties\":{"
+	"\"path\":{\"type\":\"string\",\"description\":\"Path to the file to edit (relative or absolute)\"},"
+	"\"edits\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{"
+	"\"oldText\":{\"type\":\"string\"},\"newText\":{\"type\":\"string\"}},"
+	"\"required\":[\"oldText\",\"newText\"]}}},"
+	"\"required\":[\"path\",\"edits\"]}";
+
 static const char *const READ_DESCRIPTION =
 	"Read the contents of a text file. Output is truncated to 2000 lines or 50KB, "
 	"whichever is hit first. Use offset/limit for large files.";
@@ -33,8 +42,22 @@ static const char *const WRITE_DESCRIPTION =
 	"Write content to a file. Creates the file if it does not exist, overwrites it if it "
 	"does, and creates parent directories.";
 
+static const char *const EDIT_DESCRIPTION =
+	"Edit a single file using exact text replacement. Every edits[].oldText must match a "
+	"unique, non-overlapping region of the original file. Merge nearby changes into one edit.";
+
 static int result_error(tau_agent_tool_result *result, const char *message, tau_err *err) {
 	return tau_agent_tool_result_set_error(result, message, strlen(message), err);
+}
+
+static int edit_error(tau_agent_tool_result *result, tau_err *err, const char *format, ...) {
+	char message[512];
+	va_list args;
+
+	va_start(args, format);
+	(void)vsnprintf(message, sizeof(message), format, args);
+	va_end(args);
+	return result_error(result, message, err);
 }
 
 static int resolve_path(const tau_coding_tools *tools, const char *path, tau_str *out,
@@ -122,6 +145,94 @@ static void format_size(size_t bytes, char *out, size_t cap) {
 	} else {
 		(void)snprintf(out, cap, "%.1fMB", (double)bytes / (1024.0 * 1024.0));
 	}
+}
+
+typedef struct {
+	tau_str old_text;
+	tau_str new_text;
+	size_t match_index;
+	size_t match_len;
+} edit_item;
+
+static const char *find_bytes(const char *haystack, size_t haystack_len, const char *needle,
+							  size_t needle_len) {
+	size_t i;
+
+	if (needle_len == 0 || needle_len > haystack_len) {
+		return NULL;
+	}
+	for (i = 0; i + needle_len <= haystack_len; i++) {
+		if (memcmp(haystack + i, needle, needle_len) == 0) {
+			return haystack + i;
+		}
+	}
+	return NULL;
+}
+
+static size_t count_occurrences(const char *haystack, size_t haystack_len, const char *needle,
+								size_t needle_len) {
+	size_t count = 0;
+	size_t offset = 0;
+
+	if (needle_len == 0) {
+		return 0;
+	}
+	while (offset + needle_len <= haystack_len) {
+		const char *match = find_bytes(haystack + offset, haystack_len - offset, needle, needle_len);
+
+		if (match == NULL) {
+			break;
+		}
+		count++;
+		offset = (size_t)(match - haystack) + needle_len;
+	}
+	return count;
+}
+
+static int normalize_newlines(const char *text, size_t len, tau_str *out, tau_err *err) {
+	size_t i;
+	int rc;
+
+	for (i = 0; i < len; i++) {
+		if (text[i] == '\r') {
+			if (i + 1 < len && text[i + 1] == '\n') {
+				i++;
+			}
+			rc = tau_str_append(out, "\n", 1, err);
+		} else {
+			rc = tau_str_append(out, text + i, 1, err);
+		}
+		if (rc != TAU_OK) {
+			return rc;
+		}
+	}
+	return TAU_OK;
+}
+
+static int edit_item_compare(const void *left, const void *right) {
+	const edit_item *a = (const edit_item *)left;
+	const edit_item *b = (const edit_item *)right;
+
+	if (a->match_index < b->match_index) {
+		return -1;
+	}
+	if (a->match_index > b->match_index) {
+		return 1;
+	}
+	return 0;
+}
+
+static void free_edit_items(edit_item *items, size_t count) {
+	size_t i;
+
+	if (items == NULL) {
+		return;
+	}
+	for (i = 0; i < count; i++) {
+		tau_str_free(&items[i].old_text);
+		tau_str_free(&items[i].new_text);
+	}
+	free(items);
 }
 
 static int read_execute(tau_agent *agent, const tau_agent_tool_call *call,
@@ -319,6 +430,273 @@ done:
 	return rc;
 }
 
+static bool detect_crlf(const unsigned char *data, size_t len) {
+	size_t i;
+
+	for (i = 0; i < len; i++) {
+		if (data[i] == '\n') {
+			return i != 0 && data[i - 1] == '\r';
+		}
+	}
+	return false;
+}
+
+static int edit_execute(tau_agent *agent, const tau_agent_tool_call *call,
+						tau_agent_tool_result *result, void *userdata, tau_err *err) {
+	const tau_coding_tools *tools = (const tau_coding_tools *)userdata;
+	yyjson_doc *doc = NULL;
+	yyjson_val *root;
+	yyjson_val *edits_value;
+	const char *path = NULL;
+	const unsigned char *file_data;
+	size_t file_len;
+	size_t edit_count = 0;
+	edit_item *items = NULL;
+	tau_buf raw;
+	tau_str content;
+	tau_str resolved;
+	tau_str result_content;
+	tau_buf final;
+	bool has_bom = false;
+	bool crlf = false;
+	size_t i;
+	size_t last = 0;
+	int rc;
+
+	(void)agent;
+	tau_buf_init(&raw);
+	tau_str_init(&content);
+	tau_str_init(&resolved);
+	tau_str_init(&result_content);
+	tau_buf_init(&final);
+	if (call->arguments_json == NULL) {
+		return result_error(result, "edit requires arguments", err);
+	}
+	doc = yyjson_read(call->arguments_json, strlen(call->arguments_json), YYJSON_READ_NOFLAG);
+	if (doc == NULL) {
+		return result_error(result, "invalid edit arguments", err);
+	}
+	root = yyjson_doc_get_root(doc);
+	if (root == NULL || !yyjson_is_obj(root)) {
+		yyjson_doc_free(doc);
+		return result_error(result, "edit arguments must be an object", err);
+	}
+	rc = parse_string(root, "path", &path, NULL);
+	if (rc != TAU_OK) {
+		rc = result_error(result, "edit requires a path", err);
+		goto done;
+	}
+	edits_value = yyjson_obj_get(root, "edits");
+	if (edits_value == NULL || !yyjson_is_arr(edits_value) ||
+		yyjson_arr_size(edits_value) == 0) {
+		rc = edit_error(result, err, "edits must contain at least one replacement.");
+		goto done;
+	}
+	edit_count = yyjson_arr_size(edits_value);
+	items = (edit_item *)calloc(edit_count, sizeof(*items));
+	if (items == NULL) {
+		rc = TAU_ERR_NOMEM;
+		goto done;
+	}
+	for (i = 0; i < edit_count; i++) {
+		tau_str_init(&items[i].old_text);
+		tau_str_init(&items[i].new_text);
+	}
+	for (i = 0; i < edit_count; i++) {
+		yyjson_val *edit = yyjson_arr_get(edits_value, i);
+		const char *old_text;
+		const char *new_text;
+		size_t old_len;
+		size_t new_len;
+
+		if (edit == NULL || !yyjson_is_obj(edit)) {
+			rc = edit_error(result, err, "edits[%zu] must be an object.", i);
+			goto done;
+		}
+		if (parse_string(edit, "oldText", &old_text, &old_len) != TAU_OK ||
+			parse_string(edit, "newText", &new_text, &new_len) != TAU_OK) {
+			rc = edit_error(result, err, "edits[%zu] requires oldText and newText.", i);
+			goto done;
+		}
+		if (old_len == 0) {
+			if (edit_count == 1) {
+				rc = edit_error(result, err, "oldText must not be empty in %s.", path);
+			} else {
+				rc = edit_error(result, err, "edits[%zu].oldText must not be empty in %s.", i,
+								path);
+			}
+			goto done;
+		}
+		rc = normalize_newlines(old_text, old_len, &items[i].old_text, err);
+		if (rc == TAU_OK) {
+			rc = normalize_newlines(new_text, new_len, &items[i].new_text, err);
+		}
+		if (rc != TAU_OK) {
+			goto done;
+		}
+	}
+	rc = resolve_path(tools, path, &resolved, err);
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	rc = tau_fs_read_file(resolved.data, &raw, err);
+	if (rc != TAU_OK) {
+		rc = edit_error(result, err, "Could not edit file: %s.", path);
+		goto done;
+	}
+	file_data = raw.data;
+	file_len = raw.len;
+	if (file_len >= 3 && file_data[0] == 0xEF && file_data[1] == 0xBB && file_data[2] == 0xBF) {
+		has_bom = true;
+		file_data += 3;
+		file_len -= 3;
+	}
+	if (file_len != 0 && memchr(file_data, '\0', file_len) != NULL) {
+		rc = edit_error(result, err, "binary files are not supported by edit");
+		goto done;
+	}
+	crlf = detect_crlf(file_data, file_len);
+	rc = normalize_newlines((const char *)file_data, file_len, &content, err);
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	for (i = 0; i < edit_count; i++) {
+		const char *match;
+		size_t occurrences;
+
+		occurrences = count_occurrences(content.data, content.len, items[i].old_text.data,
+										items[i].old_text.len);
+		if (occurrences == 0) {
+			if (edit_count == 1) {
+				rc = edit_error(result, err,
+								"Could not find the exact text in %s. The old text must match "
+								"exactly including all whitespace and newlines.",
+								path);
+			} else {
+				rc = edit_error(result, err,
+								"Could not find edits[%zu] in %s. The oldText must match exactly "
+								"including all whitespace and newlines.",
+								i, path);
+			}
+			goto done;
+		}
+		if (occurrences > 1) {
+			if (edit_count == 1) {
+				rc = edit_error(result, err,
+								"Found %zu occurrences of the text in %s. The text must be unique. "
+								"Please provide more context to make it unique.",
+								occurrences, path);
+			} else {
+				rc = edit_error(result, err,
+								"Found %zu occurrences of edits[%zu] in %s. Each oldText must be "
+								"unique. Please provide more context to make it unique.",
+								occurrences, i, path);
+			}
+			goto done;
+		}
+		match = find_bytes(content.data, content.len, items[i].old_text.data,
+						   items[i].old_text.len);
+		items[i].match_index = (size_t)(match - content.data);
+		items[i].match_len = items[i].old_text.len;
+	}
+	qsort(items, edit_count, sizeof(*items), edit_item_compare);
+	for (i = 1; i < edit_count; i++) {
+		if (items[i - 1].match_index + items[i - 1].match_len > items[i].match_index) {
+			rc = edit_error(result, err,
+							"edits[%zu] and edits[%zu] overlap in %s. Merge them into one edit or "
+							"target disjoint regions.",
+							i - 1, i, path);
+			goto done;
+		}
+	}
+	for (i = 0; i < edit_count; i++) {
+		size_t chunk = items[i].match_index - last;
+
+		if (chunk != 0) {
+			rc = tau_str_append(&result_content, content.data + last, chunk, err);
+			if (rc != TAU_OK) {
+				goto done;
+			}
+		}
+		if (items[i].new_text.len != 0) {
+			rc = tau_str_append(&result_content, items[i].new_text.data,
+								items[i].new_text.len, err);
+			if (rc != TAU_OK) {
+				goto done;
+			}
+		}
+		last = items[i].match_index + items[i].match_len;
+	}
+	if (last < content.len) {
+		rc = tau_str_append(&result_content, content.data + last, content.len - last, err);
+		if (rc != TAU_OK) {
+			goto done;
+		}
+	}
+	if (result_content.len == content.len &&
+		(result_content.len == 0 ||
+		 memcmp(result_content.data, content.data, result_content.len) == 0)) {
+		if (edit_count == 1) {
+			rc = edit_error(result, err,
+							"No changes made to %s. The replacement produced identical content. "
+							"This might indicate an issue with special characters or the text not "
+							"existing as expected.",
+							path);
+		} else {
+			rc = edit_error(result, err,
+							"No changes made to %s. The replacements produced identical content.",
+							path);
+		}
+		goto done;
+	}
+	if (has_bom) {
+		static const unsigned char bom[] = {0xEF, 0xBB, 0xBF};
+
+		rc = tau_buf_append(&final, bom, sizeof(bom), err);
+		if (rc != TAU_OK) {
+			goto done;
+		}
+	}
+	if (crlf) {
+		for (i = 0; i < result_content.len; i++) {
+			if (result_content.data[i] == '\n') {
+				rc = tau_buf_append(&final, "\r\n", 2, err);
+			} else {
+				rc = tau_buf_append(&final, result_content.data + i, 1, err);
+			}
+			if (rc != TAU_OK) {
+				goto done;
+			}
+		}
+	} else if (result_content.len != 0) {
+		rc = tau_buf_append(&final, result_content.data, result_content.len, err);
+		if (rc != TAU_OK) {
+			goto done;
+		}
+	}
+	rc = tau_fs_write_file(resolved.data, final.data, final.len, err);
+	if (rc != TAU_OK) {
+		rc = edit_error(result, err, "Could not write file: %s.", path);
+		goto done;
+	}
+	{
+		char success[512];
+
+		(void)snprintf(success, sizeof(success), "Successfully replaced %zu block(s) in %s.",
+					   edit_count, path);
+		rc = tau_agent_tool_result_set_text(result, success, strlen(success), err);
+	}
+done:
+	free_edit_items(items, edit_count);
+	tau_buf_free(&final);
+	tau_str_free(&result_content);
+	tau_str_free(&resolved);
+	tau_str_free(&content);
+	tau_buf_free(&raw);
+	yyjson_doc_free(doc);
+	return rc;
+}
+
 static int write_execute(tau_agent *agent, const tau_agent_tool_call *call,
 						 tau_agent_tool_result *result, void *userdata, tau_err *err) {
 	const tau_coding_tools *tools = (const tau_coding_tools *)userdata;
@@ -432,8 +810,8 @@ int tau_coding_tools_make(tau_coding_tools *tools, tau_agent_tool *out, size_t c
 		tau_err_set(err, TAU_ERR_INVALID, "coding", "null toolset or output");
 		return TAU_ERR_INVALID;
 	}
-	if (cap < 2) {
-		tau_err_set(err, TAU_ERR_INVALID, "coding", "need room for read and write tools");
+	if (cap < 3) {
+		tau_err_set(err, TAU_ERR_INVALID, "coding", "need room for read, write, and edit tools");
 		return TAU_ERR_INVALID;
 	}
 	out[0] = (tau_agent_tool){
@@ -454,6 +832,15 @@ int tau_coding_tools_make(tau_coding_tools *tools, tau_agent_tool *out, size_t c
 		.userdata = tools,
 		.prepare_arguments = NULL,
 	};
-	*out_len = 2;
+	out[2] = (tau_agent_tool){
+		.name = "edit",
+		.description = EDIT_DESCRIPTION,
+		.parameters_json = EDIT_SCHEMA,
+		.execution_mode = TAU_AGENT_TOOL_EXEC_INHERIT,
+		.execute = edit_execute,
+		.userdata = tools,
+		.prepare_arguments = NULL,
+	};
+	*out_len = 3;
 	return TAU_OK;
 }
