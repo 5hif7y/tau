@@ -13,7 +13,8 @@ agent/turn/message events. `TAU_AGENT_TOOL_PARALLEL` follows pi's scheduling and
 event order while serializing the synchronous C callbacks; a tool marked
 `TAU_AGENT_TOOL_EXEC_SEQUENTIAL` forces its whole batch to run sequentially.
 Tools may also normalize arguments before validation with
-`prepare_arguments`. `transform_context`, `prepare_request`, and
+`prepare_arguments`; `before_tool_call` may replace the arguments used by
+`execute` without revalidation. `transform_context`, `prepare_request`, and
 `prepare_next_turn` hooks are available; the latter can append messages and
 replace the model, thinking level, tools, and provider-visible context for
 subsequent turns. Tool results support ordered text/image parts in addition to
@@ -95,5 +96,5 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
 ## Current verification
 
 36 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
-Clang ASan/UBSan+LSan. `test_agent` runs 360 checks. Tests use only local
+Clang ASan/UBSan+LSan. `test_agent` runs 366 checks. Tests use only local
 `127.0.0.1` servers and never contact external networks.

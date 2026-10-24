@@ -90,7 +90,12 @@ typedef struct {
 	const char *reason;
 } tau_agent_before_tool_decision;
 
-typedef void (*tau_agent_before_tool_fn)(tau_agent *agent, const tau_agent_tool_call *call,
+/*
+ * The hook may replace call->arguments_json to change what execute() receives.
+ * The replacement is not revalidated, matching pi; the pointer must stay valid
+ * until execute() returns.
+ */
+typedef void (*tau_agent_before_tool_fn)(tau_agent *agent, tau_agent_tool_call *call,
 										 const char *args_json,
 										 tau_agent_before_tool_decision *decision,
 										 void *userdata);

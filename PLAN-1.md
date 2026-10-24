@@ -242,8 +242,9 @@ Progreso 2026-10-23:
 - `tau_agent_loop` emite `agent_*`, `turn_*` y `message_*`; los updates del
   proveedor se reenvían con el evento AI original.
 - Tool calls: búsqueda por nombre, validación de `required` y tipos de primer
-  nivel, `beforeToolCall` (block/terminate), `afterToolCall` (override),
-  `tool_execution_update`, errores y `terminate`.
+  nivel, `beforeToolCall` (block/terminate y reemplazo de argumentos sin
+  revalidar), `afterToolCall` (override), `tool_execution_update`, errores y
+  `terminate`.
 - `TAU_AGENT_TOOL_PARALLEL`: todos los calls se preparan primero, los results
   inmediatos terminan durante la preparación y los preparados terminan antes de
   agregar los mensajes en orden. La capacidad del transcript se reserva para
@@ -278,7 +279,7 @@ Progreso 2026-10-23:
   encolado durante `prepare_next_turn`.
 - `tau_agent_loop_continue` rechaza transcript vacío, solo-system y último
   mensaje assistant, con los mismos casos que `pi`.
-- 360 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
+- 366 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
 
 Pendientes para cerrar M3:
 

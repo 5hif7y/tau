@@ -564,6 +564,43 @@ static int echo_execute(tau_agent *agent, const tau_agent_tool_call *call,
 	return tau_agent_tool_result_set_text(result, buffer, strlen(buffer), err);
 }
 
+static int raw_execute(tau_agent *agent, const tau_agent_tool_call *call,
+					   tau_agent_tool_result *result, void *userdata, tau_err *err) {
+	script_ctx *script = (script_ctx *)userdata;
+	yyjson_doc *doc;
+	yyjson_val *root;
+	yyjson_val *text;
+	int rc;
+
+	(void)agent;
+	script->execute_count++;
+	doc = yyjson_read(call->arguments_json, strlen(call->arguments_json), YYJSON_READ_NOFLAG);
+	if (doc == NULL) {
+		return tau_agent_tool_result_set_error(result, "bad args", 8, err);
+	}
+	root = yyjson_doc_get_root(doc);
+	text = yyjson_obj_get(root, "text");
+	if (text == NULL || !yyjson_is_num(text)) {
+		yyjson_doc_free(doc);
+		return tau_agent_tool_result_set_error(result, "expected number", 15, err);
+	}
+	yyjson_doc_free(doc);
+	rc = tau_agent_tool_result_set_text(result, "mutated", 7, err);
+	return rc;
+}
+
+static void mutate_before_hook(tau_agent *agent, tau_agent_tool_call *call,
+							   const char *args_json,
+							   tau_agent_before_tool_decision *decision, void *userdata) {
+	script_ctx *script = (script_ctx *)userdata;
+
+	(void)agent;
+	(void)args_json;
+	(void)decision;
+	script->before_count++;
+	call->arguments_json = "{\"text\":123}";
+}
+
 static int image_execute(tau_agent *agent, const tau_agent_tool_call *call,
 						 tau_agent_tool_result *result, void *userdata, tau_err *err) {
 	static const unsigned char image[] = {0x01, 0x02, 0x03};
@@ -626,7 +663,7 @@ static int blocked_execute(tau_agent *agent, const tau_agent_tool_call *call,
 	return tau_agent_tool_result_set_text(result, "blocked ran", 11, err);
 }
 
-static void before_hook(tau_agent *agent, const tau_agent_tool_call *call, const char *args_json,
+static void before_hook(tau_agent *agent, tau_agent_tool_call *call, const char *args_json,
 						tau_agent_before_tool_decision *decision, void *userdata) {
 	script_ctx *script = (script_ctx *)userdata;
 
@@ -651,7 +688,7 @@ static void after_hook(tau_agent *agent, const tau_agent_tool_call *call,
 	}
 }
 
-static void abort_hook(tau_agent *agent, const tau_agent_tool_call *call, const char *args_json,
+static void abort_hook(tau_agent *agent, tau_agent_tool_call *call, const char *args_json,
 					   tau_agent_before_tool_decision *decision, void *userdata) {
 	script_ctx *script = (script_ctx *)userdata;
 
@@ -935,6 +972,46 @@ static void test_prepare_tool_arguments(void) {
 	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
 	messages = tau_agent_messages(agent);
 	TAU_CHECK_STR_EQ(messages[2].content[0].text, "edited");
+	tau_agent_free(agent);
+}
+
+static void test_before_tool_call_mutates_args(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent_tool tools[1];
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TOOL_THEN_TEXT;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_EXEC_INHERIT, raw_execute, &script, NULL};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.tool_mode = TAU_AGENT_TOOL_SEQUENTIAL;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.before_tool_call = mutate_before_hook;
+	config.before_tool_ctx = &script;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.before_count, 1);
+	TAU_CHECK_INT_EQ(script.execute_count, 1);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "mutated");
 	tau_agent_free(agent);
 }
 
@@ -1885,6 +1962,7 @@ int main(void) {
 	test_invalid_tool_config();
 	test_tool_then_text();
 	test_prepare_tool_arguments();
+	test_before_tool_call_mutates_args();
 	test_length_truncated_tool();
 	test_terminate_all_tool_batch();
 	test_mixed_terminate_tool_batch();

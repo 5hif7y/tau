@@ -508,7 +508,7 @@ con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
 
 Estado 2026-10-23: primera pasada implementada y verificada; M3 no está
 cerrado. La suite completa pasa 36/36 en Debug GCC, Release GCC, Debug Clang
-y ASan/UBSan+LSan; `test_agent` ejecuta 360 checks.
+y ASan/UBSan+LSan; `test_agent` ejecuta 366 checks.
 
 Implementado:
 
@@ -531,7 +531,8 @@ Implementado:
   el batch a modo secuencial, igual que `executionMode` de `pi`. El hook
   `prepare_arguments` normaliza los argumentos antes de la validación, como
   `prepareArguments` de `pi`.
-- Hooks `beforeToolCall` (block/terminate), `afterToolCall` (override),
+- Hooks `beforeToolCall` (block/terminate y reemplazo de argumentos sin
+  revalidar), `afterToolCall` (override),
   `transformContext` (filtra/reordena `request->messages` antes de
   `prepareRequest`), `prepareRequest` (request actual), `prepareNextTurn`
   (mensajes, modelo/thinking/tools y contexto persistentes) y `finishTurn`

@@ -134,6 +134,11 @@ El buffer preparado se libera al terminar el call. Esto replica
 `prepareArguments` de `pi` y permite que las coding tools acepten formatos
 legacy sin duplicar la normalización en `execute`.
 
+`before_tool_call` recibe un `tau_agent_tool_call *` mutable. El hook puede
+reemplazar `call->arguments_json` para cambiar lo que recibe `execute`; el
+reemplazo no se revalida, igual que `pi`. El puntero debe seguir vivo hasta que
+`execute` retorne.
+
 ## 7. Archivos
 
 Modificados:
@@ -179,7 +184,7 @@ ASan/UBSan+LSan.
 
 Conteos actuales:
 
-- `test_agent`: **360 checks**.
+- `test_agent`: **366 checks**.
 - `test_ai_types`: **128 checks**.
 
 Todos los tests usan solo `127.0.0.1` y no acceden a red externa.
