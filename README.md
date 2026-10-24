@@ -2,7 +2,7 @@
 
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
-Status: M2 complete; M3 (agent core) has a verified first pass. The I/O runtime
+Status: M2 and M3 complete. M4 (coding core) is next. The I/O runtime
 (reactor, streams, HTTP, SSE), core crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
 deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
@@ -21,8 +21,9 @@ subsequent turns. Tool results support ordered text/image parts in addition to
 plain text and retained `details_json`. Abort
 is cooperative: when called from an agent event callback, the streaming
 providers stop at the next SSE event, emit a canceled error, and skip retries.
-Remaining M3 work: true callback overlap.
-`--mode json` (moved to M4), sessions, and RPC are still in progress.
+M3 is closed with one accepted divergence: synchronous C tool callbacks do not
+overlap, although parallel scheduling and event order match `pi`. M4 adds
+`--mode json`, sessions, and coding tools; RPC remains in M5.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -31,7 +32,8 @@ embedded C API. The interactive TUI is deferred.
 - Immediate action plan: [PLAN-1.md](PLAN-1.md)
 - Work summaries: [RESUMEN-1.md](RESUMEN-1.md), [RESUMEN-2.md](RESUMEN-2.md),
   [RESUMEN-3.md](RESUMEN-3.md), [RESUMEN-4.md](RESUMEN-4.md),
-  [RESUMEN-5.md](RESUMEN-5.md)
+  [RESUMEN-5.md](RESUMEN-5.md), [RESUMEN-6.md](RESUMEN-6.md),
+  [RESUMEN-7.md](RESUMEN-7.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3, RPC/JSON event protocol, CLI behavior
 

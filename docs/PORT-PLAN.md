@@ -2,13 +2,13 @@
 
 Fecha: 2026-10-23
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
-Estado: M2 completado (2026-10-23); M3 (agent core) con primera pasada
-implementada y verificada. M1 completado, adaptadores Anthropic/OpenAI,
-vtable/registro de proveedores, auth `0600`, `--print`, retries/backoff y
-fixtures de wire listos. La primera pasada de M3 agrega `Agent`, loop,
-tools secuenciales, colas steering/follow-up, hooks y eventos. Siguiente:
-cerrar los pendientes de M3 o iniciar M4. `--mode json` se traslada a M4
-porque depende de eventos de sesión/agente.
+Estado: M2 y M3 completados (2026-10-23); M4 (coding core) es el siguiente
+hito. M1 completado, adaptadores Anthropic/OpenAI, vtable/registro de
+proveedores, auth `0600`, `--print`, retries/backoff y fixtures de wire listos.
+M3 agrega `Agent`, loop, tools secuenciales/paralelas, colas steering/follow-up,
+hooks y eventos. La única divergencia aceptada es que los callbacks C de tools
+son síncronos y no se solapan. `--mode json` se traslada a M4 porque depende de
+eventos de sesión/agente.
 
 Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
 entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
@@ -506,9 +506,9 @@ con `pi` (tipo, orden, contenido). Reintentos y errores HTTP equivalentes.
 
 ### M3 - Agent core (3-4 semanas)
 
-Estado 2026-10-23: primera pasada implementada y verificada; M3 no está
-cerrado. La suite completa pasa 36/36 en Debug GCC, Release GCC, Debug Clang
-y ASan/UBSan+LSan; `test_agent` ejecuta 373 checks.
+Estado 2026-10-23: M3 cerrado con una divergencia documentada. La suite completa
+pasa 36/36 en Debug GCC, Release GCC, Debug Clang y ASan/UBSan+LSan;
+`test_agent` ejecuta 373 checks.
 
 Implementado:
 
@@ -559,19 +559,22 @@ Implementado:
   tests de los adaptadores verifican la cancelación en vuelo y que no hay
   reintento.
 
-Pendiente para cerrar M3:
+Divergencia aceptada:
 
-- Overlap real de ejecución de tools. El scheduling paralelo ya sigue el orden
-  de eventos de `pi`, pero los callbacks C síncronos se ejecutan uno por uno.
-- Portar el resto de escenarios de `packages/agent/test/agent-loop.test.ts`
-  que dependan de esos hooks.
+- Overlap real de ejecución de tools. El scheduling paralelo sigue el orden de
+  eventos de `pi`, pero los callbacks C síncronos se ejecutan uno por uno. No
+  hay hilos ni `stdatomic.h`; una API asíncrona de tools queda diferida hasta
+  que M4+ la necesite.
+- Los escenarios de `packages/agent/test/agent-loop.test.ts` que dependen de
+  overlap real no son representables con la API C actual.
 
 Aceptación: los tests de `packages/agent/test` relevantes portados y verdes;
-orden de eventos idéntico al de `pi` en escenarios con colas, tools
-paralelas y abortos. La aceptación queda parcialmente cumplida hasta cerrar
-los pendientes restantes.
+orden de eventos idéntico al de `pi` en escenarios con colas, tools paralelas y
+abortos. La aceptación se cumple salvo el overlap real, documentado arriba.
 
 ### M4 - Coding core (5-7 semanas)
+
+Estado: siguiente hito. `--mode json`, sesiones y coding tools.
 
 Entregables:
 

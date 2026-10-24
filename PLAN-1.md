@@ -1,13 +1,11 @@
 # PLAN-1 - Plan de acción inmediato
 
 Fecha: 2026-10-23
-Estado: M2 completado. M3 (agent core) tiene una primera pasada implementada y
-verificada: tipos, `Agent`, loop, steering/follow-up, hooks, eventos,
-scheduling paralelo con callbacks síncronos serializados, `transform_context`,
-`prepare_request` y `prepare_next_turn` (mensajes, modelo/thinking, tools y
-contexto) y cancelación cooperativa de requests en vuelo. Siguiente: cerrar el
-pendiente de overlap real de tools o iniciar M4. Este documento es el plan operativo para retomar
-el trabajo después de una compactación de contexto.
+Estado: M2 y M3 completados. M3 (agent core) queda cerrado con una divergencia
+consciente: los callbacks C de tools son síncronos y no se solapan, aunque el
+scheduling paralelo y el orden de eventos siguen a `pi`. Siguiente: M4 (coding
+core). Este documento es el plan operativo para retomar el trabajo después de
+una compactación de contexto.
 
 Documentos relacionados:
 
@@ -19,6 +17,8 @@ Documentos relacionados:
 - `RESUMEN-3.md`: provider registry, auth file y `--print`.
 - `RESUMEN-4.md`: retries/backoff, fixtures de wire y cierre de M2.
 - `RESUMEN-5.md`: primera pasada de M3 (agent core).
+- `RESUMEN-6.md`: cancelación en vuelo, transforms y tool results estructurados.
+- `RESUMEN-7.md`: cierre de M3 y límite de concurrencia.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -35,7 +35,7 @@ La compatibilidad objetivo es el comportamiento observable de `pi`: sesiones
 JSONL v3, eventos de sesión, comandos RPC, CLI, configuración `.pi/` y wire de
 proveedores.
 
-## 2. Estado actual (M2 completado + M3 primera pasada)
+## 2. Estado actual (M2 y M3 completados)
 
 ### Implementado y verificado
 
@@ -77,12 +77,16 @@ proveedores.
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
-### No implementado
+### Divergencia aceptada de M3
 
-- Overlap real de callbacks de tools; `TAU_AGENT_TOOL_PARALLEL` ya respeta el
-  scheduling y orden de eventos de `pi`, pero los callbacks síncronos se
-  ejecutan serialmente.
-- `--mode json` (se traslada a M4; requiere eventos de sesión/agente).
+- Los callbacks C de tools son síncronos, así que no hay overlap real de
+  ejecución. `TAU_AGENT_TOOL_PARALLEL` conserva el scheduling y el orden de
+  eventos de `pi`; una API asíncrona de tools queda diferida hasta que M4+ la
+  necesite.
+
+### No implementado (M4+)
+
+- `--mode json` (M4; requiere eventos de sesión/agente).
 - Sesiones, tools de coding, RPC.
 - TUI.
 
@@ -282,14 +286,13 @@ Progreso 2026-10-23:
   mensaje assistant, con los mismos casos que `pi`.
 - 373 checks en `test_agent`; 36 CTest en las cuatro configuraciones.
 
-Pendientes para cerrar M3:
+M3 cerrado. La única divergencia es el overlap real de ejecución de tools: el
+scheduling paralelo y el orden de eventos son compatibles, pero los callbacks C
+síncronos no pueden solaparse sin una API asíncrona. Los escenarios de
+`packages/agent/test/agent-loop.test.ts` que dependen de overlap real no son
+representables con la API actual.
 
-- Overlap real de ejecución de tools; el scheduling paralelo ya es compatible,
-  pero los callbacks C síncronos no pueden solaparse sin una API asíncrona.
-- Portar el resto de escenarios de `packages/agent/test/agent-loop.test.ts`
-  que dependan de esos hooks.
-
-Criterios de cierre:
+Criterios de cierre (cumplidos):
 
 - Orden de eventos idéntico a `pi` en escenarios con steering y follow-up.
 - Tool calls desconocidas, argumentos inválidos, `beforeToolCall` bloqueante y
@@ -364,5 +367,8 @@ Criterios de cierre:
 20. [x] Implementar scheduling paralelo (event order de `pi`) y hooks
     `prepare_request`/`prepare_next_turn` (mensajes, modelo/thinking, tools y
     contexto).
-21. [ ] Cerrar el pendiente de M3: overlap real de tools (o documentarlo como
-    divergencia de la API síncrona).
+21. [x] Cerrar M3 documentando el overlap real de tools como divergencia de la
+    API síncrona.
+22. [x] Actualizar `docs/PORT-PLAN.md` (M3 cerrado), `README.md` y
+    `RESUMEN-7.md`.
+23. [ ] Iniciar M4: `--mode json`, sesiones y coding tools.
