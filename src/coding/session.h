@@ -30,6 +30,20 @@ typedef struct {
 } tau_session_entry_view;
 
 int tau_session_new(const char *cwd, const char *path, tau_session **out, tau_err *err);
+int tau_session_new_with_id(const char *cwd, const char *path, const char *id,
+							tau_session **out, tau_err *err);
+
+/*
+ * Session storage discovery. The default directory mirrors pi:
+ * $TAU_CODING_AGENT_SESSION_DIR, or $TAU_CODING_AGENT_DIR/sessions/<encoded-cwd>,
+ * with PI_CODING_AGENT_* accepted as a compatibility fallback.
+ */
+int tau_session_default_dir(const char *cwd, tau_str *out, tau_err *err);
+int tau_session_default_path(const char *dir, const char *id, tau_str *out, tau_err *err);
+int tau_session_find_recent(const char *dir, const char *cwd, tau_str *out, bool *found,
+							tau_err *err);
+int tau_session_find_id(const char *dir, const char *id, tau_str *out, bool *found,
+						tau_err *err);
 int tau_session_open(const char *path, tau_session **out, tau_err *err);
 void tau_session_free(tau_session *session);
 

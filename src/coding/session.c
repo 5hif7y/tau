@@ -9,6 +9,7 @@
 
 #include "yyjson.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -126,6 +127,266 @@ static int resolve_path(const char *base, const char *path, tau_str *out, tau_er
 		return tau_path_normalize(path, out, err);
 	}
 	return tau_path_join(out, base, path, err);
+}
+
+static bool valid_session_id(const char *id) {
+	size_t len;
+	size_t i;
+
+	if (id == NULL || id[0] == '\0') {
+		return false;
+	}
+	len = strlen(id);
+	if (len > 128 || !isalnum((unsigned char)id[0]) || !isalnum((unsigned char)id[len - 1])) {
+		return false;
+	}
+	for (i = 1; i + 1 < len; i++) {
+		unsigned char ch = (unsigned char)id[i];
+
+		if (!isalnum(ch) && ch != '-' && ch != '_' && ch != '.') {
+			return false;
+		}
+	}
+	return true;
+}
+
+static int agent_dir(tau_str *out, tau_err *err) {
+	const char *env = getenv("TAU_CODING_AGENT_DIR");
+	tau_str home;
+	int rc;
+
+	if (env == NULL || env[0] == '\0') {
+		env = getenv("PI_CODING_AGENT_DIR");
+	}
+	if (env != NULL && env[0] != '\0') {
+		return tau_path_expand_tilde(env, out, err);
+	}
+	tau_str_init(&home);
+	rc = tau_path_home(&home, err);
+	if (rc == TAU_OK) {
+		rc = tau_path_join(out, home.data, ".pi/agent", err);
+	}
+	tau_str_free(&home);
+	return rc;
+}
+
+int tau_session_default_dir(const char *cwd, tau_str *out, tau_err *err) {
+	const char *env = getenv("TAU_CODING_AGENT_SESSION_DIR");
+	tau_str resolved_cwd;
+	tau_str sessions;
+	tau_str safe;
+	int rc;
+
+	if (out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null output");
+		return TAU_ERR_INVALID;
+	}
+	if (env == NULL || env[0] == '\0') {
+		env = getenv("PI_CODING_AGENT_SESSION_DIR");
+	}
+	if (env != NULL && env[0] != '\0') {
+		rc = tau_path_expand_tilde(env, out, err);
+		if (rc == TAU_OK) {
+			rc = tau_fs_mkdir_p_mode(out->data, 0700, err);
+		}
+		return rc;
+	}
+	tau_str_init(&resolved_cwd);
+	tau_str_init(&sessions);
+	tau_str_init(&safe);
+	rc = resolve_cwd(cwd, &resolved_cwd, err);
+	if (rc == TAU_OK) {
+		rc = agent_dir(&sessions, err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_path_join(out, sessions.data, "sessions", err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(&safe, "--", err);
+	}
+	if (rc == TAU_OK) {
+		const char *path = resolved_cwd.data;
+
+		if (path[0] == '/') {
+			path++;
+		}
+		for (; *path != '\0' && rc == TAU_OK; path++) {
+			char ch = *path;
+
+			if (ch == '/' || ch == '\\' || ch == ':') {
+				ch = '-';
+			}
+			rc = tau_str_append(&safe, &ch, 1, err);
+		}
+	}
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(&safe, "--", err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_path_join(out, out->data, safe.data, err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_fs_mkdir_p_mode(out->data, 0700, err);
+	}
+	tau_str_free(&safe);
+	tau_str_free(&sessions);
+	tau_str_free(&resolved_cwd);
+	return rc;
+}
+
+int tau_session_default_path(const char *dir, const char *id, tau_str *out, tau_err *err) {
+	char timestamp[64];
+	tau_str filename;
+	size_t i;
+	int rc;
+
+	if (dir == NULL || out == NULL || !valid_session_id(id)) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "invalid session directory or id");
+		return TAU_ERR_INVALID;
+	}
+	timestamp_now(timestamp);
+	for (i = 0; timestamp[i] != '\0'; i++) {
+		if (timestamp[i] == ':' || timestamp[i] == '.') {
+			timestamp[i] = '-';
+		}
+	}
+	tau_str_init(&filename);
+	rc = tau_str_append_cstr(&filename, timestamp, err);
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(&filename, "_", err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(&filename, id, err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(&filename, ".jsonl", err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_path_join(out, dir, filename.data, err);
+	}
+	tau_str_free(&filename);
+	return rc;
+}
+
+static int compare_dir_desc(const void *a, const void *b) {
+	const tau_fs_dir_entry *left = (const tau_fs_dir_entry *)a;
+	const tau_fs_dir_entry *right = (const tau_fs_dir_entry *)b;
+
+	return -strcmp(left->name, right->name);
+}
+
+static bool jsonl_name(const char *name) {
+	size_t len = name != NULL ? strlen(name) : 0;
+
+	return len >= 6 && strcmp(name + len - 6, ".jsonl") == 0;
+}
+
+int tau_session_find_recent(const char *dir, const char *cwd, tau_str *out, bool *found,
+							tau_err *err) {
+	tau_fs_dir_entry *entries = NULL;
+	tau_str resolved_cwd;
+	size_t count = 0;
+	size_t i;
+	int rc;
+
+	if (dir == NULL || out == NULL || found == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null directory or output");
+		return TAU_ERR_INVALID;
+	}
+	*found = false;
+	if (!tau_fs_exists(dir)) {
+		return TAU_OK;
+	}
+	tau_str_init(&resolved_cwd);
+	if (cwd != NULL) {
+		rc = resolve_cwd(cwd, &resolved_cwd, err);
+		if (rc != TAU_OK) {
+			tau_str_free(&resolved_cwd);
+			return rc;
+		}
+	}
+	rc = tau_fs_list_dir(dir, &entries, &count, err);
+	if (rc != TAU_OK) {
+		tau_str_free(&resolved_cwd);
+		return rc;
+	}
+	qsort(entries, count, sizeof(*entries), compare_dir_desc);
+	for (i = 0; i < count && !*found; i++) {
+		tau_str path;
+		tau_session *session = NULL;
+		tau_err scan_err;
+
+		if (entries[i].is_dir || entries[i].is_symlink || !jsonl_name(entries[i].name)) {
+			continue;
+		}
+		tau_str_init(&path);
+		tau_err_clear(&scan_err);
+		rc = tau_path_join(&path, dir, entries[i].name, err);
+		if (rc == TAU_OK && tau_session_open(path.data, &session, &scan_err) == TAU_OK) {
+			if (cwd == NULL || strcmp(tau_session_cwd(session), resolved_cwd.data) == 0) {
+				rc = tau_str_set(out, path.data, path.len, err);
+				if (rc == TAU_OK) {
+					*found = true;
+				}
+			}
+			tau_session_free(session);
+		}
+		tau_str_free(&path);
+		if (rc != TAU_OK) {
+			break;
+		}
+	}
+	tau_fs_dir_entries_free(entries, count);
+	tau_str_free(&resolved_cwd);
+	return rc;
+}
+
+int tau_session_find_id(const char *dir, const char *id, tau_str *out, bool *found,
+						tau_err *err) {
+	tau_fs_dir_entry *entries = NULL;
+	size_t count = 0;
+	size_t i;
+	int rc;
+
+	if (dir == NULL || id == NULL || out == NULL || found == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null directory, id, or output");
+		return TAU_ERR_INVALID;
+	}
+	*found = false;
+	if (!tau_fs_exists(dir)) {
+		return TAU_OK;
+	}
+	rc = tau_fs_list_dir(dir, &entries, &count, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	for (i = 0; i < count && !*found; i++) {
+		tau_str path;
+		tau_session *session = NULL;
+		tau_err scan_err;
+
+		if (entries[i].is_dir || entries[i].is_symlink || !jsonl_name(entries[i].name)) {
+			continue;
+		}
+		tau_str_init(&path);
+		tau_err_clear(&scan_err);
+		rc = tau_path_join(&path, dir, entries[i].name, err);
+		if (rc == TAU_OK && tau_session_open(path.data, &session, &scan_err) == TAU_OK) {
+			if (strcmp(tau_session_id(session), id) == 0) {
+				rc = tau_str_set(out, path.data, path.len, err);
+				if (rc == TAU_OK) {
+					*found = true;
+				}
+			}
+			tau_session_free(session);
+		}
+		tau_str_free(&path);
+		if (rc != TAU_OK) {
+			break;
+		}
+	}
+	tau_fs_dir_entries_free(entries, count);
+	return rc;
 }
 
 static void entry_free(session_entry *entry) {
@@ -859,6 +1120,11 @@ fail:
 }
 
 int tau_session_new(const char *cwd, const char *path, tau_session **out, tau_err *err) {
+	return tau_session_new_with_id(cwd, path, NULL, out, err);
+}
+
+int tau_session_new_with_id(const char *cwd, const char *path, const char *id,
+							tau_session **out, tau_err *err) {
 	tau_session *session;
 	tau_str resolved_cwd;
 	tau_str resolved_path;
@@ -888,12 +1154,22 @@ int tau_session_new(const char *cwd, const char *path, tau_session **out, tau_er
 		rc = TAU_ERR_NOMEM;
 		goto done;
 	}
-	rc = tau_uuid_v4_string(uuid, err);
-	if (rc != TAU_OK) {
-		free(session);
-		goto done;
+	if (id != NULL) {
+		if (!valid_session_id(id)) {
+			tau_err_set(err, TAU_ERR_INVALID, "session", "invalid session id");
+			free(session);
+			rc = TAU_ERR_INVALID;
+			goto done;
+		}
+		session->id = dup_cstr(id, err);
+	} else {
+		rc = tau_uuid_v4_string(uuid, err);
+		if (rc != TAU_OK) {
+			free(session);
+			goto done;
+		}
+		session->id = dup_cstr(uuid, err);
 	}
-	session->id = dup_cstr(uuid, err);
 	session->cwd = dup_cstr(resolved_cwd.data, err);
 	session->path = path != NULL ? dup_cstr(resolved_path.data, err) : NULL;
 	session->version = TAU_SESSION_VERSION;

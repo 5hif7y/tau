@@ -3,7 +3,8 @@
 Fecha: 2026-10-25
 Estado: M2 y M3 completados. M4 (coding core) en progreso: las siete tools
 integradas (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el núcleo
-de sesiones JSONL v3 (con branching/fork) y `--mode json` están implementados. M3 (agent core) queda
+de sesiones JSONL v3 (con branching/fork y descubrimiento de directorio) y
+`--mode json` están implementados. M3 (agent core) queda
 cerrado con una divergencia consciente: los callbacks C de tools son síncronos
 y no se solapan, aunque el scheduling paralelo y el orden de eventos siguen a
 `pi`. Este documento es el plan operativo para retomar el trabajo después de
@@ -23,6 +24,7 @@ Documentos relacionados:
 - `RESUMEN-7.md`: cierre de M3 y límite de concurrencia.
 - `RESUMEN-8.md`: sesiones JSONL v3, eventos JSON y `--mode json`.
 - `RESUMEN-9.md`: branching y fork de sesiones.
+- `RESUMEN-10.md`: directorio por defecto, nombres y búsqueda de sesiones.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -83,7 +85,8 @@ proveedores.
   límites) y `bash` (stdout/stderr combinados, timeout y truncado por cola).
 - `src/coding/session.[ch]`: sesiones JSONL v3 append-only con header,
   `id`/`parentId`, mensajes, `model_change`, `thinking_level_change` y `usage`;
-  carga, escritura, flush, round-trip de mensajes, branching y fork.
+  carga, escritura, flush, round-trip de mensajes, branching, fork, directorio
+  por defecto, nombres generados y búsqueda por cwd/ID.
 - `src/coding/events.[ch]`: serialización JSON de eventos de agente, mensajes,
   streaming y tool execution.
 - `src/cli/main.c`: `--version`, `--help`, `models list`, `--print` y
@@ -105,7 +108,7 @@ proveedores.
 ### No implementado (M4+)
 
 - Migración de sesiones v1/v2, `createBranchedSession`/clone y compactación.
-- Directorio automático de sesiones y settings/`AGENTS.md`/skills.
+- Flags de sesión en la CLI y settings/`AGENTS.md`/skills.
 - RPC y API C estable.
 - TUI.
 
@@ -324,9 +327,9 @@ Criterios de cierre (cumplidos):
 ### M4 - Coding core
 
 Progreso: las siete tools integradas, el núcleo de sesiones JSONL v3 con
-branching/fork y `--mode json` están implementados y testeados. Siguiente:
-migración v1/v2, `createBranchedSession`/clone, compactación, directorio
-automático de sesiones y settings/`AGENTS.md`.
+branching/fork, descubrimiento de directorio y `--mode json` están implementados
+y testeados. Siguiente: flags de sesión en la CLI, migración v1/v2,
+`createBranchedSession`/clone, compactación y settings/`AGENTS.md`.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
 - System prompt, AGENTS/CLAUDE, skills, prompt templates, settings, trust.
@@ -402,4 +405,6 @@ automático de sesiones y settings/`AGENTS.md`.
 25. [x] Implementar el núcleo de sesiones JSONL v3 y `--mode json`.
 26. [x] Implementar branching y fork de sesiones.
 27. [ ] Implementar `createBranchedSession`/clone, migración v1/v2 y compactación.
-28. [ ] Implementar directorio automático de sesiones y settings/`AGENTS.md`.
+28. [x] Implementar descubrimiento de directorio, nombres y búsqueda de sesiones.
+29. [ ] Integrar `--session-dir`, `-c`, `--session-id` y `--fork` en la CLI.
+30. [ ] Implementar settings/`AGENTS.md`.

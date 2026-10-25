@@ -39,5 +39,6 @@ Estado: M4 en progreso. Continúa `RESUMEN-8.md` (sesiones JSONL v3 y
 
 - Fork desde CLI (`--fork <path|id>`).
 - `createBranchedSession` (extraer solo el camino activo a un archivo nuevo).
-- Migración v1/v2, compactación, directorio automático de sesiones,
-  `-c`/`--session-id`/`--tools` y settings/`AGENTS.md`.
+- Migración v1/v2, compactación, `-c`/`--session-id`/`--tools` y
+  settings/`AGENTS.md`. El descubrimiento de directorio quedó en
+  `RESUMEN-10.md`.

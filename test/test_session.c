@@ -458,6 +458,102 @@ static void test_fork(void) {
 	tau_str_free(&dir);
 }
 
+static void test_session_storage(void) {
+	tau_str dir;
+	tau_str default_dir;
+	tau_str path;
+	tau_str recent;
+	tau_str parent;
+	tau_str grand;
+	tau_session *session = NULL;
+	tau_session *invalid = NULL;
+	tau_ai_message message;
+	tau_err err;
+	bool found = false;
+	char *old_agent = NULL;
+	char *old_sessions = NULL;
+	char *old_pi_sessions = NULL;
+	const char *value;
+
+	value = getenv("TAU_CODING_AGENT_DIR");
+	old_agent = value != NULL ? strdup(value) : NULL;
+	value = getenv("TAU_CODING_AGENT_SESSION_DIR");
+	old_sessions = value != NULL ? strdup(value) : NULL;
+	value = getenv("PI_CODING_AGENT_SESSION_DIR");
+	old_pi_sessions = value != NULL ? strdup(value) : NULL;
+	tau_str_init(&dir);
+	tau_str_init(&default_dir);
+	tau_str_init(&path);
+	tau_str_init(&recent);
+	tau_str_init(&parent);
+	tau_str_init(&grand);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(setenv("TAU_CODING_AGENT_DIR", dir.data, 1), 0);
+	TAU_CHECK_INT_EQ(unsetenv("TAU_CODING_AGENT_SESSION_DIR"), 0);
+	TAU_CHECK_INT_EQ(unsetenv("PI_CODING_AGENT_SESSION_DIR"), 0);
+
+	TAU_CHECK_INT_EQ(tau_session_default_dir(dir.data, &default_dir, &err), TAU_OK);
+	TAU_CHECK(strstr(default_dir.data, "/sessions/--") != NULL);
+	TAU_CHECK(strcmp(default_dir.data + strlen(default_dir.data) - 2, "--") == 0);
+	TAU_CHECK_INT_EQ(tau_session_default_path(default_dir.data, "test-id", &path, &err), TAU_OK);
+	TAU_CHECK(strstr(path.data, "_test-id.jsonl") != NULL);
+	TAU_CHECK_INT_EQ(tau_session_new_with_id(dir.data, path.data, "test-id", &session, &err),
+					 TAU_OK);
+	TAU_CHECK_STR_EQ(tau_session_id(session), "test-id");
+	init_text_message(&message, TAU_AI_ROLE_USER, 1, "stored");
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, NULL, &err), TAU_OK);
+	tau_ai_message_free(&message);
+
+	TAU_CHECK_INT_EQ(tau_session_find_id(default_dir.data, "test-id", &recent, &found, &err),
+					 TAU_OK);
+	TAU_CHECK(found);
+	TAU_CHECK_STR_EQ(recent.data, path.data);
+	TAU_CHECK_INT_EQ(tau_session_find_recent(default_dir.data, dir.data, &recent, &found, &err),
+					 TAU_OK);
+	TAU_CHECK(found);
+	TAU_CHECK_STR_EQ(recent.data, path.data);
+	TAU_CHECK_INT_EQ(tau_session_find_recent(default_dir.data, "/nonexistent", &recent, &found,
+											 &err),
+					 TAU_OK);
+	TAU_CHECK(!found);
+	TAU_CHECK_INT_EQ(tau_session_new_with_id(dir.data, path.data, "bad/id", &invalid, &err),
+					 TAU_ERR_INVALID);
+	TAU_CHECK(invalid == NULL);
+
+	tau_session_free(session);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_dirname(path.data, &parent, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(parent.data), 0);
+	TAU_CHECK_INT_EQ(tau_path_dirname(parent.data, &grand, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(grand.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+
+	if (old_agent != NULL) {
+		TAU_CHECK_INT_EQ(setenv("TAU_CODING_AGENT_DIR", old_agent, 1), 0);
+	} else {
+		TAU_CHECK_INT_EQ(unsetenv("TAU_CODING_AGENT_DIR"), 0);
+	}
+	if (old_sessions != NULL) {
+		TAU_CHECK_INT_EQ(setenv("TAU_CODING_AGENT_SESSION_DIR", old_sessions, 1), 0);
+	} else {
+		TAU_CHECK_INT_EQ(unsetenv("TAU_CODING_AGENT_SESSION_DIR"), 0);
+	}
+	if (old_pi_sessions != NULL) {
+		TAU_CHECK_INT_EQ(setenv("PI_CODING_AGENT_SESSION_DIR", old_pi_sessions, 1), 0);
+	} else {
+		TAU_CHECK_INT_EQ(unsetenv("PI_CODING_AGENT_SESSION_DIR"), 0);
+	}
+	free(old_pi_sessions);
+	free(old_sessions);
+	free(old_agent);
+	tau_str_free(&grand);
+	tau_str_free(&parent);
+	tau_str_free(&recent);
+	tau_str_free(&path);
+	tau_str_free(&default_dir);
+	tau_str_free(&dir);
+}
+
 static void test_in_memory(void) {
 	tau_session *session = NULL;
 	tau_ai_message message;
@@ -485,6 +581,7 @@ int main(void) {
 	test_persist_failure_is_safe();
 	test_branching();
 	test_fork();
+	test_session_storage();
 	test_in_memory();
 	TAU_TEST_REPORT("test_session");
 }
