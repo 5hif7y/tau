@@ -1,7 +1,11 @@
 #include "platform/fs.h"
 
+#include "platform/path.h"
+
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -129,6 +133,110 @@ bool tau_fs_is_dir(const char *path) {
 		return false;
 	}
 	return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+int tau_fs_list_dir(const char *path, tau_fs_dir_entry **entries, size_t *count, tau_err *err) {
+	DIR *dir;
+	struct dirent *entry;
+	tau_fs_dir_entry *list = NULL;
+	size_t len = 0;
+	size_t cap = 0;
+	int rc = TAU_OK;
+
+	if (path == NULL || entries == NULL || count == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "fs", "null directory path or output");
+		return TAU_ERR_INVALID;
+	}
+	dir = opendir(path);
+	if (dir == NULL) {
+		tau_err_set_errno(err, "fs", path);
+		return TAU_ERR_IO;
+	}
+	for (;;) {
+		struct stat link_stat;
+		struct stat target_stat;
+		tau_str full;
+		char *name;
+
+		errno = 0;
+		entry = readdir(dir);
+		if (entry == NULL) {
+			if (errno != 0) {
+				tau_err_set_errno(err, "fs", path);
+				rc = TAU_ERR_IO;
+			}
+			break;
+		}
+		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+			continue;
+		}
+		tau_str_init(&full);
+		rc = tau_path_join(&full, path, entry->d_name, err);
+		if (rc != TAU_OK) {
+			tau_str_free(&full);
+			break;
+		}
+		if (lstat(full.data, &link_stat) != 0) {
+			tau_str_free(&full);
+			continue;
+		}
+		if (len == cap) {
+			size_t next_cap = cap == 0 ? 16 : cap * 2;
+			tau_fs_dir_entry *next;
+
+			if (next_cap < cap || next_cap > SIZE_MAX / sizeof(*next)) {
+				tau_str_free(&full);
+				tau_err_set(err, TAU_ERR_NOMEM, "fs", "directory entry limit");
+				rc = TAU_ERR_NOMEM;
+				break;
+			}
+			next = (tau_fs_dir_entry *)realloc(list, next_cap * sizeof(*next));
+			if (next == NULL) {
+				tau_str_free(&full);
+				tau_err_set(err, TAU_ERR_NOMEM, "fs", "out of memory listing directory");
+				rc = TAU_ERR_NOMEM;
+				break;
+			}
+			list = next;
+			cap = next_cap;
+		}
+		name = (char *)malloc(strlen(entry->d_name) + 1);
+		if (name == NULL) {
+			tau_str_free(&full);
+			tau_err_set(err, TAU_ERR_NOMEM, "fs", "out of memory copying directory entry");
+			rc = TAU_ERR_NOMEM;
+			break;
+		}
+		memcpy(name, entry->d_name, strlen(entry->d_name) + 1);
+		list[len].name = name;
+		list[len].is_symlink = S_ISLNK(link_stat.st_mode);
+		list[len].is_dir = S_ISDIR(link_stat.st_mode);
+		if (list[len].is_symlink && stat(full.data, &target_stat) == 0) {
+			list[len].is_dir = S_ISDIR(target_stat.st_mode);
+		}
+		len++;
+		tau_str_free(&full);
+	}
+	(void)closedir(dir);
+	if (rc != TAU_OK) {
+		tau_fs_dir_entries_free(list, len);
+		return rc;
+	}
+	*entries = list;
+	*count = len;
+	return TAU_OK;
+}
+
+void tau_fs_dir_entries_free(tau_fs_dir_entry *entries, size_t count) {
+	size_t i;
+
+	if (entries == NULL) {
+		return;
+	}
+	for (i = 0; i < count; i++) {
+		free(entries[i].name);
+	}
+	free(entries);
 }
 
 static int tau_fs_mkdir_one(const char *path, unsigned mode, tau_err *err) {

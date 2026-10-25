@@ -3,7 +3,7 @@
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
 Status: M2 and M3 complete. M4 (coding core) is in progress: the `read`,
-`write`, and `edit` tools are implemented. The I/O runtime
+`write`, `edit`, `ls`, and `find` tools are implemented. The I/O runtime
 (reactor, streams, HTTP, SSE), core crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
 deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
@@ -90,8 +90,9 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
   cancellation).
 - `src/coding/` — built-in coding tools: `read` (line/byte truncation,
   offset/limit, binary rejection), `write` (parent directories and overwrite),
-  and `edit` (exact multi-block replacement, unique/non-overlapping matches,
-  BOM and CRLF preservation).
+  `edit` (exact multi-block replacement, unique/non-overlapping matches, BOM
+  and CRLF preservation), `ls` (sorted entries, limits), and `find` (glob
+  patterns, recursive walk, `.git`/`node_modules` skipping).
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries, and random bytes.
 - `src/cli/` — CLI entry point, `tau models list`, and `tau --print`.
@@ -104,5 +105,5 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
 
 37 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 Clang ASan/UBSan+LSan. `test_agent` runs 373 checks and `test_coding_tools`
-runs 99 checks. Tests use only local `127.0.0.1` servers and never contact
+runs 151 checks. Tests use only local `127.0.0.1` servers and never contact
 external networks.

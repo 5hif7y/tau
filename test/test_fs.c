@@ -56,8 +56,50 @@ static void test_mkdir_p(void) {
 	tau_str_free(&dir);
 }
 
+static void test_list_dir(void) {
+	tau_str dir;
+	tau_str sub;
+	tau_str file;
+	tau_fs_dir_entry *entries = NULL;
+	size_t count = 0;
+	size_t i;
+	bool saw_file = false;
+	bool saw_sub = false;
+	tau_err err;
+
+	tau_str_init(&dir);
+	tau_str_init(&sub);
+	tau_str_init(&file);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&sub, dir.data, "sub", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_mkdir_p(sub.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&file, dir.data, "a.txt", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_write_file(file.data, "a", 1, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_list_dir(dir.data, &entries, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(count, 2);
+	for (i = 0; i < count; i++) {
+		if (strcmp(entries[i].name, "a.txt") == 0) {
+			saw_file = true;
+			TAU_CHECK_INT_EQ(entries[i].is_dir, false);
+		} else if (strcmp(entries[i].name, "sub") == 0) {
+			saw_sub = true;
+			TAU_CHECK_INT_EQ(entries[i].is_dir, true);
+		}
+	}
+	TAU_CHECK(saw_file);
+	TAU_CHECK(saw_sub);
+	tau_fs_dir_entries_free(entries, count);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(file.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(sub.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&file);
+	tau_str_free(&sub);
+	tau_str_free(&dir);
+}
+
 int main(void) {
 	test_read_write();
 	test_mkdir_p();
+	test_list_dir();
 	TAU_TEST_REPORT("test_fs");
 }

@@ -27,9 +27,9 @@ void tau_coding_tools_set_read_limits(tau_coding_tools *tools, size_t max_lines,
 									  size_t max_bytes);
 
 /*
- * Fill out[0..] with the built-in read/write/edit tools. The caller owns the
- * array; tau_agent_new copies the tool structs and borrows the tools pointer
- * only through userdata.
+ * Fill out[0..] with the built-in read/write/edit/ls/find tools. The caller
+ * owns the array; tau_agent_new copies the tool structs and borrows the tools
+ * pointer only through userdata.
  */
 int tau_coding_tools_make(tau_coding_tools *tools, tau_agent_tool *out, size_t cap,
 						  size_t *out_len, tau_err *err);
