@@ -95,6 +95,12 @@ static void test_prompt_files_and_build(void) {
 	tau_str prompt;
 	tau_context_files files;
 	tau_agent_tool tools[4];
+	tau_skills skills;
+	tau_skill skill;
+	char demo_name[] = "demo";
+	char demo_description[] = "Demo skill";
+	char demo_file[] = "/tmp/demo/SKILL.md";
+	char demo_dir[] = "/tmp/demo";
 	tau_err err;
 	bool found = false;
 
@@ -107,6 +113,14 @@ static void test_prompt_files_and_build(void) {
 	tau_str_init(&system);
 	tau_str_init(&append);
 	tau_str_init(&prompt);
+	memset(&skills, 0, sizeof(skills));
+	memset(&skill, 0, sizeof(skill));
+	skill.name = demo_name;
+	skill.description = demo_description;
+	skill.file_path = demo_file;
+	skill.base_dir = demo_dir;
+	skills.items = &skill;
+	skills.len = 1;
 	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&base, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(tau_path_join(&agent, base.data, "agent", &err), TAU_OK);
 	TAU_CHECK_INT_EQ(tau_path_join(&project, base.data, "project", &err), TAU_OK);
@@ -145,7 +159,7 @@ static void test_prompt_files_and_build(void) {
 	tools[1] = (tau_agent_tool){.name = "bash"};
 	tools[2] = (tau_agent_tool){.name = "edit"};
 	tools[3] = (tau_agent_tool){.name = "write"};
-	TAU_CHECK_INT_EQ(tau_system_prompt_build(NULL, append.data, &files, tools, 4,
+	TAU_CHECK_INT_EQ(tau_system_prompt_build(NULL, append.data, &files, &skills, tools, 4,
 											"/tmp/project", &prompt, &err),
 					 TAU_OK);
 	TAU_CHECK(strstr(prompt.data, "expert coding assistant") != NULL);
@@ -157,9 +171,11 @@ static void test_prompt_files_and_build(void) {
 	TAU_CHECK(strstr(prompt.data, "project append") != NULL);
 	TAU_CHECK(strstr(prompt.data, "<project_context>") != NULL);
 	TAU_CHECK(strstr(prompt.data, "global rules") != NULL);
+	TAU_CHECK(strstr(prompt.data, "<skills>") != NULL);
+	TAU_CHECK(strstr(prompt.data, "<name>demo</name>") != NULL);
 	TAU_CHECK(strstr(prompt.data, "<cwd>") != NULL);
 	TAU_CHECK(strstr(prompt.data, "/tmp/project") != NULL);
-	TAU_CHECK_INT_EQ(tau_system_prompt_build("CUSTOM", NULL, NULL, tools, 4, "/tmp/project",
+	TAU_CHECK_INT_EQ(tau_system_prompt_build("CUSTOM", NULL, NULL, NULL, tools, 4, "/tmp/project",
 											&prompt, &err),
 					 TAU_OK);
 	TAU_CHECK(strstr(prompt.data, "CUSTOM") != NULL);

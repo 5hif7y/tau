@@ -6,8 +6,8 @@ Estado: M2 y M3 completados (2026-10-23); M4 (coding core) en progreso con
 `read`, `write`, `edit`, `ls`, `find`, `grep`, `bash`, el núcleo de sesiones
 JSONL v3 (con branching/fork/clone, descubrimiento de directorio, flags de
 sesión y migración v1/v2), filtrado de tools, settings por capas, contexto
-`AGENTS.md`/`CLAUDE.md`, system prompt, compactación automática, prompt
-templates y `--print`/`--mode json` sobre el mismo agent loop.
+`AGENTS.md`/`CLAUDE.md`, system prompt, compactación automática, skills,
+prompt templates y `--print`/`--mode json` sobre el mismo agent loop.
 M1 completado, adaptadores Anthropic/OpenAI, vtable/registro de proveedores,
 auth `0600`, `--print`, retries/backoff y fixtures de wire listos.
 M3 agrega `Agent`, loop, tools secuenciales/paralelas, colas steering/follow-up,
@@ -15,8 +15,8 @@ hooks y eventos. La única divergencia aceptada es que los callbacks C de tools
 son síncronos y no se solapan. M4 agrega header/entradas JSONL v3, árbol
 append-only, branching/fork/clone, descubrimiento de directorio, flags de
 sesión, migración v1/v2, filtrado de tools, settings, contexto de proyecto,
-system prompt, compactación automática, prompt templates y `--print` con
-tools/sesiones, round-trip de mensajes y eventos JSON.
+system prompt, compactación automática, skills, prompt templates y `--print`
+con tools/sesiones, round-trip de mensajes y eventos JSON.
 
 Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
 entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
@@ -208,6 +208,8 @@ tau/
       session_store.c
       system_prompt.c
       resources.c
+      skills.c skills.h
+      prompts.c prompts.h
       settings.c
       trust.c
       compaction.c
@@ -331,7 +333,9 @@ omisión de `undefined` son observables en los fixtures de sesión. Reglas:
 | `coding-agent/src/core/session-manager.ts` | `coding/session.c` | JSONL v3, árbol, ramas, fork/clone, storage |
 | `coding-agent/src/core/messages.ts` | `coding/messages.c` | `AgentMessage` -> `Message` |
 | `coding-agent/src/core/system-prompt.ts` | `coding/system_prompt.c` | Secciones y parches |
-| `coding-agent/src/core/resource-loader.ts` | `coding/resources.c` | AGENTS/CLAUDE, skills, prompts, temas |
+| `coding-agent/src/core/resource-loader.ts` | `coding/resources.c` | AGENTS/CLAUDE, settings, system prompt |
+| `coding-agent/src/core/skills.ts` | `coding/skills.c` | Descubrimiento y expansión de skills |
+| `coding-agent/src/core/prompt-templates.ts` | `coding/prompts.c` | Prompt templates |
 | `coding-agent/src/core/tools/*` | `coding/tools/*` | 7 tools + truncado + diff |
 | `coding-agent/src/core/compaction/*` | `coding/compaction.c` | Resumen y umbrales |
 | `coding-agent/src/modes/print-mode.ts` | `coding/modes/print.c` | `--print` |
@@ -586,8 +590,8 @@ Estado: en progreso. Las siete tools integradas, el núcleo de sesiones JSONL v3
 (header, árbol append-only, mensajes, entradas de setup, branching, fork,
 clone, descubrimiento de directorio, flags de sesión, migración v1/v2,
 filtrado de tools, settings por capas, contexto `AGENTS.md`/`CLAUDE.md`,
-system prompt, compactación automática, prompt templates y `--print` sobre el
-agent loop) y `--mode json` están implementados.
+system prompt, compactación automática, skills, prompt templates y `--print`
+sobre el agent loop) y `--mode json` están implementados.
 
 Entregables:
 
@@ -595,15 +599,15 @@ Entregables:
   (branching/fork, clone, directorio por defecto, flags de CLI y migración
   hechos)
 - Contexto: `AGENTS.md`/`CLAUDE.md`, skills, prompt templates, settings,
-  project trust. (AGENTS/CLAUDE, settings, system prompt y prompt templates
-  hechos; skills y trust quedan pendientes)
+  project trust. (AGENTS/CLAUDE, settings, system prompt, skills y prompt
+  templates hechos; trust queda pendiente)
 - Tools `read` (hecho), `write` (hecho), `edit` (hecho), `ls` (hecho),
   `find` (hecho), `grep` (hecho), `bash` (hecho), con truncado, límites de
   bytes/líneas y diff unificado.
 - Compactación automática (hecha), manual, usage/costos, cache stats básicos.
 - Modos `text`/`print` y `json` (ambos comparten el agent loop, con
   `--session`, `--no-session`, `-c`, `--session-id`, `--fork`, filtrado de
-  tools y prompt templates).
+  tools, skills y prompt templates).
 
 Divergencias de M4:
 
@@ -625,6 +629,14 @@ Divergencias de M4:
   `prompts/` global y `.pi/prompts`, o se agregan con `--prompt-template`.
 - Los templates se expanden en la CLI mediante `/name args`; no se anuncian
   como comandos interactivos.
+- El frontmatter de skills soporta `name`, `description` y
+  `disable-model-invocation` como pares `clave: valor`. No se leen
+  `.gitignore`/`.ignore`/`.fdignore`, no se emiten diagnósticos de validación
+  de nombre/descripción y no se implementa la clave `skills` de settings. Los
+  `*.md` directos requieren `description`. Un error de E/S al leer una skill es
+  fatal; `pi` emite un diagnóstico y continúa.
+- Las skills se expanden en la CLI mediante `/skill:name args`; no se
+  anuncian como comandos interactivos.
 
 Aceptación: sesión completa contra el proveedor `faux`; el JSONL emitido es
 equivalente al de `pi` tras normalizar IDs y timestamps; `pi` puede abrir una

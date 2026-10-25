@@ -6,8 +6,8 @@ Status: M2 and M3 complete. M4 (coding core) is in progress: all seven built-in
 coding tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, and `bash`) are
 implemented, along with the JSONL v3 session core (branch/fork/clone, storage
 discovery, session CLI flags, and v1/v2 migration), automatic context
-compaction, prompt-template discovery and expansion, and `--mode json`. The
-I/O runtime (reactor, streams, HTTP, SSE), core
+compaction, skill discovery and `/skill:name` expansion, prompt-template
+discovery and expansion, and `--mode json`. The I/O runtime (reactor, streams, HTTP, SSE), core
 crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
 deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
@@ -34,8 +34,9 @@ loading/appending/saving, branching and forking, branch extraction, default
 session-directory discovery, `--session-dir`, `-c`, `--session-id`, `--fork`,
 active-branch history, v1/v2 migration, message and event serialization,
 layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
-composition, automatic context compaction, prompt-template discovery and
-expansion, and `--mode json`. RPC remains in M5.
+composition, automatic context compaction, skill discovery and expansion,
+prompt-template discovery and expansion, and `--mode json`. RPC remains in
+M5.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -50,7 +51,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-11.md](RESUMEN-11.md), [RESUMEN-12.md](RESUMEN-12.md),
   [RESUMEN-13.md](RESUMEN-13.md), [RESUMEN-14.md](RESUMEN-14.md),
   [RESUMEN-15.md](RESUMEN-15.md), [RESUMEN-16.md](RESUMEN-16.md),
-  [RESUMEN-17.md](RESUMEN-17.md), [RESUMEN-18.md](RESUMEN-18.md)
+  [RESUMEN-17.md](RESUMEN-17.md), [RESUMEN-18.md](RESUMEN-18.md),
+  [RESUMEN-19.md](RESUMEN-19.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -91,8 +93,12 @@ Requirements:
 
 `--print` accepts `--model provider/id[:thinking]`, `--system` /
 `--system-prompt`, `--append-system-prompt`, `--no-context-files`,
-`--max-tokens`, `--api-key`, and `--base-url`. Prompt templates are discovered
-in `$TAU_CODING_AGENT_DIR/prompts` and `<cwd>/.pi/prompts`;
+`--max-tokens`, `--api-key`, and `--base-url`. Skills are discovered in
+`$TAU_CODING_AGENT_DIR/skills` and `<cwd>/.pi/skills`; `--skill <path>` adds a
+file or directory and `--no-skills`/`-ns` disables discovery. A leading
+`/skill:name args` prompt expands to the skill body plus the optional
+arguments. Prompt templates are discovered in
+`$TAU_CODING_AGENT_DIR/prompts` and `<cwd>/.pi/prompts`;
 `--prompt-template <path>` adds a file or directory and
 `--no-prompt-templates`/`-np` disables discovery. A leading `/name args`
 prompt expands with `$1`, `$@`, `$ARGUMENTS`, `${N:-default}`, and
@@ -133,13 +139,14 @@ overrides the deterministic faux response in tests.
   (combined output, timeout, tail truncation). Also JSONL v3 sessions
   (branching, fork, branch extraction, default-directory discovery, recent/ID
   lookup, session CLI flags, active-branch history, v1/v2 migration),
-  automatic context compaction, prompt-template discovery and expansion,
-  layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
-  composition, and agent-event JSON serialization.
+  automatic context compaction, skill discovery and expansion,
+  prompt-template discovery and expansion, layered settings,
+  `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt composition, and
+  agent-event JSON serialization.
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries/execution, and random bytes.
 - `src/cli/` — CLI entry point, `tau models list`, `tau --print`, and
-  `tau --mode json` with session selection, tool filtering, and prompt
+  `tau --mode json` with session selection, tool filtering, and skill/prompt
   template flags.
 - `test/` — CTest suites, shared assertions, the local HTTP test server, and
   ported SSE fixtures with provenance.
@@ -148,9 +155,10 @@ overrides the deterministic faux response in tests.
 
 ## Current verification
 
-53 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
+55 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
 ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
 248 checks, `test_session` runs 432 checks, `test_events` runs 36 checks,
-`test_settings` runs 54 checks, `test_resources` runs 92 checks,
-`test_compaction` runs 61 checks, and `test_prompts` runs 123 checks.
+`test_settings` runs 54 checks, `test_resources` runs 94 checks,
+`test_compaction` runs 61 checks, `test_prompts` runs 123 checks, and
+`test_skills` runs 174 checks.
 Tests use only local `127.0.0.1` servers and never contact external networks.

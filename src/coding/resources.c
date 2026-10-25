@@ -517,10 +517,37 @@ static int append_context_section(tau_str *out, const tau_context_files *context
 	return rc;
 }
 
+static int append_skills_section(tau_str *out, const tau_skills *skills,
+								 const tau_agent_tool *tools, size_t tool_count, tau_err *err) {
+	const char *reader = NULL;
+	tau_str content;
+	int rc;
+
+	if (skills == NULL) {
+		return TAU_OK;
+	}
+	if (has_tool(tools, tool_count, "read")) {
+		reader = "read";
+	} else if (has_tool(tools, tool_count, "bash")) {
+		reader = "bash";
+	}
+	if (reader == NULL) {
+		return TAU_OK;
+	}
+	tau_str_init(&content);
+	rc = tau_skills_format_prompt(skills, reader, &content, err);
+	if (rc == TAU_OK && content.len != 0) {
+		rc = append_section(out, "skills", content.data != NULL ? content.data : "",
+							content.len, err);
+	}
+	tau_str_free(&content);
+	return rc;
+}
+
 int tau_system_prompt_build(const char *custom_prompt, const char *append_prompt,
-							const tau_context_files *context, const tau_agent_tool *tools,
-							size_t tool_count, const char *cwd, tau_str *out,
-							tau_err *err) {
+							const tau_context_files *context, const tau_skills *skills,
+							const tau_agent_tool *tools, size_t tool_count, const char *cwd,
+							tau_str *out, tau_err *err) {
 	tau_str content;
 	bool custom = custom_prompt != NULL && custom_prompt[0] != '\0';
 	int rc = TAU_OK;
@@ -561,6 +588,9 @@ int tau_system_prompt_build(const char *custom_prompt, const char *append_prompt
 	}
 	if (rc == TAU_OK && context != NULL && context->len != 0) {
 		rc = append_context_section(out, context, err);
+	}
+	if (rc == TAU_OK) {
+		rc = append_skills_section(out, skills, tools, tool_count, err);
 	}
 	if (rc == TAU_OK) {
 		rc = append_section(out, "cwd", cwd, strlen(cwd), err);

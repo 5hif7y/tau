@@ -12,6 +12,7 @@
 #include "coding/events.h"
 #include "coding/prompts.h"
 #include "coding/resources.h"
+#include "coding/skills.h"
 #include "coding/session.h"
 #include "coding/settings.h"
 #include "coding/tools.h"
@@ -50,6 +51,8 @@ static void print_usage(FILE *out) {
 			"  --system, --system-prompt <text>  System prompt (text or file)\n"
 			"  --append-system-prompt <text>  Append to the system prompt\n"
 			"  -nc, --no-context-files  Disable AGENTS.md/CLAUDE.md discovery\n"
+			"  --skill <path>       Load a skill file or directory (repeatable)\n"
+			"  -ns, --no-skills     Disable skill discovery\n"
 			"  --prompt-template <path>  Load a prompt template file or directory (repeatable)\n"
 			"  -np, --no-prompt-templates  Disable prompt template discovery\n"
 			"  --max-tokens <n>     Maximum output tokens\n"
@@ -60,7 +63,7 @@ static void print_usage(FILE *out) {
 			"Commands:\n"
 			"  models list          List built-in models\n"
 			"\n"
-			"Milestone M4: coding tools, sessions, prompt templates, and text/json modes.\n",
+			"Milestone M4: coding tools, sessions, skills, prompt templates, and text/json modes.\n",
 			TAU_VERSION);
 }
 
@@ -238,6 +241,26 @@ static int resolve_fork_source(const char *arg, const char *dir, tau_str *out, t
 	return TAU_OK;
 }
 
+static bool push_path_arg(const char ***paths, size_t *count, size_t *cap,
+						  const char *path) {
+	if (*count == *cap) {
+		size_t next = *cap == 0 ? 4 : *cap * 2;
+		const char **grown;
+
+		if (next < *cap || next > SIZE_MAX / sizeof(*grown)) {
+			return false;
+		}
+		grown = (const char **)realloc((void *)*paths, next * sizeof(*grown));
+		if (grown == NULL) {
+			return false;
+		}
+		*paths = grown;
+		*cap = next;
+	}
+	(*paths)[(*count)++] = path;
+	return true;
+}
+
 static int cmd_agent(int argc, char **argv, bool json) {
 	const char *prompt = NULL;
 	const char *model_text = NULL;
@@ -251,6 +274,9 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	const char *fork_arg = NULL;
 	const char *tools_opt = NULL;
 	const char *exclude_tools_opt = NULL;
+	const char **skill_paths = NULL;
+	size_t skill_count = 0;
+	size_t skill_cap = 0;
 	const char **prompt_template_paths = NULL;
 	size_t prompt_template_count = 0;
 	size_t prompt_template_cap = 0;
@@ -281,7 +307,9 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	tau_str settings_tools_csv;
 	tau_str built_prompt;
 	tau_str expanded_prompt;
+	tau_str expanded_skill;
 	tau_prompt_templates prompt_templates;
+	tau_skills skills;
 	json_event_output out;
 	text_event_output text_out;
 	tau_err err;
@@ -296,7 +324,9 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	bool continue_session = false;
 	bool no_tools = false;
 	bool no_context_files = false;
+	bool no_skills = false;
 	bool no_prompt_templates = false;
+	bool skill_expanded = false;
 	bool prompt_expanded = false;
 	int exit_code = 1;
 	int i;
@@ -318,7 +348,9 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	tau_str_init(&settings_tools_csv);
 	tau_str_init(&built_prompt);
 	tau_str_init(&expanded_prompt);
+	tau_str_init(&expanded_skill);
 	tau_prompt_templates_init(&prompt_templates);
+	tau_skills_init(&skills);
 	tau_coding_tools_init(&tools);
 	tau_ai_auth_init(&auth);
 	tau_err_clear(&err);
@@ -402,33 +434,35 @@ static int cmd_agent(int argc, char **argv, bool json) {
 			no_context_files = true;
 			continue;
 		}
+		if (strcmp(argv[i], "--skill") == 0) {
+			if (i + 1 >= argc) {
+				fprintf(stderr, "tau: --skill requires a path\n");
+				exit_code = 2;
+				goto cleanup;
+			}
+			if (!push_path_arg(&skill_paths, &skill_count, &skill_cap, argv[++i])) {
+				fprintf(stderr, "tau: out of memory\n");
+				exit_code = 2;
+				goto cleanup;
+			}
+			continue;
+		}
+		if (strcmp(argv[i], "--no-skills") == 0 || strcmp(argv[i], "-ns") == 0) {
+			no_skills = true;
+			continue;
+		}
 		if (strcmp(argv[i], "--prompt-template") == 0) {
 			if (i + 1 >= argc) {
 				fprintf(stderr, "tau: --prompt-template requires a path\n");
 				exit_code = 2;
 				goto cleanup;
 			}
-			if (prompt_template_count == prompt_template_cap) {
-				size_t next_cap = prompt_template_cap == 0 ? 4 : prompt_template_cap * 2;
-				const char **next;
-
-				if (next_cap < prompt_template_cap ||
-					next_cap > SIZE_MAX / sizeof(*next)) {
-					fprintf(stderr, "tau: too many prompt template paths\n");
-					exit_code = 2;
-					goto cleanup;
-				}
-				next = (const char **)realloc(prompt_template_paths,
-											 next_cap * sizeof(*next));
-				if (next == NULL) {
-					fprintf(stderr, "tau: out of memory\n");
-					exit_code = 2;
-					goto cleanup;
-				}
-				prompt_template_paths = next;
-				prompt_template_cap = next_cap;
+			if (!push_path_arg(&prompt_template_paths, &prompt_template_count,
+							   &prompt_template_cap, argv[++i])) {
+				fprintf(stderr, "tau: out of memory\n");
+				exit_code = 2;
+				goto cleanup;
 			}
-			prompt_template_paths[prompt_template_count++] = argv[++i];
 			continue;
 		}
 		if (strcmp(argv[i], "--no-prompt-templates") == 0 ||
@@ -506,6 +540,14 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	if (rc != TAU_OK) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
+	}
+	if (!no_skills || skill_count != 0) {
+		rc = tau_skills_load(cwd.data, agent_dir.data, skill_paths, skill_count,
+							 !no_skills, &skills, &err);
+		if (rc != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			goto cleanup;
+		}
 	}
 	if (!no_prompt_templates || prompt_template_count != 0) {
 		rc = tau_prompt_templates_load(cwd.data, agent_dir.data, prompt_template_paths,
@@ -654,12 +696,20 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	}
 	if (rc == TAU_OK) {
 		rc = tau_system_prompt_build(system_prompt_text.data, append_prompt_text.data,
-									 &context, tool_list, tool_count, cwd.data,
+									 &context, &skills, tool_list, tool_count, cwd.data,
 									 &built_prompt, &err);
 	}
 	if (rc != TAU_OK) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
+	}
+	rc = tau_skill_expand(prompt, &skills, &expanded_skill, &skill_expanded, &err);
+	if (rc != TAU_OK) {
+		fprintf(stderr, "tau: %s\n", err.message);
+		goto cleanup;
+	}
+	if (skill_expanded) {
+		prompt = expanded_skill.data;
 	}
 	rc = tau_prompt_expand(prompt, &prompt_templates, &expanded_prompt, &prompt_expanded,
 						   &err);
@@ -884,8 +934,11 @@ cleanup:
 		tau_ai_faux_free(&compaction_faux);
 	}
 	tau_ai_auth_free(&auth);
+	tau_skills_free(&skills);
 	tau_prompt_templates_free(&prompt_templates);
+	tau_str_free(&expanded_skill);
 	tau_str_free(&expanded_prompt);
+	free(skill_paths);
 	free(prompt_template_paths);
 	tau_str_free(&built_prompt);
 	tau_str_free(&settings_tools_csv);

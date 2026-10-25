@@ -7,6 +7,7 @@
 #include "agent/types.h"
 #include "core/err.h"
 #include "core/str.h"
+#include "coding/skills.h"
 
 typedef struct {
 	char *path;
@@ -39,11 +40,12 @@ int tau_prompt_file_load(const char *cwd, const char *agent_dir, const char *fil
 /*
  * Compose the default coding-agent system prompt. A non-empty custom prompt
  * replaces the default preamble and skips the generated tools/rules sections,
- * matching pi. Project context, the append addendum, and cwd are still added.
+ * matching pi. Project context, skills, the append addendum, and cwd are still
+ * added.
  */
 int tau_system_prompt_build(const char *custom_prompt, const char *append_prompt,
-							const tau_context_files *context, const tau_agent_tool *tools,
-							size_t tool_count, const char *cwd, tau_str *out,
-							tau_err *err);
+							const tau_context_files *context, const tau_skills *skills,
+							const tau_agent_tool *tools, size_t tool_count, const char *cwd,
+							tau_str *out, tau_err *err);
 
 #endif

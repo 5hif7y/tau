@@ -59,6 +59,7 @@ add_library(tau_core STATIC
 	src/coding/prompts.c
 	src/coding/resources.c
 	src/coding/session.c
+	src/coding/skills.c
 	src/coding/settings.c
 	src/coding/tools.c
 	src/ai/auth.c
