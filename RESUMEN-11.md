@@ -44,5 +44,6 @@ Estado: M4 en progreso. Continúa `RESUMEN-10.md` (descubrimiento de sesiones).
 
 ## Pendiente
 
-- `createBranchedSession`/clone, migración v1/v2, compactación,
-  settings/`AGENTS.md`, y llevar las flags de sesión a `--print`.
+- `createBranchedSession`/clone, compactación, settings/`AGENTS.md`, y llevar
+  las flags de sesión a `--print`. La migración v1/v2 quedó en
+  `RESUMEN-12.md`.

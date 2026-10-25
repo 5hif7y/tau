@@ -3,8 +3,8 @@
 Fecha: 2026-10-25
 Estado: M2 y M3 completados. M4 (coding core) en progreso: las siete tools
 integradas (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el núcleo
-de sesiones JSONL v3 (con branching/fork, descubrimiento de directorio y flags
-de sesión) y `--mode json` están implementados. M3 (agent core) queda
+de sesiones JSONL v3 (con branching/fork, descubrimiento de directorio, flags
+de sesión y migración v1/v2) y `--mode json` están implementados. M3 (agent core) queda
 cerrado con una divergencia consciente: los callbacks C de tools son síncronos
 y no se solapan, aunque el scheduling paralelo y el orden de eventos siguen a
 `pi`. Este documento es el plan operativo para retomar el trabajo después de
@@ -26,6 +26,7 @@ Documentos relacionados:
 - `RESUMEN-9.md`: branching y fork de sesiones.
 - `RESUMEN-10.md`: directorio por defecto, nombres y búsqueda de sesiones.
 - `RESUMEN-11.md`: flags de sesión en la CLI e historial de la rama activa.
+- `RESUMEN-12.md`: migración de sesiones v1/v2 a v3.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -87,8 +88,8 @@ proveedores.
 - `src/coding/session.[ch]`: sesiones JSONL v3 append-only con header,
   `id`/`parentId`, mensajes, `model_change`, `thinking_level_change` y `usage`;
   carga, escritura, flush, round-trip de mensajes, branching, fork, directorio
-  por defecto, nombres generados, búsqueda por cwd/ID e historial de la rama
-  activa.
+  por defecto, nombres generados, búsqueda por cwd/ID, historial de la rama
+  activa y migración v1/v2.
 - `src/coding/events.[ch]`: serialización JSON de eventos de agente, mensajes,
   streaming y tool execution.
 - `src/cli/main.c`: `--version`, `--help`, `models list`, `--print` y
@@ -97,7 +98,7 @@ proveedores.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 44 tests CTest (32 unitarios + 12 CLI), verdes en Debug/Release GCC,
+- 45 tests CTest (32 unitarios + 13 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
@@ -330,8 +331,8 @@ Criterios de cierre (cumplidos):
 ### M4 - Coding core
 
 Progreso: las siete tools integradas, el núcleo de sesiones JSONL v3 con
-branching/fork, descubrimiento de directorio, flags de sesión en la CLI y
-`--mode json` están implementados y testeados. Siguiente: migración v1/v2,
+branching/fork, descubrimiento de directorio, flags de sesión en la CLI,
+migración v1/v2 y `--mode json` están implementados y testeados. Siguiente:
 `createBranchedSession`/clone, compactación y settings/`AGENTS.md`.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
@@ -407,7 +408,8 @@ branching/fork, descubrimiento de directorio, flags de sesión en la CLI y
     configuraciones.
 25. [x] Implementar el núcleo de sesiones JSONL v3 y `--mode json`.
 26. [x] Implementar branching y fork de sesiones.
-27. [ ] Implementar `createBranchedSession`/clone, migración v1/v2 y compactación.
+27. [x] Implementar migración v1/v2.
 28. [x] Implementar descubrimiento de directorio, nombres y búsqueda de sesiones.
 29. [x] Integrar `--session-dir`, `-c`, `--session-id` y `--fork` en la CLI.
 30. [ ] Implementar settings/`AGENTS.md` y llevar las flags de sesión a `--print`.
+31. [ ] Implementar `createBranchedSession`/clone y compactación.

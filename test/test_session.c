@@ -244,6 +244,138 @@ static void test_tool_result_roundtrip(void) {
 	tau_str_free(&dir);
 }
 
+static void test_migration_v1(void) {
+	tau_str dir;
+	tau_str path;
+	tau_str header;
+	tau_session *loaded = NULL;
+	tau_session_entry_view view;
+	tau_ai_message *active = NULL;
+	size_t active_len = 0;
+	tau_err err;
+	char *ids[4] = {NULL, NULL, NULL, NULL};
+	char needle[128];
+	const char *v1 =
+		"{\"type\":\"session\",\"id\":\"v1-session\","
+		"\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"/tmp\"}\n"
+		"{\"type\":\"message\",\"timestamp\":\"2026-01-01T00:00:01.000Z\","
+		"\"message\":{\"role\":\"user\",\"content\":\"hello\",\"timestamp\":1}}\n"
+		"{\"type\":\"message\",\"timestamp\":\"2026-01-01T00:00:02.000Z\","
+		"\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\","
+		"\"text\":\"hi\"}],\"provider\":\"faux\",\"model\":\"faux\","
+		"\"stopReason\":\"stop\",\"timestamp\":2}}\n"
+		"{\"type\":\"compaction\",\"timestamp\":\"2026-01-01T00:00:03.000Z\","
+		"\"summary\":\"summary\",\"firstKeptEntryIndex\":2,\"tokensBefore\":10}\n"
+		"{\"type\":\"message\",\"timestamp\":\"2026-01-01T00:00:04.000Z\","
+		"\"message\":{\"role\":\"hookMessage\",\"content\":\"hook\",\"timestamp\":3}}\n";
+
+	tau_str_init(&dir);
+	tau_str_init(&path);
+	tau_str_init(&header);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&path, dir.data, "v1.jsonl", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_write_file(path.data, v1, strlen(v1), &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_OK);
+	TAU_CHECK(loaded != NULL);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(loaded), 4);
+	TAU_CHECK_INT_EQ(tau_session_header_json(loaded, &header, &err), TAU_OK);
+	TAU_CHECK(strstr(header.data, "\"version\":3") != NULL);
+
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 0, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.type, "message");
+	TAU_CHECK_INT_EQ(strlen(view.id), 8);
+	TAU_CHECK(view.parent_id == NULL);
+	ids[0] = strdup(view.id);
+	TAU_CHECK(ids[0] != NULL);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 1, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.parent_id, ids[0]);
+	ids[1] = strdup(view.id);
+	TAU_CHECK(ids[1] != NULL);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 2, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.type, "compaction");
+	TAU_CHECK_STR_EQ(view.parent_id, ids[1]);
+	ids[2] = strdup(view.id);
+	TAU_CHECK(ids[2] != NULL);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 3, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.parent_id, ids[2]);
+	TAU_CHECK_INT_EQ(view.message->role, TAU_AI_ROLE_USER);
+	TAU_CHECK_STR_EQ(view.message->content[0].text, "hook");
+	ids[3] = strdup(view.id);
+	TAU_CHECK(ids[3] != NULL);
+
+	TAU_CHECK_INT_EQ(tau_session_active_messages(loaded, &active, &active_len, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(active_len, 3);
+	TAU_CHECK_STR_EQ(active[0].content[0].text, "hello");
+	TAU_CHECK_STR_EQ(active[1].content[0].text, "hi");
+	TAU_CHECK_STR_EQ(active[2].content[0].text, "hook");
+	tau_session_active_messages_free(active, active_len);
+
+	snprintf(needle, sizeof(needle), "\"firstKeptEntryId\":\"%s\"", ids[1]);
+	TAU_CHECK(file_contains(path.data, needle));
+	TAU_CHECK(!file_contains(path.data, "firstKeptEntryIndex"));
+	TAU_CHECK(file_contains(path.data, "\"role\":\"custom\""));
+	TAU_CHECK(!file_contains(path.data, "hookMessage"));
+
+	tau_session_free(loaded);
+	loaded = NULL;
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(loaded), 4);
+	tau_session_free(loaded);
+
+	free(ids[0]);
+	free(ids[1]);
+	free(ids[2]);
+	free(ids[3]);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&header);
+	tau_str_free(&path);
+	tau_str_free(&dir);
+}
+
+static void test_migration_v2(void) {
+	tau_str dir;
+	tau_str path;
+	tau_session *loaded = NULL;
+	tau_session_entry_view view;
+	tau_err err;
+	const char *v2 =
+		"{\"type\":\"session\",\"version\":2,\"id\":\"v2-session\","
+		"\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"/tmp\"}\n"
+		"{\"type\":\"message\",\"id\":\"a\",\"parentId\":null,"
+		"\"timestamp\":\"2026-01-01T00:00:01.000Z\","
+		"\"message\":{\"role\":\"hookMessage\",\"content\":\"hook\",\"timestamp\":1}}\n"
+		"{\"type\":\"message\",\"id\":\"b\",\"parentId\":\"a\","
+		"\"timestamp\":\"2026-01-01T00:00:02.000Z\","
+		"\"message\":{\"role\":\"user\",\"content\":\"next\",\"timestamp\":2}}\n";
+
+	tau_str_init(&dir);
+	tau_str_init(&path);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&path, dir.data, "v2.jsonl", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_write_file(path.data, v2, strlen(v2), &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_OK);
+	TAU_CHECK(loaded != NULL);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(loaded), 2);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 0, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.id, "a");
+	TAU_CHECK(view.parent_id == NULL);
+	TAU_CHECK_INT_EQ(view.message->role, TAU_AI_ROLE_USER);
+	TAU_CHECK_STR_EQ(view.message->content[0].text, "hook");
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 1, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.id, "b");
+	TAU_CHECK_STR_EQ(view.parent_id, "a");
+	TAU_CHECK(file_contains(path.data, "\"version\":3"));
+	TAU_CHECK(file_contains(path.data, "\"role\":\"custom\""));
+	TAU_CHECK(!file_contains(path.data, "hookMessage"));
+
+	tau_session_free(loaded);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&path);
+	tau_str_free(&dir);
+}
+
 static void test_malformed_input(void) {
 	tau_str dir;
 	tau_str path;
@@ -255,7 +387,7 @@ static void test_malformed_input(void) {
 	tau_ai_content *content;
 	tau_err err;
 	const char *no_header = "{\"type\":\"message\"}\n";
-	const char *v2_header = "{\"type\":\"session\",\"version\":2,\"id\":\"s\","
+	const char *v4_header = "{\"type\":\"session\",\"version\":4,\"id\":\"s\","
 						 "\"timestamp\":\"2026-01-01T00:00:00.000Z\","
 						 "\"cwd\":\"/tmp\"}\n";
 
@@ -269,7 +401,7 @@ static void test_malformed_input(void) {
 	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_ERR_PARSE);
 	TAU_CHECK(loaded == NULL);
 
-	TAU_CHECK_INT_EQ(tau_fs_write_file(path.data, v2_header, strlen(v2_header), &err),
+	TAU_CHECK_INT_EQ(tau_fs_write_file(path.data, v4_header, strlen(v4_header), &err),
 					 TAU_OK);
 	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_ERR_UNSUPPORTED);
 	TAU_CHECK(loaded == NULL);
@@ -609,6 +741,8 @@ int main(void) {
 	test_header_and_message_roundtrip();
 	test_tool_result_roundtrip();
 	test_malformed_input();
+	test_migration_v1();
+	test_migration_v2();
 	test_persist_failure_is_safe();
 	test_branching();
 	test_fork();

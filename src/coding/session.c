@@ -1608,6 +1608,299 @@ static int parse_entry(tau_session *session, yyjson_val *root, const char *line,
 	return TAU_OK;
 }
 
+static int generate_short_id(char **ids, size_t count, char out[37], tau_err *err) {
+	char uuid[37];
+	int attempt;
+
+	for (attempt = 0; attempt < 100; attempt++) {
+		bool used = false;
+		size_t i;
+
+		if (tau_uuid_v4_string(uuid, err) != TAU_OK) {
+			return err != NULL ? err->code : TAU_ERR_IO;
+		}
+		memcpy(out, uuid, 8);
+		out[8] = '\0';
+		for (i = 0; i < count; i++) {
+			if (ids[i] != NULL && strcmp(ids[i], out) == 0) {
+				used = true;
+				break;
+			}
+		}
+		if (!used) {
+			return TAU_OK;
+		}
+	}
+	if (tau_uuid_v4_string(uuid, err) != TAU_OK) {
+		return err != NULL ? err->code : TAU_ERR_IO;
+	}
+	memcpy(out, uuid, sizeof(uuid));
+	return TAU_OK;
+}
+
+/*
+ * Upgrade v1/v2 JSONL files in place, mirroring pi's migrateV1ToV2 and
+ * migrateV2ToV3. v1 entries get short IDs and a parent chain; v1 compaction
+ * indexes become entry IDs; v2 hookMessage roles become custom. The header is
+ * left at version 3 and the file is rewritten once all lines parse.
+ */
+static int migrate_session_file(const char *path, tau_err *err) {
+	tau_buf data;
+	tau_str out;
+	char **lines = NULL;
+	yyjson_doc **docs = NULL;
+	char **ids = NULL;
+	char *cursor;
+	char *end;
+	size_t count = 0;
+	size_t index = 0;
+	size_t header_index = 0;
+	size_t i;
+	int64_t version = 1;
+	bool header_found = false;
+	int rc;
+
+	tau_buf_init(&data);
+	tau_str_init(&out);
+	rc = tau_fs_read_file(path, &data, err);
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	if (data.len == 0) {
+		rc = TAU_OK;
+		goto done;
+	}
+
+	cursor = (char *)data.data;
+	end = cursor + data.len;
+	while (cursor < end) {
+		char *newline = memchr(cursor, '\n', (size_t)(end - cursor));
+		char *line_end = newline != NULL ? newline : end;
+		char *trim = cursor;
+		char *trim_end = line_end;
+
+		while (trim < trim_end && (*trim == ' ' || *trim == '\t' || *trim == '\r')) {
+			trim++;
+		}
+		while (trim_end > trim &&
+			   (trim_end[-1] == ' ' || trim_end[-1] == '\t' || trim_end[-1] == '\r')) {
+			trim_end--;
+		}
+		if (trim_end > trim) {
+			count++;
+		}
+		if (newline == NULL) {
+			break;
+		}
+		cursor = newline + 1;
+	}
+	if (count == 0) {
+		rc = TAU_OK;
+		goto done;
+	}
+	lines = (char **)calloc(count, sizeof(*lines));
+	docs = (yyjson_doc **)calloc(count, sizeof(*docs));
+	if (lines == NULL || docs == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory migrating session");
+		rc = TAU_ERR_NOMEM;
+		goto done;
+	}
+
+	cursor = (char *)data.data;
+	end = cursor + data.len;
+	while (cursor < end) {
+		char *newline = memchr(cursor, '\n', (size_t)(end - cursor));
+		char *line_end = newline != NULL ? newline : end;
+		char *trim = cursor;
+		char *trim_end = line_end;
+		size_t line_len;
+
+		while (trim < trim_end && (*trim == ' ' || *trim == '\t' || *trim == '\r')) {
+			trim++;
+		}
+		while (trim_end > trim &&
+			   (trim_end[-1] == ' ' || trim_end[-1] == '\t' || trim_end[-1] == '\r')) {
+			trim_end--;
+		}
+		line_len = (size_t)(trim_end - trim);
+		if (line_len != 0) {
+			lines[index] = (char *)malloc(line_len + 1);
+			if (lines[index] == NULL) {
+				tau_err_set(err, TAU_ERR_NOMEM, "session",
+							"out of memory migrating session");
+				rc = TAU_ERR_NOMEM;
+				goto done;
+			}
+			memcpy(lines[index], trim, line_len);
+			lines[index][line_len] = '\0';
+			docs[index] = yyjson_read(lines[index], line_len, YYJSON_READ_NOFLAG);
+			if (docs[index] == NULL) {
+				/* Leave malformed files to the normal loader. */
+				rc = TAU_OK;
+				goto done;
+			}
+			index++;
+		}
+		if (newline == NULL) {
+			break;
+		}
+		cursor = newline + 1;
+	}
+	count = index;
+
+	for (i = 0; i < count; i++) {
+		yyjson_val *root = yyjson_doc_get_root(docs[i]);
+		const char *type = val_str(root, "type");
+
+		if (type != NULL && strcmp(type, "session") == 0) {
+			header_found = true;
+			header_index = i;
+			version = val_int(root, "version", 1);
+			break;
+		}
+	}
+	if (!header_found || version >= TAU_SESSION_VERSION || version < 1) {
+		rc = TAU_OK;
+		goto done;
+	}
+
+	ids = (char **)calloc(count, sizeof(*ids));
+	if (ids == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory migrating session");
+		rc = TAU_ERR_NOMEM;
+		goto done;
+	}
+	if (version < 2) {
+		for (i = 0; i < count; i++) {
+			char generated[37];
+
+			if (i == header_index) {
+				continue;
+			}
+			rc = generate_short_id(ids, count, generated, err);
+			if (rc != TAU_OK) {
+				goto done;
+			}
+			ids[i] = dup_cstr(generated, err);
+			if (ids[i] == NULL) {
+				rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+				goto done;
+			}
+		}
+	}
+
+	for (i = 0; i < count; i++) {
+		yyjson_mut_doc *doc = yyjson_doc_mut_copy(docs[i], NULL);
+		yyjson_mut_val *root;
+		const char *type;
+
+		if (doc == NULL) {
+			tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory migrating session");
+			rc = TAU_ERR_NOMEM;
+			goto done;
+		}
+		root = yyjson_mut_doc_get_root(doc);
+		type = yyjson_mut_get_str(yyjson_mut_obj_get(root, "type"));
+		if (i == header_index) {
+			yyjson_mut_obj_remove_str(root, "version");
+			rc = add_int(doc, root, "version", TAU_SESSION_VERSION, err);
+		} else {
+			if (version < 2) {
+				size_t parent_index = SIZE_MAX;
+				size_t j;
+
+				for (j = i; j > 0; j--) {
+					if (ids[j - 1] != NULL) {
+						parent_index = j - 1;
+						break;
+					}
+				}
+				yyjson_mut_obj_remove_str(root, "id");
+				yyjson_mut_obj_remove_str(root, "parentId");
+				rc = add_str(doc, root, "id", ids[i], err);
+				if (rc == TAU_OK) {
+					if (parent_index != SIZE_MAX) {
+						rc = add_str(doc, root, "parentId", ids[parent_index], err);
+					} else {
+						rc = add_null(doc, root, "parentId", err);
+					}
+				}
+			}
+			if (rc == TAU_OK && type != NULL && strcmp(type, "compaction") == 0) {
+				yyjson_mut_val *kept = yyjson_mut_obj_get(root, "firstKeptEntryIndex");
+
+				if (kept != NULL && yyjson_mut_is_int(kept)) {
+					int64_t target = (int64_t)yyjson_mut_get_int(kept);
+
+					yyjson_mut_obj_remove_str(root, "firstKeptEntryIndex");
+					if (target >= 0 && (uint64_t)target < count &&
+						ids[target] != NULL) {
+						yyjson_mut_obj_remove_str(root, "firstKeptEntryId");
+						rc = add_str(doc, root, "firstKeptEntryId", ids[target], err);
+					}
+				}
+			}
+			if (rc == TAU_OK && type != NULL && strcmp(type, "message") == 0) {
+				yyjson_mut_val *message = yyjson_mut_obj_get(root, "message");
+				yyjson_mut_val *role = message != NULL && yyjson_mut_is_obj(message)
+										   ? yyjson_mut_obj_get(message, "role")
+										   : NULL;
+				const char *role_text = role != NULL && yyjson_mut_is_str(role)
+											? yyjson_mut_get_str(role)
+											: NULL;
+
+				if (role_text != NULL && strcmp(role_text, "hookMessage") == 0) {
+					yyjson_mut_obj_remove_str(message, "role");
+					rc = add_str(doc, message, "role", "custom", err);
+				}
+			}
+		}
+		if (rc == TAU_OK) {
+			tau_str line;
+
+			tau_str_init(&line);
+			rc = serialize_doc(doc, &line, err);
+			if (rc == TAU_OK) {
+				rc = tau_str_append(&out, line.data, line.len, err);
+			}
+			if (rc == TAU_OK) {
+				rc = tau_str_append_cstr(&out, "\n", err);
+			}
+			tau_str_free(&line);
+		}
+		yyjson_mut_doc_free(doc);
+		if (rc != TAU_OK) {
+			goto done;
+		}
+	}
+	rc = tau_fs_write_file(path, out.data, out.len, err);
+
+done:
+	if (ids != NULL) {
+		for (i = 0; i < count; i++) {
+			free(ids[i]);
+		}
+		free(ids);
+	}
+	if (docs != NULL) {
+		for (i = 0; i < count; i++) {
+			if (docs[i] != NULL) {
+				yyjson_doc_free(docs[i]);
+			}
+		}
+		free(docs);
+	}
+	if (lines != NULL) {
+		for (i = 0; i < count; i++) {
+			free(lines[i]);
+		}
+		free(lines);
+	}
+	tau_str_free(&out);
+	tau_buf_free(&data);
+	return rc;
+}
+
 int tau_session_open(const char *path, tau_session **out, tau_err *err) {
 	tau_session *session;
 	tau_buf data;
@@ -1646,6 +1939,11 @@ int tau_session_open(const char *path, tau_session **out, tau_err *err) {
 	if (session->path == NULL) {
 		tau_session_free(session);
 		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+		goto done;
+	}
+	rc = migrate_session_file(session->path, err);
+	if (rc != TAU_OK) {
+		tau_session_free(session);
 		goto done;
 	}
 	tau_buf_init(&data);
