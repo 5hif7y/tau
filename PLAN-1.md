@@ -30,6 +30,7 @@ Documentos relacionados:
 - `RESUMEN-12.md`: migración de sesiones v1/v2 a v3.
 - `RESUMEN-13.md`: extracción de una rama a una sesión nueva.
 - `RESUMEN-14.md`: selección de tools en la CLI.
+- `RESUMEN-15.md`: `--print` sobre el agent loop y flags de sesión.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -335,8 +336,9 @@ Criterios de cierre (cumplidos):
 
 Progreso: las siete tools integradas, el núcleo de sesiones JSONL v3 con
 branching/fork, descubrimiento de directorio, flags de sesión en la CLI,
-migración v1/v2, extracción de ramas, filtrado de tools y `--mode json` están
-implementados y testeados. Siguiente: compactación y settings/`AGENTS.md`.
+migración v1/v2, extracción de ramas, filtrado de tools, `--print` unificado y
+`--mode json` están implementados y testeados. Siguiente: compactación y
+settings/`AGENTS.md`.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
 - System prompt, AGENTS/CLAUDE, skills, prompt templates, settings, trust.
@@ -414,7 +416,8 @@ implementados y testeados. Siguiente: compactación y settings/`AGENTS.md`.
 27. [x] Implementar migración v1/v2.
 28. [x] Implementar descubrimiento de directorio, nombres y búsqueda de sesiones.
 29. [x] Integrar `--session-dir`, `-c`, `--session-id` y `--fork` en la CLI.
-30. [ ] Implementar settings/`AGENTS.md` y llevar las flags de sesión a `--print`.
+30. [ ] Implementar settings/`AGENTS.md`.
 31. [x] Implementar `createBranchedSession`/clone.
 32. [ ] Implementar compactación.
 33. [x] Implementar `--tools`, `--exclude-tools` y `--no-tools`.
+34. [x] Unificar `--print` con el agent loop y soportar flags de sesión.

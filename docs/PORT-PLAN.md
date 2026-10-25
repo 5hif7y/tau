@@ -5,15 +5,16 @@ Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2 y M3 completados (2026-10-23); M4 (coding core) en progreso con
 `read`, `write`, `edit`, `ls`, `find`, `grep`, `bash`, el núcleo de sesiones
 JSONL v3 (con branching/fork/clone, descubrimiento de directorio, flags de
-sesión y migración v1/v2), filtrado de tools y `--mode json`.
+sesión y migración v1/v2), filtrado de tools y `--print`/`--mode json` sobre el
+mismo agent loop.
 M1 completado, adaptadores Anthropic/OpenAI, vtable/registro de proveedores,
 auth `0600`, `--print`, retries/backoff y fixtures de wire listos.
 M3 agrega `Agent`, loop, tools secuenciales/paralelas, colas steering/follow-up,
 hooks y eventos. La única divergencia aceptada es que los callbacks C de tools
 son síncronos y no se solapan. M4 agrega header/entradas JSONL v3, árbol
 append-only, branching/fork/clone, descubrimiento de directorio, flags de
-sesión, migración v1/v2, filtrado de tools, round-trip de mensajes y eventos
-JSON; faltan compactación y settings.
+sesión, migración v1/v2, filtrado de tools, `--print` con tools/sesiones,
+round-trip de mensajes y eventos JSON; faltan compactación y settings.
 
 Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
 entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
@@ -581,9 +582,9 @@ abortos. La aceptación se cumple salvo el overlap real, documentado arriba.
 
 Estado: en progreso. Las siete tools integradas, el núcleo de sesiones JSONL v3
 (header, árbol append-only, mensajes, entradas de setup, branching, fork,
-clone, descubrimiento de directorio, flags de sesión, migración v1/v2 y
-filtrado de tools) y `--mode json` están implementados; faltan compactación y
-settings/`AGENTS.md`.
+clone, descubrimiento de directorio, flags de sesión, migración v1/v2,
+filtrado de tools y `--print` sobre el agent loop) y `--mode json` están
+implementados; faltan compactación y settings/`AGENTS.md`.
 
 Entregables:
 
@@ -596,9 +597,9 @@ Entregables:
   `find` (hecho), `grep` (hecho), `bash` (hecho), con truncado, límites de
   bytes/líneas y diff unificado.
 - Compactación automática y manual, usage/costos, cache stats básicos.
-- Modos `text`/`print` y `json` (`--mode json` hecho, con `--session`,
-  `--no-session`, `-c`, `--session-id`, `--fork` y filtrado de tools; faltan
-  las flags de sesión en `--print`).
+- Modos `text`/`print` y `json` (ambos comparten el agent loop, con
+  `--session`, `--no-session`, `-c`, `--session-id`, `--fork` y filtrado de
+  tools).
 
 Aceptación: sesión completa contra el proveedor `faux`; el JSONL emitido es
 equivalente al de `pi` tras normalizar IDs y timestamps; `pi` puede abrir una

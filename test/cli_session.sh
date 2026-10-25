@@ -38,6 +38,23 @@ out=$("$tau" --mode json --session-dir "$empty" --continue \
 printf '%s\n' "$out" | grep -q '"type":"session"'
 [ "$(find "$empty" -type f -name '*.jsonl' | wc -l | tr -d ' ')" -eq 1 ]
 
+print_sessions=$tmp/print-sessions
+out=$("$tau" --print --session-dir "$print_sessions" --session-id print1 \
+	--model faux/faux --faux-text "print one" first)
+printf '%s\n' "$out" | grep -q 'print one'
+[ "$(find "$print_sessions" -type f -name '*.jsonl' | wc -l | tr -d ' ')" -eq 1 ]
+print_path=$(find "$print_sessions" -type f -name '*_print1.jsonl')
+grep -q '"text":"first"' "$print_path"
+grep -q '"text":"print one"' "$print_path"
+
+out=$("$tau" --print -c --session-dir "$print_sessions" \
+	--model faux/faux --faux-text "print two" second)
+printf '%s\n' "$out" | grep -q 'print two'
+[ "$(find "$print_sessions" -type f -name '*.jsonl' | wc -l | tr -d ' ')" -eq 1 ]
+grep -q '"text":"second"' "$print_path"
+grep -q '"text":"print two"' "$print_path"
+[ "$(wc -l < "$print_path" | tr -d ' ')" -eq 5 ]
+
 home=$tmp/agent
 TAU_CODING_AGENT_DIR="$home" "$tau" --mode json --model faux/faux \
 	--faux-text seven default >/dev/null

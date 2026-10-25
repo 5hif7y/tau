@@ -28,11 +28,12 @@ providers stop at the next SSE event, emit a canceled error, and skip retries.
 M3 is closed with one accepted divergence: synchronous C tool callbacks do not
 overlap, although parallel scheduling and event order match `pi`. M4 now has
 the seven coding tools, tool allow/deny filtering (`--tools`, `--exclude-tools`,
-`--no-tools`), JSONL v3 session loading/appending/saving, branching and forking,
-branch extraction, default session-directory discovery, `--session-dir`, `-c`,
-`--session-id`, `--fork`, active-branch history, v1/v2 migration, message and
-event serialization, and `--mode json`; compaction, settings, and `AGENTS.md`
-handling remain. RPC remains in M5.
+`--no-tools`), `--print` over the full agent loop, JSONL v3 session
+loading/appending/saving, branching and forking, branch extraction, default
+session-directory discovery, `--session-dir`, `-c`, `--session-id`, `--fork`,
+active-branch history, v1/v2 migration, message and event serialization, and
+`--mode json`; compaction, settings, and `AGENTS.md` handling remain. RPC
+remains in M5.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -45,7 +46,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-7.md](RESUMEN-7.md), [RESUMEN-8.md](RESUMEN-8.md),
   [RESUMEN-9.md](RESUMEN-9.md), [RESUMEN-10.md](RESUMEN-10.md),
   [RESUMEN-11.md](RESUMEN-11.md), [RESUMEN-12.md](RESUMEN-12.md),
-  [RESUMEN-13.md](RESUMEN-13.md), [RESUMEN-14.md](RESUMEN-14.md)
+  [RESUMEN-13.md](RESUMEN-13.md), [RESUMEN-14.md](RESUMEN-14.md),
+  [RESUMEN-15.md](RESUMEN-15.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior

@@ -30,4 +30,5 @@ Estado: M4 en progreso. Continúa `RESUMEN-13.md` (extracción de ramas).
 
 ## Pendiente
 
-- Compactación, settings/`AGENTS.md` y flags de sesión en `--print`.
+- Compactación y settings/`AGENTS.md`. Las flags de sesión en `--print`
+  quedaron en `RESUMEN-15.md`.

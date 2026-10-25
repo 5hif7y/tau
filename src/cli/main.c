@@ -33,15 +33,15 @@ static void print_usage(FILE *out) {
 			"  --help               Print this help and exit\n"
 			"  -p, --print <prompt> Run one prompt and print the assistant text\n"
 			"  --mode <mode>        Output mode: text (default) or json\n"
-			"  --session <path>     JSONL session file to open or create (json mode)\n"
-			"  -c, --continue       Continue most recent session for cwd (json mode)\n"
-			"  --session-id <id>    Open or create an exact session id (json mode)\n"
-			"  --fork <path|id>     Fork a session into a new session (json mode)\n"
-			"  --session-dir <dir>  Session storage directory (json mode)\n"
-			"  --no-session         Keep the session in memory (json mode)\n"
-			"  -t, --tools <list>   Comma-separated tool allowlist (json mode)\n"
-			"  -xt, --exclude-tools <list>  Comma-separated tool denylist (json mode)\n"
-			"  -nt, --no-tools      Disable all built-in tools (json mode)\n"
+			"  --session <path>     JSONL session file to open or create\n"
+			"  -c, --continue       Continue most recent session for cwd\n"
+			"  --session-id <id>    Open or create an exact session id\n"
+			"  --fork <path|id>     Fork a session into a new session\n"
+			"  --session-dir <dir>  Session storage directory\n"
+			"  --no-session         Keep the session in memory\n"
+			"  -t, --tools <list>   Comma-separated tool allowlist\n"
+			"  -xt, --exclude-tools <list>  Comma-separated tool denylist\n"
+			"  -nt, --no-tools      Disable all built-in tools\n"
 			"  --model <model>      provider/id[:thinking] (default: catalog default)\n"
 			"  --system <text>      System prompt\n"
 			"  --max-tokens <n>     Maximum output tokens\n"
@@ -52,41 +52,8 @@ static void print_usage(FILE *out) {
 			"Commands:\n"
 			"  models list          List built-in models\n"
 			"\n"
-			"Milestone M2: AI adapters, provider registry, auth file, and print mode.\n",
+			"Milestone M4: coding tools, sessions, tool filtering, and text/json modes.\n",
 			TAU_VERSION);
-}
-
-typedef struct {
-	bool failed;
-	bool wrote;
-	char last;
-	tau_ai_stop_reason stop;
-} print_output;
-
-static void print_event(const tau_ai_event *event, void *ctx) {
-	print_output *out = (print_output *)ctx;
-
-	if (event->type == TAU_AI_EVENT_TEXT_DELTA && event->delta != NULL &&
-		event->delta_len != 0) {
-		if (fwrite(event->delta, 1, event->delta_len, stdout) != event->delta_len) {
-			out->failed = true;
-			return;
-		}
-		out->wrote = true;
-		out->last = event->delta[event->delta_len - 1];
-	} else if (event->type == TAU_AI_EVENT_ERROR) {
-		out->failed = true;
-		if (event->error != NULL && event->error->message[0] != '\0') {
-			fprintf(stderr, "tau: %s\n", event->error->message);
-		} else if (event->message != NULL && event->message->error_message != NULL) {
-			fprintf(stderr, "tau: %s\n", event->message->error_message);
-		}
-	} else if (event->type == TAU_AI_EVENT_DONE) {
-		out->stop = event->reason;
-		if (event->reason == TAU_AI_STOP_ERROR || event->reason == TAU_AI_STOP_ABORTED) {
-			out->failed = true;
-		}
-	}
 }
 
 static int parse_u32(const char *text, uint32_t *out) {
@@ -104,197 +71,6 @@ static int parse_u32(const char *text, uint32_t *out) {
 	}
 	*out = (uint32_t)value;
 	return 1;
-}
-
-static int cmd_print(int argc, char **argv) {
-	const char *prompt = NULL;
-	const char *model_text = NULL;
-	const char *system_prompt = NULL;
-	const char *api_key_opt = NULL;
-	const char *base_url = NULL;
-	const char *faux_text = NULL;
-	const tau_ai_model *model_info;
-	tau_ai_model_spec spec;
-	tau_ai_auth auth;
-	tau_ai_message user;
-	tau_ai_faux faux;
-	tau_ai_provider faux_provider;
-	const tau_ai_provider *provider = NULL;
-	tau_ai_request request;
-	print_output out;
-	tau_err err;
-	char default_model[256];
-	const char *api;
-	const char *api_key = NULL;
-	uint32_t max_tokens = 0;
-	bool use_faux = false;
-	bool user_ready = false;
-	bool faux_ready = false;
-	int exit_code = 1;
-	int i;
-	int rc;
-
-	memset(&out, 0, sizeof(out));
-	tau_ai_auth_init(&auth);
-	tau_err_clear(&err);
-	for (i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--print") == 0) {
-			continue;
-		}
-		if (strcmp(argv[i], "--mode") == 0 && i + 1 < argc) {
-			i++;
-			continue;
-		}
-		if (strcmp(argv[i], "--model") == 0 && i + 1 < argc) {
-			model_text = argv[++i];
-			continue;
-		}
-		if (strcmp(argv[i], "--system") == 0 && i + 1 < argc) {
-			system_prompt = argv[++i];
-			continue;
-		}
-		if (strcmp(argv[i], "--api-key") == 0 && i + 1 < argc) {
-			api_key_opt = argv[++i];
-			continue;
-		}
-		if (strcmp(argv[i], "--base-url") == 0 && i + 1 < argc) {
-			base_url = argv[++i];
-			continue;
-		}
-		if (strcmp(argv[i], "--faux-text") == 0 && i + 1 < argc) {
-			faux_text = argv[++i];
-			continue;
-		}
-		if (strcmp(argv[i], "--max-tokens") == 0 && i + 1 < argc) {
-			if (!parse_u32(argv[++i], &max_tokens)) {
-				fprintf(stderr, "tau: invalid --max-tokens\n");
-				return 2;
-			}
-			continue;
-		}
-		if (argv[i][0] == '-') {
-			fprintf(stderr, "tau: unknown option '%s'\n", argv[i]);
-			return 2;
-		}
-		if (prompt != NULL) {
-			fprintf(stderr, "tau: only one prompt is supported\n");
-			return 2;
-		}
-		prompt = argv[i];
-	}
-	if (prompt == NULL) {
-		fprintf(stderr, "tau: --print requires a prompt\n");
-		return 2;
-	}
-	if (model_text == NULL) {
-		model_info = tau_ai_catalog_default();
-		if (snprintf(default_model, sizeof(default_model), "%s/%s", model_info->provider,
-					 model_info->id) >= (int)sizeof(default_model)) {
-			fprintf(stderr, "tau: default model identifier is too long\n");
-			return 2;
-		}
-		model_text = default_model;
-	}
-	if (tau_ai_model_parse(model_text, &spec, &err) != TAU_OK) {
-		fprintf(stderr, "tau: %s\n", err.message);
-		return 2;
-	}
-	model_info = tau_ai_catalog_find(spec.provider, spec.id);
-	if (strcmp(spec.provider, "faux") == 0) {
-		api = "faux";
-		use_faux = true;
-	} else if (model_info != NULL) {
-		api = model_info->api;
-		if (base_url == NULL) {
-			base_url = model_info->base_url;
-		}
-	} else if (strcmp(spec.provider, "anthropic") == 0) {
-		api = "anthropic-messages";
-	} else if (strcmp(spec.provider, "openai") == 0) {
-		api = "openai-completions";
-	} else {
-		fprintf(stderr, "tau: unknown provider '%s'\n", spec.provider);
-		return 2;
-	}
-	if (!use_faux) {
-		rc = tau_ai_auth_resolve_default(&auth, spec.provider, api_key_opt, &err);
-		if (rc != TAU_OK) {
-			fprintf(stderr, "tau: %s\n", err.message);
-			exit_code = 1;
-			goto cleanup;
-		}
-		api_key = auth.api_key;
-		provider = tau_ai_provider_find(api);
-		if (provider == NULL) {
-			fprintf(stderr, "tau: provider API '%s' is not implemented\n", api);
-			exit_code = 2;
-			goto cleanup;
-		}
-	} else {
-		tau_ai_faux_init(&faux);
-		faux_ready = true;
-		rc = tau_ai_faux_set_text(&faux, faux_text != NULL ? faux_text : "faux response",
-								  strlen(faux_text != NULL ? faux_text : "faux response"), &err);
-		if (rc != TAU_OK) {
-			fprintf(stderr, "tau: %s\n", err.message);
-			goto cleanup;
-		}
-		faux_provider = tau_ai_provider_faux(&faux);
-		provider = &faux_provider;
-	}
-	tau_ai_message_init(&user, TAU_AI_ROLE_USER, 0);
-	user_ready = true;
-	{
-		tau_ai_content *content = tau_ai_message_add(&user, TAU_AI_CONTENT_TEXT, &err);
-		if (content == NULL ||
-			tau_ai_content_set_text(content, prompt, strlen(prompt), &err) != TAU_OK) {
-			fprintf(stderr, "tau: %s\n", err.message);
-			goto cleanup;
-		}
-	}
-	memset(&request, 0, sizeof(request));
-	request.provider = spec.provider;
-	request.model = spec.id;
-	request.messages = &user;
-	request.message_len = 1;
-	request.system_prompt = system_prompt;
-	request.api_key = api_key;
-	request.max_tokens = max_tokens;
-	request.thinking_level = spec.has_thinking ? spec.thinking : NULL;
-	rc = tau_ai_provider_stream(provider, &request, base_url, print_event, &out, &err);
-	if (rc != TAU_OK) {
-		if (!out.failed) {
-			fprintf(stderr, "tau: %s\n", err.message);
-		}
-		exit_code = 1;
-		goto cleanup;
-	}
-	if (out.failed) {
-		exit_code = 1;
-		goto cleanup;
-	}
-	if (out.wrote && out.last != '\n') {
-		putchar('\n');
-	}
-	if (out.stop == TAU_AI_STOP_PENDING) {
-		fprintf(stderr, "tau: provider stream ended without a done event\n");
-		exit_code = 1;
-	} else if (out.stop == TAU_AI_STOP_LENGTH) {
-		fprintf(stderr, "tau: response stopped at max tokens\n");
-		exit_code = 1;
-	} else {
-		exit_code = 0;
-	}
-
-cleanup:
-	if (user_ready) {
-		tau_ai_message_free(&user);
-	}
-	if (faux_ready) {
-		tau_ai_faux_free(&faux);
-	}
-	tau_ai_auth_free(&auth);
-	return exit_code;
 }
 
 typedef struct {
@@ -334,6 +110,51 @@ static void json_event_cb(const tau_agent_event *event, void *ctx) {
 		}
 	}
 	tau_str_free(&json);
+}
+
+typedef struct {
+	tau_session *session;
+	bool failed;
+	bool wrote;
+	char last;
+} text_event_output;
+
+static void text_event_cb(const tau_agent_event *event, void *ctx) {
+	text_event_output *out = (text_event_output *)ctx;
+	tau_err err;
+	int rc;
+
+	if (out->failed || event == NULL) {
+		return;
+	}
+	if (event->type == TAU_AGENT_EVENT_MESSAGE_UPDATE && event->ai_event != NULL) {
+		const tau_ai_event *ai = event->ai_event;
+
+		if (ai->type == TAU_AI_EVENT_TEXT_DELTA && ai->delta != NULL && ai->delta_len != 0) {
+			if (fwrite(ai->delta, 1, ai->delta_len, stdout) != ai->delta_len) {
+				out->failed = true;
+				return;
+			}
+			out->wrote = true;
+			out->last = ai->delta[ai->delta_len - 1];
+		}
+		return;
+	}
+	if (event->type == TAU_AGENT_EVENT_MESSAGE_END && event->message != NULL) {
+		if (event->message->role == TAU_AI_ROLE_ASSISTANT &&
+			(event->message->stop_reason == TAU_AI_STOP_ERROR ||
+			 event->message->stop_reason == TAU_AI_STOP_ABORTED) &&
+			event->message->error_message != NULL &&
+			event->message->error_message[0] != '\0') {
+			fprintf(stderr, "tau: %s\n", event->message->error_message);
+		}
+		tau_err_clear(&err);
+		rc = tau_session_append_message(out->session, event->message, NULL, &err);
+		if (rc != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			out->failed = true;
+		}
+	}
 }
 
 static int prepare_session_dir(const char *cwd, const char *override, tau_str *out,
@@ -409,7 +230,7 @@ static int resolve_fork_source(const char *arg, const char *dir, tau_str *out, t
 	return TAU_OK;
 }
 
-static int cmd_json(int argc, char **argv) {
+static int cmd_agent(int argc, char **argv, bool json) {
 	const char *prompt = NULL;
 	const char *model_text = NULL;
 	const char *system_prompt = NULL;
@@ -440,6 +261,7 @@ static int cmd_json(int argc, char **argv) {
 	tau_str source_path;
 	tau_str target_path;
 	json_event_output out;
+	text_event_output text_out;
 	tau_err err;
 	char default_model[256];
 	const char *api;
@@ -455,6 +277,7 @@ static int cmd_json(int argc, char **argv) {
 	int rc;
 
 	memset(&out, 0, sizeof(out));
+	memset(&text_out, 0, sizeof(text_out));
 	tau_str_init(&cwd);
 	tau_str_init(&header);
 	tau_str_init(&session_dir);
@@ -547,7 +370,11 @@ static int cmd_json(int argc, char **argv) {
 		prompt = argv[i];
 	}
 	if (prompt == NULL) {
-		fprintf(stderr, "tau: --mode json requires a prompt\n");
+		if (json) {
+			fprintf(stderr, "tau: --mode json requires a prompt\n");
+		} else {
+			fprintf(stderr, "tau: --print requires a prompt\n");
+		}
 		return 2;
 	}
 	if (no_session && (session_path != NULL || session_dir_opt != NULL ||
@@ -692,16 +519,19 @@ static int cmd_json(int argc, char **argv) {
 		goto cleanup;
 	}
 	out.session = session;
-	rc = tau_session_header_json(session, &header, &err);
-	if (rc != TAU_OK ||
-		fwrite(header.data, 1, header.len, stdout) != header.len ||
-		fputc('\n', stdout) == EOF) {
-		if (rc != TAU_OK) {
-			fprintf(stderr, "tau: %s\n", err.message);
+	text_out.session = session;
+	if (json) {
+		rc = tau_session_header_json(session, &header, &err);
+		if (rc != TAU_OK ||
+			fwrite(header.data, 1, header.len, stdout) != header.len ||
+			fputc('\n', stdout) == EOF) {
+			if (rc != TAU_OK) {
+				fprintf(stderr, "tau: %s\n", err.message);
+			}
+			goto cleanup;
 		}
-		goto cleanup;
+		(void)fflush(stdout);
 	}
-	(void)fflush(stdout);
 
 	rc = tau_coding_tools_set_cwd(&tools, cwd.data, &err);
 	if (rc == TAU_OK) {
@@ -726,8 +556,13 @@ static int cmd_json(int argc, char **argv) {
 	config.tool_mode = TAU_AGENT_TOOL_PARALLEL;
 	config.max_tokens = max_tokens;
 	config.thinking_level = spec.has_thinking ? spec.thinking : NULL;
-	config.on_event = json_event_cb;
-	config.event_ctx = &out;
+	if (json) {
+		config.on_event = json_event_cb;
+		config.event_ctx = &out;
+	} else {
+		config.on_event = text_event_cb;
+		config.event_ctx = &text_out;
+	}
 	agent = tau_agent_new(&config, &err);
 	if (agent == NULL) {
 		fprintf(stderr, "tau: %s\n", err.message);
@@ -749,13 +584,16 @@ static int cmd_json(int argc, char **argv) {
 	}
 	rc = tau_agent_prompt(agent, prompt, &err);
 	if (rc != TAU_OK) {
-		if (!out.failed) {
+		if (!(json ? out.failed : text_out.failed)) {
 			fprintf(stderr, "tau: %s\n", err.message);
 		}
 		goto cleanup;
 	}
-	if (out.failed) {
+	if (json ? out.failed : text_out.failed) {
 		goto cleanup;
+	}
+	if (!json && text_out.wrote && text_out.last != '\n') {
+		putchar('\n');
 	}
 	{
 		const tau_ai_message *last = NULL;
@@ -841,7 +679,7 @@ int main(int argc, char **argv) {
 		}
 	}
 	if (strcmp(mode, "json") == 0) {
-		return cmd_json(argc, argv);
+		return cmd_agent(argc, argv, true);
 	}
 	if (strcmp(mode, "rpc") == 0) {
 		fprintf(stderr, "tau: rpc mode is not implemented yet\n");
@@ -849,7 +687,7 @@ int main(int argc, char **argv) {
 	}
 	for (i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--print") == 0) {
-			return cmd_print(argc, argv);
+			return cmd_agent(argc, argv, false);
 		}
 	}
 	print_usage(stderr);
