@@ -153,7 +153,7 @@ static int make_error_message(tau_agent *agent, const char *text, tau_ai_stop_re
 	const char *provider = agent->config.provider != NULL ? agent->config.provider->api : "agent";
 	int rc;
 
-	tau_ai_message_init(out, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_now_ms());
+	tau_ai_message_init(out, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_wall_ms());
 	rc = tau_ai_message_set_meta(out, provider, agent->config.model, err);
 	if (rc != TAU_OK) {
 		tau_ai_message_free(out);
@@ -534,7 +534,7 @@ static int make_tool_result_message(tau_agent *agent, const tau_agent_tool_call 
 	size_t i;
 	int rc;
 
-	tau_ai_message_init(out, TAU_AI_ROLE_TOOL_RESULT, (int64_t)tau_now_ms());
+	tau_ai_message_init(out, TAU_AI_ROLE_TOOL_RESULT, (int64_t)tau_wall_ms());
 	content = tau_ai_message_add(out, TAU_AI_CONTENT_TOOL_RESULT, err);
 	if (content == NULL) {
 		tau_ai_message_free(out);

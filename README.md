@@ -4,7 +4,8 @@ Port of [pi](https://github.com/earendil-works/pi) to C99.
 
 Status: M2 and M3 complete. M4 (coding core) is in progress: all seven built-in
 coding tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, and `bash`) are
-implemented. The I/O runtime (reactor, streams, HTTP, SSE), core
+implemented, along with the JSONL v3 session core and `--mode json`. The I/O
+runtime (reactor, streams, HTTP, SSE), core
 crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
 deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
@@ -24,8 +25,10 @@ plain text and retained `details_json`. Abort
 is cooperative: when called from an agent event callback, the streaming
 providers stop at the next SSE event, emit a canceled error, and skip retries.
 M3 is closed with one accepted divergence: synchronous C tool callbacks do not
-overlap, although parallel scheduling and event order match `pi`. M4 adds
-`--mode json`, sessions, and the remaining coding tools; RPC remains in M5.
+overlap, although parallel scheduling and event order match `pi`. M4 now has
+the seven coding tools, JSONL v3 session loading/appending/saving, message and
+event serialization, and `--mode json`; branches/fork/clone, migration v1/v2,
+compaction, settings, and `AGENTS.md` handling remain. RPC remains in M5.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -35,7 +38,7 @@ embedded C API. The interactive TUI is deferred.
 - Work summaries: [RESUMEN-1.md](RESUMEN-1.md), [RESUMEN-2.md](RESUMEN-2.md),
   [RESUMEN-3.md](RESUMEN-3.md), [RESUMEN-4.md](RESUMEN-4.md),
   [RESUMEN-5.md](RESUMEN-5.md), [RESUMEN-6.md](RESUMEN-6.md),
-  [RESUMEN-7.md](RESUMEN-7.md)
+  [RESUMEN-7.md](RESUMEN-7.md), [RESUMEN-8.md](RESUMEN-8.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3, RPC/JSON event protocol, CLI behavior
 
@@ -69,12 +72,16 @@ Requirements:
 ./build/tau models list
 ./build/tau --print "hello" --model faux/faux
 ./build/tau --print "hello" --model anthropic/claude-sonnet-4-5
+./build/tau --mode json --no-session --model faux/faux "hello"
+./build/tau --mode json --session /tmp/session.jsonl --model faux/faux "hello"
 ```
 
 `--print` accepts `--model provider/id[:thinking]`, `--system`, `--max-tokens`,
-`--api-key`, and `--base-url`. API-key precedence is explicit `--api-key`,
-then `~/.pi/agent/auth.json`, then the provider environment variable.
-`--faux-text` overrides the deterministic faux response in tests.
+`--api-key`, and `--base-url`. `--mode json` accepts the same model/auth flags
+plus `--session <path>` and `--no-session`; it emits a JSONL session header
+followed by agent events. API-key precedence is explicit `--api-key`, then
+`~/.pi/agent/auth.json`, then the provider environment variable. `--faux-text`
+overrides the deterministic faux response in tests.
 
 ## Layout
 
@@ -95,10 +102,12 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
   and CRLF preservation), `ls` (sorted entries, limits), `find` (glob
   patterns, recursive walk, `.git`/`node_modules` skipping), `grep` (POSIX
   regex/literal search, context lines, glob filters, limits), and `bash`
-  (combined output, timeout, tail truncation).
+  (combined output, timeout, tail truncation). Also JSONL v3 sessions and
+  agent-event JSON serialization.
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries/execution, and random bytes.
-- `src/cli/` — CLI entry point, `tau models list`, and `tau --print`.
+- `src/cli/` — CLI entry point, `tau models list`, `tau --print`, and
+  `tau --mode json`.
 - `test/` — CTest suites, shared assertions, the local HTTP test server, and
   ported SSE fixtures with provenance.
 - `third_party/` — pinned `yyjson` and `utf8proc`.
@@ -106,7 +115,7 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
 
 ## Current verification
 
-37 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
-Clang ASan/UBSan+LSan. `test_agent` runs 373 checks and `test_coding_tools`
-runs 217 checks. Tests use only local `127.0.0.1` servers and never contact
-external networks.
+44 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+Clang ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
+217 checks, `test_session` runs 147 checks, and `test_events` runs 36 checks.
+Tests use only local `127.0.0.1` servers and never contact external networks.

@@ -1,12 +1,13 @@
 # PLAN-1 - Plan de acción inmediato
 
-Fecha: 2026-10-23
+Fecha: 2026-10-25
 Estado: M2 y M3 completados. M4 (coding core) en progreso: las siete tools
-integradas (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`) están
-implementadas. M3 (agent core) queda cerrado con una divergencia consciente:
-los callbacks C de tools son síncronos y no se solapan, aunque el scheduling
-paralelo y el orden de eventos siguen a `pi`. Este documento es el plan
-operativo para retomar el trabajo después de una compactación de contexto.
+integradas (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el núcleo
+de sesiones JSONL v3 y `--mode json` están implementados. M3 (agent core) queda
+cerrado con una divergencia consciente: los callbacks C de tools son síncronos
+y no se solapan, aunque el scheduling paralelo y el orden de eventos siguen a
+`pi`. Este documento es el plan operativo para retomar el trabajo después de
+una compactación de contexto.
 
 Documentos relacionados:
 
@@ -20,6 +21,7 @@ Documentos relacionados:
 - `RESUMEN-5.md`: primera pasada de M3 (agent core).
 - `RESUMEN-6.md`: cancelación en vuelo, transforms y tool results estructurados.
 - `RESUMEN-7.md`: cierre de M3 y límite de concurrencia.
+- `RESUMEN-8.md`: sesiones JSONL v3, eventos JSON y `--mode json`.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -78,9 +80,17 @@ proveedores.
   (entradas ordenadas y límites), `find` (globs, recorrido recursivo, omite
   `.git`/`node_modules`), `grep` (regex POSIX/literal, contexto, filtros glob,
   límites) y `bash` (stdout/stderr combinados, timeout y truncado por cola).
-- `src/cli/main.c`: `--version`, `--help`, `models list` y `--print`.
+- `src/coding/session.[ch]`: sesiones JSONL v3 append-only con header,
+  `id`/`parentId`, mensajes, `model_change`, `thinking_level_change` y `usage`;
+  carga, escritura, flush y round-trip de mensajes.
+- `src/coding/events.[ch]`: serialización JSON de eventos de agente, mensajes,
+  streaming y tool execution.
+- `src/cli/main.c`: `--version`, `--help`, `models list`, `--print` y
+  `--mode json` con `--session`/`--no-session`.
+- Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
+  reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 37 tests CTest (30 unitarios + 7 CLI), verdes en Debug/Release GCC,
+- 44 tests CTest (32 unitarios + 12 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
@@ -93,8 +103,9 @@ proveedores.
 
 ### No implementado (M4+)
 
-- `--mode json` (M4; requiere eventos de sesión/agente).
-- Sesiones, RPC.
+- Migración de sesiones v1/v2, branches/fork/clone y compactación.
+- Directorio automático de sesiones y settings/`AGENTS.md`/skills.
+- RPC y API C estable.
 - TUI.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
@@ -311,8 +322,10 @@ Criterios de cierre (cumplidos):
 
 ### M4 - Coding core
 
-Progreso: las siete tools integradas están implementadas y testeadas. Siguiente:
-sesiones JSONL v3 y `--mode json`.
+Progreso: las siete tools integradas, el núcleo de sesiones JSONL v3 y
+`--mode json` están implementados y testeados. Siguiente: migración v1/v2,
+branches/fork/clone, compactación, directorio automático de sesiones y
+settings/`AGENTS.md`.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
 - System prompt, AGENTS/CLAUDE, skills, prompt templates, settings, trust.
@@ -385,4 +398,6 @@ sesiones JSONL v3 y `--mode json`.
 23. [x] Iniciar M4: `--mode json`, sesiones y coding tools.
 24. [x] Implementar las siete tools integradas con tests y cuatro
     configuraciones.
-25. [ ] Implementar sesiones JSONL v3 y `--mode json`.
+25. [x] Implementar el núcleo de sesiones JSONL v3 y `--mode json`.
+26. [ ] Implementar migración v1/v2, branches/fork/clone y compactación.
+27. [ ] Implementar directorio automático de sesiones y settings/`AGENTS.md`.

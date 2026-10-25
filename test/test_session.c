@@ -1,0 +1,342 @@
+#include "ai/types.h"
+#include "coding/session.h"
+#include "core/buf.h"
+#include "core/str.h"
+#include "platform/fs.h"
+#include "platform/path.h"
+#include "test.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static bool file_contains(const char *path, const char *needle) {
+	tau_buf buf;
+	tau_err err;
+	bool found = false;
+
+	tau_buf_init(&buf);
+	if (tau_fs_read_file(path, &buf, &err) == TAU_OK) {
+		char *text = (char *)malloc(buf.len + 1);
+
+		if (text != NULL) {
+			memcpy(text, buf.data, buf.len);
+			text[buf.len] = '\0';
+			found = strstr(text, needle) != NULL;
+			free(text);
+		}
+	}
+	tau_buf_free(&buf);
+	return found;
+}
+
+static void test_header_and_message_roundtrip(void) {
+	tau_str dir;
+	tau_str path;
+	tau_session *session = NULL;
+	tau_session *loaded = NULL;
+	tau_session_entry_view view;
+	tau_ai_message user;
+	tau_ai_message assistant;
+	tau_ai_message empty;
+	tau_ai_content *content;
+	tau_err err;
+	char *user_id = NULL;
+	char *assistant_id = NULL;
+	char *model_id = NULL;
+	char *thinking_id = NULL;
+
+	tau_str_init(&dir);
+	tau_str_init(&path);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&path, dir.data, "session.jsonl", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_new(dir.data, path.data, &session, &err), TAU_OK);
+	TAU_CHECK(session != NULL);
+	TAU_CHECK(tau_session_id(session) != NULL);
+	TAU_CHECK_STR_EQ(tau_session_path(session), path.data);
+	TAU_CHECK_STR_EQ(tau_session_cwd(session), dir.data);
+	TAU_CHECK(tau_session_leaf_id(session) == NULL);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 0);
+
+	{
+		tau_str header;
+
+		tau_str_init(&header);
+		TAU_CHECK_INT_EQ(tau_session_header_json(session, &header, &err), TAU_OK);
+		TAU_CHECK(strstr(header.data, "\"type\":\"session\"") != NULL);
+		TAU_CHECK(strstr(header.data, "\"version\":3") != NULL);
+		TAU_CHECK(strstr(header.data, tau_session_id(session)) != NULL);
+		tau_str_free(&header);
+	}
+
+	tau_ai_message_init(&user, TAU_AI_ROLE_USER, 1234);
+	content = tau_ai_message_add(&user, TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, "hello", 5, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &user, &user_id, &err), TAU_OK);
+	TAU_CHECK(user_id != NULL);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 1);
+	TAU_CHECK_STR_EQ(tau_session_leaf_id(session), user_id);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(session, 0, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.type, "message");
+	TAU_CHECK_STR_EQ(view.id, user_id);
+	TAU_CHECK(view.parent_id == NULL);
+	TAU_CHECK(view.message != NULL);
+	TAU_CHECK_INT_EQ(view.message->role, TAU_AI_ROLE_USER);
+	TAU_CHECK_INT_EQ(view.message->content_len, 1);
+	TAU_CHECK_STR_EQ(view.message->content[0].text, "hello");
+	TAU_CHECK(tau_fs_exists(path.data));
+	TAU_CHECK(file_contains(path.data, "\"role\":\"user\""));
+	TAU_CHECK(file_contains(path.data, "\"hello\""));
+
+	tau_ai_message_init(&assistant, TAU_AI_ROLE_ASSISTANT, 2000);
+	content = tau_ai_message_add(&assistant, TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, "hi", 2, &err), TAU_OK);
+	content = tau_ai_message_add(&assistant, TAU_AI_CONTENT_THINKING, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_thinking(content, "why", 3, "sig", &err), TAU_OK);
+	content = tau_ai_message_add(&assistant, TAU_AI_CONTENT_TOOL_CALL, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_call(content, "call1", "read",
+												  "{\"path\":\"a.txt\"}", &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_ai_message_set_meta(&assistant, "faux", "faux", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_ai_message_set_response_id(&assistant, "resp1", &err), TAU_OK);
+	assistant.stop_reason = TAU_AI_STOP_TOOL_USE;
+	assistant.usage.input = 10;
+	assistant.usage.output = 5;
+	assistant.usage.cache_read = 2;
+	assistant.usage.cache_write = 3;
+	assistant.usage.cost_input = 0.1;
+	assistant.usage.cost_output = 0.2;
+	assistant.usage.cost_total = 0.3;
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &assistant, &assistant_id, &err),
+					 TAU_OK);
+	TAU_CHECK(assistant_id != NULL);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 2);
+	TAU_CHECK_STR_EQ(tau_session_leaf_id(session), assistant_id);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(session, 1, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.parent_id, user_id);
+	TAU_CHECK_INT_EQ(view.message->content_len, 3);
+	TAU_CHECK_INT_EQ(view.message->content[0].type, TAU_AI_CONTENT_TEXT);
+	TAU_CHECK_INT_EQ(view.message->content[1].type, TAU_AI_CONTENT_THINKING);
+	TAU_CHECK_STR_EQ(view.message->content[1].signature, "sig");
+	TAU_CHECK_INT_EQ(view.message->content[2].type, TAU_AI_CONTENT_TOOL_CALL);
+	TAU_CHECK_STR_EQ(view.message->content[2].tool_name, "read");
+	TAU_CHECK_STR_EQ(view.message->content[2].arguments_json, "{\"path\":\"a.txt\"}");
+
+	TAU_CHECK_INT_EQ(tau_session_append_model_change(session, "faux", "faux", &model_id, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_append_thinking_level_change(session, "high", &thinking_id,
+															 &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 4);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(session, 2, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.type, "model_change");
+	TAU_CHECK_STR_EQ(view.parent_id, assistant_id);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(session, 3, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.type, "thinking_level_change");
+	TAU_CHECK_STR_EQ(view.parent_id, model_id);
+	TAU_CHECK_STR_EQ(tau_session_leaf_id(session), thinking_id);
+
+	TAU_CHECK_INT_EQ(tau_session_write(session, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_OK);
+	TAU_CHECK(loaded != NULL);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(loaded), 4);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 0, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.id, user_id);
+	TAU_CHECK_STR_EQ(view.message->content[0].text, "hello");
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 1, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.id, assistant_id);
+	TAU_CHECK_STR_EQ(view.parent_id, user_id);
+	TAU_CHECK_INT_EQ(view.message->content_len, 3);
+	TAU_CHECK_INT_EQ(view.message->stop_reason, TAU_AI_STOP_TOOL_USE);
+	TAU_CHECK_STR_EQ(view.message->provider, "faux");
+	TAU_CHECK_STR_EQ(view.message->model, "faux");
+	TAU_CHECK_STR_EQ(view.message->response_id, "resp1");
+	TAU_CHECK_INT_EQ(view.message->usage.input, 10);
+	TAU_CHECK_INT_EQ(view.message->usage.output, 5);
+	TAU_CHECK_INT_EQ(view.message->usage.cache_read, 2);
+	TAU_CHECK_INT_EQ(view.message->usage.cache_write, 3);
+	TAU_CHECK_STR_EQ(view.message->content[2].arguments_json, "{\"path\":\"a.txt\"}");
+
+	tau_ai_message_init(&empty, TAU_AI_ROLE_ASSISTANT, 0);
+	tau_ai_message_free(&empty);
+	tau_ai_message_free(&assistant);
+	tau_ai_message_free(&user);
+	tau_session_free(loaded);
+	tau_session_free(session);
+	free(thinking_id);
+	free(model_id);
+	free(assistant_id);
+	free(user_id);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&path);
+	tau_str_free(&dir);
+}
+
+static void test_tool_result_roundtrip(void) {
+	tau_str dir;
+	tau_str path;
+	tau_session *session = NULL;
+	tau_session *loaded = NULL;
+	tau_session_entry_view view;
+	tau_ai_message message;
+	tau_ai_content *content;
+	tau_err err;
+	unsigned char image[] = {1, 2, 3, 4};
+
+	tau_str_init(&dir);
+	tau_str_init(&path);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&path, dir.data, "tool.jsonl", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_new(dir.data, path.data, &session, &err), TAU_OK);
+
+	tau_ai_message_init(&message, TAU_AI_ROLE_TOOL_RESULT, 3000);
+	content = tau_ai_message_add(&message, TAU_AI_CONTENT_TOOL_RESULT, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_result(content, "call1", "read", "result", 6,
+													false, &err),
+					 TAU_OK);
+	content = tau_ai_content_add_part(content, TAU_AI_CONTENT_IMAGE, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_image(content, "image/png", image, sizeof(image), &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, NULL, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_write(session, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 0, &view), TAU_OK);
+	TAU_CHECK(view.message != NULL);
+	TAU_CHECK_INT_EQ(view.message->role, TAU_AI_ROLE_TOOL_RESULT);
+	TAU_CHECK_INT_EQ(view.message->content_len, 1);
+	TAU_CHECK_INT_EQ(view.message->content[0].type, TAU_AI_CONTENT_TOOL_RESULT);
+	TAU_CHECK_STR_EQ(view.message->content[0].tool_call_id, "call1");
+	TAU_CHECK_STR_EQ(view.message->content[0].tool_name, "read");
+	TAU_CHECK_STR_EQ(view.message->content[0].text, "result");
+	TAU_CHECK_INT_EQ(view.message->content[0].is_error, false);
+	TAU_CHECK_INT_EQ(view.message->content[0].part_len, 1);
+	TAU_CHECK_INT_EQ(view.message->content[0].parts[0].type, TAU_AI_CONTENT_IMAGE);
+	TAU_CHECK_STR_EQ(view.message->content[0].parts[0].mime_type, "image/png");
+	TAU_CHECK_INT_EQ(view.message->content[0].parts[0].data_len, sizeof(image));
+	TAU_CHECK_MEM_EQ(view.message->content[0].parts[0].data, image, sizeof(image));
+
+	tau_ai_message_free(&message);
+	tau_session_free(loaded);
+	tau_session_free(session);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&path);
+	tau_str_free(&dir);
+}
+
+static void test_malformed_input(void) {
+	tau_str dir;
+	tau_str path;
+	tau_str bad;
+	tau_session *session = NULL;
+	tau_session *loaded = NULL;
+	tau_session_entry_view view;
+	tau_ai_message message;
+	tau_ai_content *content;
+	tau_err err;
+	const char *no_header = "{\"type\":\"message\"}\n";
+	const char *v2_header = "{\"type\":\"session\",\"version\":2,\"id\":\"s\","
+						 "\"timestamp\":\"2026-01-01T00:00:00.000Z\","
+						 "\"cwd\":\"/tmp\"}\n";
+
+	tau_str_init(&dir);
+	tau_str_init(&path);
+	tau_str_init(&bad);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&path, dir.data, "bad.jsonl", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_write_file(path.data, no_header, strlen(no_header), &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_ERR_PARSE);
+	TAU_CHECK(loaded == NULL);
+
+	TAU_CHECK_INT_EQ(tau_fs_write_file(path.data, v2_header, strlen(v2_header), &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_ERR_UNSUPPORTED);
+	TAU_CHECK(loaded == NULL);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+
+	TAU_CHECK_INT_EQ(tau_session_new(dir.data, path.data, &session, &err), TAU_OK);
+	tau_ai_message_init(&message, TAU_AI_ROLE_USER, 1);
+	content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, "kept", 4, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, NULL, &err), TAU_OK);
+	tau_session_free(session);
+	TAU_CHECK_INT_EQ(tau_fs_append_file(path.data, "not json\n", 9, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(loaded), 1);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 0, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.message->content[0].text, "kept");
+	tau_session_free(loaded);
+	tau_ai_message_free(&message);
+
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&bad);
+	tau_str_free(&path);
+	tau_str_free(&dir);
+}
+
+static void test_persist_failure_is_safe(void) {
+	tau_str dir;
+	tau_str path;
+	tau_session *session = NULL;
+	tau_ai_message message;
+	tau_ai_content *content;
+	tau_err err;
+
+	tau_str_init(&dir);
+	tau_str_init(&path);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&path, dir.data, "existing.jsonl", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_write_file(path.data, "occupied\n", 9, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_new(dir.data, path.data, &session, &err), TAU_OK);
+	tau_ai_message_init(&message, TAU_AI_ROLE_USER, 1);
+	content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, "x", 1, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, NULL, &err), TAU_ERR_IO);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 1);
+	tau_session_free(session);
+	tau_ai_message_free(&message);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&path);
+	tau_str_free(&dir);
+}
+
+static void test_in_memory(void) {
+	tau_session *session = NULL;
+	tau_ai_message message;
+	tau_ai_content *content;
+	tau_err err;
+
+	TAU_CHECK_INT_EQ(tau_session_new("/tmp", NULL, &session, &err), TAU_OK);
+	TAU_CHECK(tau_session_path(session) == NULL);
+	tau_ai_message_init(&message, TAU_AI_ROLE_USER, 1);
+	content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(content != NULL);
+	TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, "memory", 6, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, NULL, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 1);
+	TAU_CHECK_INT_EQ(tau_session_flush(session, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_write(session, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	tau_session_free(session);
+}
+
+int main(void) {
+	test_header_and_message_roundtrip();
+	test_tool_result_roundtrip();
+	test_malformed_input();
+	test_persist_failure_is_safe();
+	test_in_memory();
+	TAU_TEST_REPORT("test_session");
+}

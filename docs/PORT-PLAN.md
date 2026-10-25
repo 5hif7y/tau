@@ -1,15 +1,17 @@
 # Plan de port: pi (TypeScript) a tau (C99)
 
-Fecha: 2026-10-23
+Fecha: 2026-10-25
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2 y M3 completados (2026-10-23); M4 (coding core) en progreso con
-`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`. M1 completado,
-adaptadores Anthropic/OpenAI, vtable/registro de proveedores, auth `0600`,
-`--print`, retries/backoff y fixtures de wire listos.
+`read`, `write`, `edit`, `ls`, `find`, `grep`, `bash`, el núcleo de sesiones
+JSONL v3 y `--mode json`. M1 completado, adaptadores Anthropic/OpenAI,
+vtable/registro de proveedores, auth `0600`, `--print`, retries/backoff y
+fixtures de wire listos.
 M3 agrega `Agent`, loop, tools secuenciales/paralelas, colas steering/follow-up,
 hooks y eventos. La única divergencia aceptada es que los callbacks C de tools
-son síncronos y no se solapan. `--mode json` se traslada a M4 porque depende de
-eventos de sesión/agente.
+son síncronos y no se solapan. M4 agrega header/entradas JSONL v3, árbol
+append-only, round-trip de mensajes y eventos JSON; faltan migración v1/v2,
+branches/fork/clone, compactación y settings.
 
 Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
 entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
@@ -575,8 +577,10 @@ abortos. La aceptación se cumple salvo el overlap real, documentado arriba.
 
 ### M4 - Coding core (5-7 semanas)
 
-Estado: en progreso. Las siete tools integradas están implementadas; faltan
-sesiones y `--mode json`.
+Estado: en progreso. Las siete tools integradas, el núcleo de sesiones JSONL v3
+(header, árbol append-only, mensajes y entradas de setup) y `--mode json` están
+implementados; faltan migración v1/v2, branches/fork/clone, compactación,
+directorio automático de sesiones y settings/`AGENTS.md`.
 
 Entregables:
 
@@ -587,8 +591,8 @@ Entregables:
   `find` (hecho), `grep` (hecho), `bash` (hecho), con truncado, límites de
   bytes/líneas y diff unificado.
 - Compactación automática y manual, usage/costos, cache stats básicos.
-- Modos `text`/`print` y `json`.
-- `tau -c`, `--session`, `--session-id`, `--fork`, `--no-session`, `--tools`.
+- Modos `text`/`print` y `json` (`--mode json` hecho, con `--session` y
+  `--no-session`; faltan `-c`, `--session-id`, `--fork`, `--tools`).
 
 Aceptación: sesión completa contra el proveedor `faux`; el JSONL emitido es
 equivalente al de `pi` tras normalizar IDs y timestamps; `pi` puede abrir una

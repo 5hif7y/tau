@@ -1,0 +1,73 @@
+#ifndef TAU_CODING_SESSION_H
+#define TAU_CODING_SESSION_H
+
+#include <stddef.h>
+
+#include "ai/types.h"
+#include "core/err.h"
+#include "core/str.h"
+
+#define TAU_SESSION_VERSION 3
+
+/*
+ * Append-only session tree backed by pi's JSONL v3 format.
+ *
+ * Every entry has an id and a parentId; the session tracks a leaf that new
+ * entries attach to. The header is written once and is not an entry.
+ *
+ * A session created with a NULL path stays in memory. Otherwise the file is
+ * created lazily when the first message is appended (or by tau_session_flush).
+ */
+typedef struct tau_session tau_session;
+
+typedef struct {
+	const char *type;
+	const char *id;
+	const char *parent_id;
+	const char *timestamp;
+	/* Non-NULL only for type == "message". */
+	const tau_ai_message *message;
+} tau_session_entry_view;
+
+int tau_session_new(const char *cwd, const char *path, tau_session **out, tau_err *err);
+int tau_session_open(const char *path, tau_session **out, tau_err *err);
+void tau_session_free(tau_session *session);
+
+const char *tau_session_id(const tau_session *session);
+const char *tau_session_path(const tau_session *session);
+const char *tau_session_cwd(const tau_session *session);
+const char *tau_session_leaf_id(const tau_session *session);
+size_t tau_session_entry_count(const tau_session *session);
+int tau_session_entry_at(const tau_session *session, size_t index,
+						 tau_session_entry_view *out);
+
+/*
+ * Serialize the session header as a single JSON object (without a newline).
+ * The result is the first JSONL line emitted by --mode json.
+ */
+int tau_session_header_json(const tau_session *session, tau_str *out, tau_err *err);
+
+/*
+ * Append entries. out_id is optional; when non-NULL it receives a malloc'd
+ * entry id owned by the caller. Message appends persist the file immediately;
+ * setup entries stay in memory until a message is appended or flush/write runs.
+ */
+int tau_session_append_message(tau_session *session, const tau_ai_message *message,
+							   char **out_id, tau_err *err);
+int tau_session_append_model_change(tau_session *session, const char *provider,
+									const char *model_id, char **out_id, tau_err *err);
+int tau_session_append_thinking_level_change(tau_session *session, const char *level,
+											 char **out_id, tau_err *err);
+int tau_session_append_usage(tau_session *session, const char *kind, const char *provider,
+							 const char *model, const tau_ai_usage *usage, const char *note,
+							 char **out_id, tau_err *err);
+
+/* Write header + all entries, replacing the file if it already exists. */
+int tau_session_write(tau_session *session, tau_err *err);
+/* Write the header and all entries only if the file has not been flushed. */
+int tau_session_flush(tau_session *session, tau_err *err);
+
+/* Serialize one message using pi's Message JSON shape (without a newline). */
+int tau_session_message_to_json(const tau_ai_message *message, tau_str *out, tau_err *err);
+
+#endif

@@ -117,6 +117,76 @@ int tau_fs_write_file_mode(const char *path, const void *data, size_t len, unsig
 	return TAU_OK;
 }
 
+static int write_all(int fd, const void *data, size_t len, const char *path, tau_err *err) {
+	size_t offset = 0;
+
+	while (offset < len) {
+		ssize_t written = write(fd, (const unsigned char *)data + offset, len - offset);
+
+		if (written < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			tau_err_set_errno(err, "fs", path);
+			return TAU_ERR_IO;
+		}
+		if (written == 0) {
+			tau_err_set(err, TAU_ERR_IO, "fs", "short write to %s", path);
+			return TAU_ERR_IO;
+		}
+		offset += (size_t)written;
+	}
+	return TAU_OK;
+}
+
+int tau_fs_write_file_exclusive(const char *path, const void *data, size_t len, unsigned mode,
+								tau_err *err) {
+	int fd;
+	int rc;
+
+	if (path == NULL || (data == NULL && len != 0)) {
+		tau_err_set(err, TAU_ERR_INVALID, "fs", "null path or data");
+		return TAU_ERR_INVALID;
+	}
+	fd = open(path, O_WRONLY | O_CREAT | O_EXCL, (mode_t)(mode & 0777u));
+	if (fd < 0) {
+		tau_err_set_errno(err, "fs", path);
+		return TAU_ERR_IO;
+	}
+	if (fchmod(fd, (mode_t)(mode & 0777u)) != 0) {
+		tau_err_set_errno(err, "fs", path);
+		(void)close(fd);
+		return TAU_ERR_IO;
+	}
+	rc = write_all(fd, data, len, path, err);
+	if (close(fd) != 0 && rc == TAU_OK) {
+		tau_err_set_errno(err, "fs", path);
+		return TAU_ERR_IO;
+	}
+	return rc;
+}
+
+int tau_fs_append_file(const char *path, const void *data, size_t len, tau_err *err) {
+	int fd;
+	int rc;
+
+	if (path == NULL || (data == NULL && len != 0)) {
+		tau_err_set(err, TAU_ERR_INVALID, "fs", "null path or data");
+		return TAU_ERR_INVALID;
+	}
+	fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+	if (fd < 0) {
+		tau_err_set_errno(err, "fs", path);
+		return TAU_ERR_IO;
+	}
+	rc = write_all(fd, data, len, path, err);
+	if (close(fd) != 0 && rc == TAU_OK) {
+		tau_err_set_errno(err, "fs", path);
+		return TAU_ERR_IO;
+	}
+	return rc;
+}
+
 bool tau_fs_exists(const char *path) {
 	struct stat st;
 

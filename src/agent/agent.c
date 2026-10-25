@@ -386,7 +386,7 @@ int tau_agent_prompt(tau_agent *agent, const char *text, tau_err *err) {
 		tau_err_set(err, TAU_ERR_INVALID, "agent", "null agent or prompt");
 		return TAU_ERR_INVALID;
 	}
-	tau_ai_message_init(&message, TAU_AI_ROLE_USER, (int64_t)tau_now_ms());
+	tau_ai_message_init(&message, TAU_AI_ROLE_USER, (int64_t)tau_wall_ms());
 	content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, err);
 	if (content == NULL) {
 		tau_ai_message_free(&message);
@@ -488,6 +488,35 @@ int tau_agent_follow_up(tau_agent *agent, const tau_ai_message *message, tau_err
 		return TAU_ERR_INVALID;
 	}
 	return push_queue(&agent->follow_up, message, err);
+}
+
+int tau_agent_append_messages(tau_agent *agent, const tau_ai_message *messages, size_t count,
+							  tau_err *err) {
+	size_t i;
+
+	if (agent == NULL || (messages == NULL && count != 0)) {
+		tau_err_set(err, TAU_ERR_INVALID, "agent", "null agent or messages");
+		return TAU_ERR_INVALID;
+	}
+	if (agent->streaming) {
+		tau_err_set(err, TAU_ERR_STATE, "agent", "agent is already streaming");
+		return TAU_ERR_STATE;
+	}
+	for (i = 0; i < count; i++) {
+		tau_ai_message copy;
+		tau_ai_message *stored;
+		int rc = tau_ai_message_copy(&copy, &messages[i], err);
+
+		if (rc != TAU_OK) {
+			return rc;
+		}
+		stored = tau_agent__push_message(agent, &copy, err);
+		if (stored == NULL) {
+			tau_ai_message_free(&copy);
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+	}
+	return TAU_OK;
 }
 
 const tau_ai_message *tau_agent_messages(const tau_agent *agent) {

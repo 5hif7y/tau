@@ -1975,6 +1975,37 @@ static void test_finish_turn_end(void) {
 	tau_agent_free(agent);
 }
 
+static void test_append_messages(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_ai_message history[2];
+	tau_err err;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TEXT;
+	script.first_text = "seeded reply";
+	agent = make_agent(&script, &rec, NULL, 0, &err);
+	TAU_CHECK(agent != NULL);
+	init_message(&history[0], TAU_AI_ROLE_USER, "old question");
+	init_message(&history[1], TAU_AI_ROLE_ASSISTANT, "old answer");
+	TAU_CHECK_INT_EQ(tau_agent_append_messages(agent, history, 2, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 2);
+	TAU_CHECK_INT_EQ(rec.type_count, 0);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "new question", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	TAU_CHECK_INT_EQ(script.request_log_count, 1);
+	TAU_CHECK_INT_EQ(script.request_message_count[0], 3);
+	TAU_CHECK_STR_EQ(script.request_first_text[0], "old question");
+	TAU_CHECK_STR_EQ(script.request_last_text[0], "new question");
+	TAU_CHECK_STR_EQ(tau_agent_messages(agent)[0].content[0].text, "old question");
+	TAU_CHECK_STR_EQ(tau_agent_messages(agent)[3].content[0].text, "seeded reply");
+	tau_ai_message_free(&history[0]);
+	tau_ai_message_free(&history[1]);
+	tau_agent_free(agent);
+}
+
 static void test_tool_result_helpers(void) {
 	static const unsigned char image[] = {0x01, 0x02, 0x03};
 	tau_agent_tool_result result;
@@ -2034,6 +2065,7 @@ int main(void) {
 	test_finish_turn_ordering();
 	test_prepare_next_turn_steering();
 	test_finish_turn_end();
+	test_append_messages();
 	test_tool_result_helpers();
 	TAU_TEST_REPORT("test_agent");
 }

@@ -215,7 +215,7 @@ int tau_ai_faux_stream(tau_ai_faux *faux, const tau_ai_request *request, tau_ai_
 		return TAU_ERR_INVALID;
 	}
 	model = request != NULL && request->model != NULL ? request->model : "faux";
-	tau_ai_message_init(&message, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_now_ms());
+	tau_ai_message_init(&message, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_wall_ms());
 	if (tau_ai_message_set_meta(&message, "faux", model, err) != TAU_OK) {
 		tau_ai_message_free(&message);
 		return err != NULL ? err->code : TAU_ERR_NOMEM;

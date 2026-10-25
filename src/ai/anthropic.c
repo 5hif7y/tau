@@ -1033,7 +1033,7 @@ static int anthropic_attempt(const tau_ai_anthropic_options *options, const char
 	stream.abort_ctx = options->abort_ctx;
 	stream.result = TAU_OK;
 	tau_str_init(&stream.raw_body);
-	tau_ai_message_init(&stream.message, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_now_ms());
+	tau_ai_message_init(&stream.message, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_wall_ms());
 	if (tau_ai_message_set_meta(&stream.message, "anthropic", options->model, err) != TAU_OK) {
 		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
 		goto cleanup;

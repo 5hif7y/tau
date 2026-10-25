@@ -1,0 +1,1670 @@
+#include "coding/session.h"
+
+#include "core/base64.h"
+#include "core/buf.h"
+#include "core/uuid.h"
+#include "platform/fs.h"
+#include "platform/path.h"
+#include "platform/proc.h"
+
+#include "yyjson.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+typedef struct {
+	char *type;
+	char *id;
+	char *parent_id;
+	char *timestamp;
+	char *json;
+	tau_ai_message message;
+	bool has_message;
+} session_entry;
+
+struct tau_session {
+	char *id;
+	char *timestamp;
+	char *cwd;
+	char *parent_session;
+	char *path;
+	int version;
+	session_entry *entries;
+	size_t len;
+	size_t cap;
+	char *leaf_id;
+	bool flushed;
+	size_t written;
+};
+
+static char *dup_cstr(const char *text, tau_err *err) {
+	char *copy;
+	size_t len;
+
+	if (text == NULL) {
+		return NULL;
+	}
+	len = strlen(text);
+	copy = (char *)malloc(len + 1);
+	if (copy == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory copying string");
+		return NULL;
+	}
+	memcpy(copy, text, len + 1);
+	return copy;
+}
+
+static int set_string(char **field, const char *value, tau_err *err) {
+	char *copy = NULL;
+
+	if (value != NULL) {
+		copy = dup_cstr(value, err);
+		if (copy == NULL) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+	}
+	free(*field);
+	*field = copy;
+	return TAU_OK;
+}
+
+static void format_iso(int64_t millis, char out[64]) {
+	time_t seconds = (time_t)(millis / 1000);
+	int ms = (int)(millis % 1000);
+	struct tm tm;
+	char base[32];
+
+	if (ms < 0) {
+		ms += 1000;
+		seconds--;
+	}
+	if (gmtime_r(&seconds, &tm) == NULL ||
+		strftime(base, sizeof(base), "%Y-%m-%dT%H:%M:%S", &tm) == 0) {
+		(void)snprintf(out, 64, "1970-01-01T00:00:00.000Z");
+		return;
+	}
+	(void)snprintf(out, 64, "%s.%03dZ", base, ms);
+}
+
+static void timestamp_now(char out[64]) {
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
+		format_iso((int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000), out);
+	} else {
+		format_iso((int64_t)time(NULL) * 1000, out);
+	}
+}
+
+static int resolve_cwd(const char *cwd, tau_str *out, tau_err *err) {
+	tau_str current;
+	int rc;
+
+	if (cwd != NULL && cwd[0] != '\0') {
+		if (tau_path_is_absolute(cwd)) {
+			return tau_path_normalize(cwd, out, err);
+		}
+		tau_str_init(&current);
+		rc = tau_proc_cwd(&current, err);
+		if (rc == TAU_OK) {
+			rc = tau_path_join(out, current.data, cwd, err);
+		}
+		tau_str_free(&current);
+		return rc;
+	}
+	return tau_proc_cwd(out, err);
+}
+
+static int resolve_path(const char *base, const char *path, tau_str *out, tau_err *err) {
+	if (path == NULL || path[0] == '\0') {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "empty session path");
+		return TAU_ERR_INVALID;
+	}
+	if (tau_path_is_absolute(path)) {
+		return tau_path_normalize(path, out, err);
+	}
+	return tau_path_join(out, base, path, err);
+}
+
+static void entry_free(session_entry *entry) {
+	if (entry == NULL) {
+		return;
+	}
+	free(entry->type);
+	free(entry->id);
+	free(entry->parent_id);
+	free(entry->timestamp);
+	free(entry->json);
+	if (entry->has_message) {
+		tau_ai_message_free(&entry->message);
+	}
+	memset(entry, 0, sizeof(*entry));
+}
+
+static int ensure_capacity(tau_session *session, size_t extra, tau_err *err) {
+	session_entry *next;
+	size_t cap;
+
+	if (extra > SIZE_MAX - session->len) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "too many session entries");
+		return TAU_ERR_NOMEM;
+	}
+	if (session->len + extra <= session->cap) {
+		return TAU_OK;
+	}
+	cap = session->cap == 0 ? 16 : session->cap;
+	while (cap < session->len + extra) {
+		if (cap > SIZE_MAX / 2) {
+			tau_err_set(err, TAU_ERR_NOMEM, "session", "too many session entries");
+			return TAU_ERR_NOMEM;
+		}
+		cap *= 2;
+	}
+	if (cap > SIZE_MAX / sizeof(*next)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "too many session entries");
+		return TAU_ERR_NOMEM;
+	}
+	next = (session_entry *)realloc(session->entries, cap * sizeof(*next));
+	if (next == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory growing session");
+		return TAU_ERR_NOMEM;
+	}
+	memset(next + session->cap, 0, (cap - session->cap) * sizeof(*next));
+	session->entries = next;
+	session->cap = cap;
+	return TAU_OK;
+}
+
+static bool entry_id_exists(const tau_session *session, const char *id) {
+	size_t i;
+
+	for (i = 0; i < session->len; i++) {
+		if (session->entries[i].id != NULL && strcmp(session->entries[i].id, id) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static int generate_id(const tau_session *session, char **out, tau_err *err) {
+	char uuid[37];
+	char *id;
+	int attempt;
+
+	for (attempt = 0; attempt < 10; attempt++) {
+		if (tau_uuid_v4_string(uuid, err) != TAU_OK) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		id = (char *)malloc(9);
+		if (id == NULL) {
+			tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory generating id");
+			return TAU_ERR_NOMEM;
+		}
+		memcpy(id, uuid, 8);
+		id[8] = '\0';
+		if (!entry_id_exists(session, id)) {
+			*out = id;
+			return TAU_OK;
+		}
+		free(id);
+	}
+	id = dup_cstr(uuid, err);
+	if (id == NULL) {
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	*out = id;
+	return TAU_OK;
+}
+
+static int add_str(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, const char *value,
+				   tau_err *err) {
+	if (!yyjson_mut_obj_add_strcpy(doc, obj, key, value != NULL ? value : "")) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building JSON");
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int add_int(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, int64_t value,
+				   tau_err *err) {
+	if (!yyjson_mut_obj_add_int(doc, obj, key, value)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building JSON");
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int add_real(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, double value,
+					tau_err *err) {
+	if (!yyjson_mut_obj_add_real(doc, obj, key, value)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building JSON");
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int add_bool(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, bool value,
+					tau_err *err) {
+	if (!yyjson_mut_obj_add_bool(doc, obj, key, value)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building JSON");
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int add_null(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, tau_err *err) {
+	if (!yyjson_mut_obj_add_null(doc, obj, key)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building JSON");
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int add_val(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key,
+				   yyjson_mut_val *value, tau_err *err) {
+	if (!yyjson_mut_obj_add_val(doc, obj, key, value)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building JSON");
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int serialize_doc(yyjson_mut_doc *doc, tau_str *out, tau_err *err) {
+	char *text;
+	size_t len = 0;
+	int rc;
+
+	text = yyjson_mut_write(doc, YYJSON_WRITE_NOFLAG, &len);
+	if (text == NULL) {
+		tau_err_set(err, TAU_ERR_JSON, "session", "failed to serialize JSON");
+		return TAU_ERR_JSON;
+	}
+	rc = tau_str_set(out, text, len, err);
+	free(text);
+	return rc;
+}
+
+static const char *message_api(const tau_ai_message *message) {
+	if (message->provider == NULL) {
+		return "unknown";
+	}
+	if (strcmp(message->provider, "anthropic") == 0) {
+		return "anthropic-messages";
+	}
+	if (strcmp(message->provider, "openai") == 0) {
+		return "openai-completions";
+	}
+	if (strcmp(message->provider, "faux") == 0) {
+		return "faux";
+	}
+	return message->provider;
+}
+
+static int usage_to_json(yyjson_mut_doc *doc, const tau_ai_usage *usage, yyjson_mut_val **out,
+						 tau_err *err) {
+	yyjson_mut_val *obj = yyjson_mut_obj(doc);
+	yyjson_mut_val *cost;
+
+	if (obj == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building usage");
+		return TAU_ERR_NOMEM;
+	}
+	if (add_int(doc, obj, "input", (int64_t)usage->input, err) != TAU_OK ||
+		add_int(doc, obj, "output", (int64_t)usage->output, err) != TAU_OK ||
+		add_int(doc, obj, "cacheRead", (int64_t)usage->cache_read, err) != TAU_OK ||
+		add_int(doc, obj, "cacheWrite", (int64_t)usage->cache_write, err) != TAU_OK ||
+		add_int(doc, obj, "totalTokens", (int64_t)(usage->input + usage->output), err) != TAU_OK) {
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	cost = yyjson_mut_obj(doc);
+	if (cost == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building usage");
+		return TAU_ERR_NOMEM;
+	}
+	if (add_real(doc, cost, "input", usage->cost_input, err) != TAU_OK ||
+		add_real(doc, cost, "output", usage->cost_output, err) != TAU_OK ||
+		add_real(doc, cost, "cacheRead", usage->cost_cache_read, err) != TAU_OK ||
+		add_real(doc, cost, "cacheWrite", usage->cost_cache_write, err) != TAU_OK ||
+		add_real(doc, cost, "total", usage->cost_total, err) != TAU_OK ||
+		add_val(doc, obj, "cost", cost, err) != TAU_OK) {
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	*out = obj;
+	return TAU_OK;
+}
+
+static int content_to_json(yyjson_mut_doc *doc, yyjson_mut_val *array,
+						   const tau_ai_content *content, tau_err *err) {
+	yyjson_mut_val *obj = yyjson_mut_obj(doc);
+
+	if (obj == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building content");
+		return TAU_ERR_NOMEM;
+	}
+	switch (content->type) {
+	case TAU_AI_CONTENT_TEXT:
+		if (add_str(doc, obj, "type", "text", err) != TAU_OK ||
+			add_str(doc, obj, "text", content->text, err) != TAU_OK) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		break;
+	case TAU_AI_CONTENT_THINKING:
+		if (add_str(doc, obj, "type", "thinking", err) != TAU_OK ||
+			add_str(doc, obj, "thinking", content->text, err) != TAU_OK) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		if (content->signature != NULL &&
+			add_str(doc, obj, "thinkingSignature", content->signature, err) != TAU_OK) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		break;
+	case TAU_AI_CONTENT_IMAGE: {
+		tau_str encoded;
+		int rc;
+
+		tau_str_init(&encoded);
+		rc = tau_base64_encode(content->data, content->data_len, &encoded, err);
+		if (rc != TAU_OK) {
+			tau_str_free(&encoded);
+			return rc;
+		}
+		rc = add_str(doc, obj, "type", "image", err);
+		if (rc == TAU_OK) {
+			rc = add_str(doc, obj, "data", tau_str_cstr(&encoded), err);
+		}
+		if (rc == TAU_OK) {
+			rc = add_str(doc, obj, "mimeType", content->mime_type, err);
+		}
+		tau_str_free(&encoded);
+		if (rc != TAU_OK) {
+			return rc;
+		}
+		break;
+	}
+	case TAU_AI_CONTENT_TOOL_CALL: {
+		yyjson_doc *parsed = NULL;
+		yyjson_mut_val *arguments;
+		bool valid = false;
+
+		if (content->arguments_json != NULL && content->arguments_json[0] != '\0') {
+			parsed = yyjson_read(content->arguments_json, strlen(content->arguments_json),
+								 YYJSON_READ_NOFLAG);
+			if (parsed != NULL) {
+				yyjson_val *root = yyjson_doc_get_root(parsed);
+
+				if (root != NULL && yyjson_is_obj(root)) {
+					arguments = yyjson_val_mut_copy(doc, root);
+					valid = arguments != NULL;
+				}
+			}
+		}
+		if (!valid) {
+			arguments = yyjson_mut_obj(doc);
+		}
+		if (add_str(doc, obj, "type", "toolCall", err) != TAU_OK ||
+			add_str(doc, obj, "id", content->tool_call_id, err) != TAU_OK ||
+			add_str(doc, obj, "name", content->tool_name, err) != TAU_OK ||
+			add_val(doc, obj, "arguments", arguments, err) != TAU_OK) {
+			yyjson_doc_free(parsed);
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		if (!valid && content->arguments_json != NULL) {
+			if (add_str(doc, obj, "argumentsError", content->arguments_json, err) != TAU_OK) {
+				yyjson_doc_free(parsed);
+				return err != NULL ? err->code : TAU_ERR_NOMEM;
+			}
+		}
+		yyjson_doc_free(parsed);
+		break;
+	}
+	case TAU_AI_CONTENT_TOOL_RESULT:
+		return TAU_OK;
+	}
+	if (!yyjson_mut_arr_append(array, obj)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building content");
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int message_content_array(yyjson_mut_doc *doc, const tau_ai_message *message,
+								 yyjson_mut_val **out, tau_err *err) {
+	yyjson_mut_val *array = yyjson_mut_arr(doc);
+	size_t i;
+	int rc;
+
+	if (array == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building message");
+		return TAU_ERR_NOMEM;
+	}
+	for (i = 0; i < message->content_len; i++) {
+		rc = content_to_json(doc, array, &message->content[i], err);
+		if (rc != TAU_OK) {
+			return rc;
+		}
+	}
+	*out = array;
+	return TAU_OK;
+}
+
+static int message_to_json_value(yyjson_mut_doc *doc, const tau_ai_message *message,
+								 yyjson_mut_val **out, tau_err *err) {
+	yyjson_mut_val *obj = yyjson_mut_obj(doc);
+	yyjson_mut_val *content;
+	int rc;
+
+	if (obj == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building message");
+		return TAU_ERR_NOMEM;
+	}
+	if (add_str(doc, obj, "role", tau_ai_role_name(message->role), err) != TAU_OK ||
+		add_int(doc, obj, "timestamp", message->timestamp_ms, err) != TAU_OK) {
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	if (message->role == TAU_AI_ROLE_TOOL_RESULT) {
+		const tau_ai_content *tool = NULL;
+		size_t i;
+		size_t j;
+
+		for (i = 0; i < message->content_len; i++) {
+			if (message->content[i].type == TAU_AI_CONTENT_TOOL_RESULT) {
+				tool = &message->content[i];
+				break;
+			}
+		}
+		if (tool == NULL) {
+			tool = message->content_len != 0 ? &message->content[0] : NULL;
+		}
+		if (tool != NULL) {
+			if (add_str(doc, obj, "toolCallId", tool->tool_call_id, err) != TAU_OK ||
+				add_str(doc, obj, "toolName", tool->tool_name, err) != TAU_OK ||
+				add_bool(doc, obj, "isError", tool->is_error, err) != TAU_OK) {
+				return err != NULL ? err->code : TAU_ERR_NOMEM;
+			}
+			content = yyjson_mut_arr(doc);
+			if (content == NULL) {
+				tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building message");
+				return TAU_ERR_NOMEM;
+			}
+			if (tool->text != NULL) {
+				tau_ai_content text;
+
+				memset(&text, 0, sizeof(text));
+				text.type = TAU_AI_CONTENT_TEXT;
+				text.text = tool->text;
+				text.text_len = tool->text_len;
+				rc = content_to_json(doc, content, &text, err);
+				if (rc != TAU_OK) {
+					return rc;
+				}
+			}
+			for (j = 0; j < tool->part_len; j++) {
+				rc = content_to_json(doc, content, &tool->parts[j], err);
+				if (rc != TAU_OK) {
+					return rc;
+				}
+			}
+			if (add_val(doc, obj, "content", content, err) != TAU_OK) {
+				return err != NULL ? err->code : TAU_ERR_NOMEM;
+			}
+		}
+	} else {
+		rc = message_content_array(doc, message, &content, err);
+		if (rc != TAU_OK) {
+			return rc;
+		}
+		if (add_val(doc, obj, "content", content, err) != TAU_OK) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+	}
+	if (message->role == TAU_AI_ROLE_ASSISTANT) {
+		yyjson_mut_val *usage;
+		int rc_usage;
+
+		if (add_str(doc, obj, "api", message_api(message), err) != TAU_OK ||
+			add_str(doc, obj, "provider", message->provider, err) != TAU_OK ||
+			add_str(doc, obj, "model", message->model, err) != TAU_OK ||
+			add_str(doc, obj, "stopReason", tau_ai_stop_reason_name(message->stop_reason),
+					err) != TAU_OK) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		rc_usage = usage_to_json(doc, &message->usage, &usage, err);
+		if (rc_usage != TAU_OK) {
+			return rc_usage;
+		}
+		if (add_val(doc, obj, "usage", usage, err) != TAU_OK) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		if (message->response_id != NULL &&
+			add_str(doc, obj, "responseId", message->response_id, err) != TAU_OK) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		if (message->error_message != NULL &&
+			add_str(doc, obj, "errorMessage", message->error_message, err) != TAU_OK) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+	}
+	*out = obj;
+	return TAU_OK;
+}
+
+int tau_session_message_to_json(const tau_ai_message *message, tau_str *out, tau_err *err) {
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	int rc;
+
+	if (message == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null message or output");
+		return TAU_ERR_INVALID;
+	}
+	doc = yyjson_mut_doc_new(NULL);
+	if (doc == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building message");
+		return TAU_ERR_NOMEM;
+	}
+	rc = message_to_json_value(doc, message, &root, err);
+	if (rc == TAU_OK) {
+		yyjson_mut_doc_set_root(doc, root);
+		rc = serialize_doc(doc, out, err);
+	}
+	yyjson_mut_doc_free(doc);
+	return rc;
+}
+
+static int header_to_doc(const tau_session *session, yyjson_mut_doc **out_doc,
+						 yyjson_mut_val **out_root, tau_err *err) {
+	yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+	yyjson_mut_val *root;
+
+	if (doc == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building header");
+		return TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_obj(doc);
+	if (root == NULL) {
+		yyjson_mut_doc_free(doc);
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building header");
+		return TAU_ERR_NOMEM;
+	}
+	if (add_str(doc, root, "type", "session", err) != TAU_OK ||
+		add_int(doc, root, "version", TAU_SESSION_VERSION, err) != TAU_OK ||
+		add_str(doc, root, "id", session->id, err) != TAU_OK ||
+		add_str(doc, root, "timestamp", session->timestamp, err) != TAU_OK ||
+		add_str(doc, root, "cwd", session->cwd, err) != TAU_OK) {
+		yyjson_mut_doc_free(doc);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	if (session->parent_session != NULL &&
+		add_str(doc, root, "parentSession", session->parent_session, err) != TAU_OK) {
+		yyjson_mut_doc_free(doc);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	*out_doc = doc;
+	*out_root = root;
+	return TAU_OK;
+}
+
+int tau_session_header_json(const tau_session *session, tau_str *out, tau_err *err) {
+	yyjson_mut_doc *doc = NULL;
+	yyjson_mut_val *root = NULL;
+	int rc;
+
+	if (session == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null session or output");
+		return TAU_ERR_INVALID;
+	}
+	rc = header_to_doc(session, &doc, &root, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	yyjson_mut_doc_set_root(doc, root);
+	rc = serialize_doc(doc, out, err);
+	yyjson_mut_doc_free(doc);
+	return rc;
+}
+
+static int build_entry(tau_session *session, const char *type, yyjson_mut_doc **out_doc,
+					   yyjson_mut_val **out_root, char **out_id, char **out_timestamp,
+					   tau_err *err) {
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	char *id = NULL;
+	char timestamp[64];
+	int rc;
+
+	rc = generate_id(session, &id, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	timestamp_now(timestamp);
+	doc = yyjson_mut_doc_new(NULL);
+	if (doc == NULL) {
+		free(id);
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building entry");
+		return TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_obj(doc);
+	if (root == NULL) {
+		free(id);
+		yyjson_mut_doc_free(doc);
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building entry");
+		return TAU_ERR_NOMEM;
+	}
+	if (add_str(doc, root, "type", type, err) != TAU_OK ||
+		add_str(doc, root, "id", id, err) != TAU_OK) {
+		free(id);
+		yyjson_mut_doc_free(doc);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	if (session->leaf_id != NULL) {
+		rc = add_str(doc, root, "parentId", session->leaf_id, err);
+	} else {
+		rc = add_null(doc, root, "parentId", err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_str(doc, root, "timestamp", timestamp, err);
+	}
+	if (rc != TAU_OK) {
+		free(id);
+		yyjson_mut_doc_free(doc);
+		return rc;
+	}
+	*out_doc = doc;
+	*out_root = root;
+	*out_id = id;
+	*out_timestamp = dup_cstr(timestamp, err);
+	if (*out_timestamp == NULL) {
+		free(id);
+		yyjson_mut_doc_free(doc);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int persist_all(tau_session *session, bool exclusive, tau_err *err) {
+	tau_str data;
+	tau_str header;
+	size_t i;
+	int rc;
+
+	if (session->path == NULL) {
+		session->flushed = true;
+		session->written = session->len;
+		return TAU_OK;
+	}
+	tau_str_init(&data);
+	tau_str_init(&header);
+	rc = tau_session_header_json(session, &header, err);
+	if (rc == TAU_OK) {
+		rc = tau_str_append(&data, header.data, header.len, err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(&data, "\n", err);
+	}
+	for (i = 0; rc == TAU_OK && i < session->len; i++) {
+		rc = tau_str_append_cstr(&data, session->entries[i].json, err);
+		if (rc == TAU_OK) {
+			rc = tau_str_append_cstr(&data, "\n", err);
+		}
+	}
+	if (rc == TAU_OK) {
+		if (exclusive) {
+			rc = tau_fs_write_file_exclusive(session->path, data.data, data.len, 0600, err);
+		} else {
+			rc = tau_fs_write_file_mode(session->path, data.data, data.len, 0600, err);
+		}
+	}
+	if (rc == TAU_OK) {
+		session->flushed = true;
+		session->written = session->len;
+	}
+	tau_str_free(&header);
+	tau_str_free(&data);
+	return rc;
+}
+
+static int persist_entry(tau_session *session, const session_entry *entry, tau_err *err) {
+	tau_str line;
+	int rc;
+
+	if (session->path == NULL) {
+		return TAU_OK;
+	}
+	if (!session->flushed) {
+		if (entry->has_message) {
+			return persist_all(session, true, err);
+		}
+		return TAU_OK;
+	}
+	tau_str_init(&line);
+	rc = tau_str_append_cstr(&line, entry->json, err);
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(&line, "\n", err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_fs_append_file(session->path, line.data, line.len, err);
+	}
+	if (rc == TAU_OK) {
+		session->written = session->len;
+	}
+	tau_str_free(&line);
+	return rc;
+}
+
+static int add_entry(tau_session *session, const char *type, yyjson_mut_doc *doc,
+					 yyjson_mut_val *root, char *id, char *timestamp,
+					 const tau_ai_message *message, char **out_id, tau_err *err) {
+	session_entry entry;
+	tau_str json;
+	char *result_id = NULL;
+	bool inserted = false;
+	int rc;
+
+	memset(&entry, 0, sizeof(entry));
+	tau_str_init(&json);
+	if (out_id != NULL) {
+		result_id = dup_cstr(id, err);
+		if (result_id == NULL) {
+			rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+			goto fail;
+		}
+	}
+	yyjson_mut_doc_set_root(doc, root);
+	rc = serialize_doc(doc, &json, err);
+	if (rc != TAU_OK) {
+		goto fail;
+	}
+	entry.type = dup_cstr(type, err);
+	entry.id = dup_cstr(id, err);
+	entry.parent_id = session->leaf_id != NULL ? dup_cstr(session->leaf_id, err) : NULL;
+	entry.timestamp = dup_cstr(timestamp, err);
+	entry.json = dup_cstr(tau_str_cstr(&json), err);
+	if (entry.type == NULL || entry.id == NULL || entry.timestamp == NULL ||
+		entry.json == NULL || (session->leaf_id != NULL && entry.parent_id == NULL)) {
+		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+		goto fail;
+	}
+	if (message != NULL) {
+		rc = tau_ai_message_copy(&entry.message, message, err);
+		if (rc != TAU_OK) {
+			goto fail;
+		}
+		entry.has_message = true;
+	}
+	rc = ensure_capacity(session, 1, err);
+	if (rc != TAU_OK) {
+		goto fail;
+	}
+	session->entries[session->len] = entry;
+	session->len++;
+	inserted = true;
+	if (set_string(&session->leaf_id, id, err) != TAU_OK) {
+		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+		session->len--;
+		inserted = false;
+		free(session->leaf_id);
+		session->leaf_id = entry.parent_id;
+		entry.parent_id = NULL;
+		goto fail;
+	}
+	rc = persist_entry(session, &session->entries[session->len - 1], err);
+	if (rc != TAU_OK) {
+		/*
+		 * The entry is already part of the in-memory tree. Keep it there so
+		 * freeing the session cannot double-free the same fields.
+		 */
+		goto fail;
+	}
+	if (out_id != NULL) {
+		*out_id = result_id;
+		result_id = NULL;
+	}
+	tau_str_free(&json);
+	return TAU_OK;
+
+fail:
+	free(result_id);
+	if (!inserted) {
+		entry_free(&entry);
+	}
+	tau_str_free(&json);
+	return rc;
+}
+
+int tau_session_new(const char *cwd, const char *path, tau_session **out, tau_err *err) {
+	tau_session *session;
+	tau_str resolved_cwd;
+	tau_str resolved_path;
+	char uuid[37];
+	int rc;
+
+	if (out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null output");
+		return TAU_ERR_INVALID;
+	}
+	*out = NULL;
+	tau_str_init(&resolved_cwd);
+	tau_str_init(&resolved_path);
+	rc = resolve_cwd(cwd, &resolved_cwd, err);
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	if (path != NULL) {
+		rc = resolve_path(resolved_cwd.data, path, &resolved_path, err);
+		if (rc != TAU_OK) {
+			goto done;
+		}
+	}
+	session = (tau_session *)calloc(1, sizeof(*session));
+	if (session == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory creating session");
+		rc = TAU_ERR_NOMEM;
+		goto done;
+	}
+	rc = tau_uuid_v4_string(uuid, err);
+	if (rc != TAU_OK) {
+		free(session);
+		goto done;
+	}
+	session->id = dup_cstr(uuid, err);
+	session->cwd = dup_cstr(resolved_cwd.data, err);
+	session->path = path != NULL ? dup_cstr(resolved_path.data, err) : NULL;
+	session->version = TAU_SESSION_VERSION;
+	session->timestamp = (char *)malloc(64);
+	if (session->id == NULL || session->cwd == NULL || session->timestamp == NULL ||
+		(path != NULL && session->path == NULL)) {
+		tau_session_free(session);
+		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+		goto done;
+	}
+	timestamp_now(session->timestamp);
+	if (session->path != NULL) {
+		tau_str parent;
+		tau_str_init(&parent);
+		rc = tau_path_dirname(session->path, &parent, err);
+		if (rc == TAU_OK && parent.data != NULL && parent.data[0] != '\0') {
+			rc = tau_fs_mkdir_p_mode(parent.data, 0700, err);
+		}
+		tau_str_free(&parent);
+		if (rc != TAU_OK) {
+			tau_session_free(session);
+			goto done;
+		}
+	}
+	*out = session;
+	rc = TAU_OK;
+done:
+	tau_str_free(&resolved_cwd);
+	tau_str_free(&resolved_path);
+	return rc;
+}
+
+static tau_ai_role parse_role(const char *role) {
+	if (role == NULL) {
+		return TAU_AI_ROLE_USER;
+	}
+	if (strcmp(role, "system") == 0) {
+		return TAU_AI_ROLE_SYSTEM;
+	}
+	if (strcmp(role, "assistant") == 0) {
+		return TAU_AI_ROLE_ASSISTANT;
+	}
+	if (strcmp(role, "toolResult") == 0) {
+		return TAU_AI_ROLE_TOOL_RESULT;
+	}
+	return TAU_AI_ROLE_USER;
+}
+
+static tau_ai_stop_reason parse_stop_reason(const char *reason) {
+	if (reason == NULL) {
+		return TAU_AI_STOP_STOP;
+	}
+	if (strcmp(reason, "pending") == 0) {
+		return TAU_AI_STOP_PENDING;
+	}
+	if (strcmp(reason, "length") == 0) {
+		return TAU_AI_STOP_LENGTH;
+	}
+	if (strcmp(reason, "toolUse") == 0) {
+		return TAU_AI_STOP_TOOL_USE;
+	}
+	if (strcmp(reason, "error") == 0) {
+		return TAU_AI_STOP_ERROR;
+	}
+	if (strcmp(reason, "aborted") == 0) {
+		return TAU_AI_STOP_ABORTED;
+	}
+	return TAU_AI_STOP_STOP;
+}
+
+static int64_t val_int(yyjson_val *obj, const char *key, int64_t fallback) {
+	yyjson_val *value = obj != NULL && yyjson_is_obj(obj) ? yyjson_obj_get(obj, key) : NULL;
+
+	if (value == NULL) {
+		return fallback;
+	}
+	if (yyjson_is_int(value)) {
+		return yyjson_get_sint(value);
+	}
+	if (yyjson_is_real(value)) {
+		return (int64_t)yyjson_get_real(value);
+	}
+	return fallback;
+}
+
+static double val_real(yyjson_val *obj, const char *key, double fallback) {
+	yyjson_val *value = obj != NULL && yyjson_is_obj(obj) ? yyjson_obj_get(obj, key) : NULL;
+
+	if (value == NULL) {
+		return fallback;
+	}
+	if (yyjson_is_real(value)) {
+		return yyjson_get_real(value);
+	}
+	if (yyjson_is_int(value)) {
+		return (double)yyjson_get_sint(value);
+	}
+	return fallback;
+}
+
+static const char *val_str(yyjson_val *obj, const char *key) {
+	yyjson_val *value = obj != NULL && yyjson_is_obj(obj) ? yyjson_obj_get(obj, key) : NULL;
+
+	if (value == NULL || !yyjson_is_str(value)) {
+		return NULL;
+	}
+	return yyjson_get_str(value);
+}
+
+static bool val_bool(yyjson_val *obj, const char *key, bool fallback) {
+	yyjson_val *value = obj != NULL && yyjson_is_obj(obj) ? yyjson_obj_get(obj, key) : NULL;
+
+	if (value == NULL || !yyjson_is_bool(value)) {
+		return fallback;
+	}
+	return yyjson_get_bool(value);
+}
+
+static void parse_usage(yyjson_val *obj, tau_ai_usage *usage) {
+	yyjson_val *cost;
+
+	if (obj == NULL || !yyjson_is_obj(obj)) {
+		return;
+	}
+	usage->input = (uint64_t)val_int(obj, "input", 0);
+	usage->output = (uint64_t)val_int(obj, "output", 0);
+	usage->cache_read = (uint64_t)val_int(obj, "cacheRead", 0);
+	usage->cache_write = (uint64_t)val_int(obj, "cacheWrite", 0);
+	cost = yyjson_obj_get(obj, "cost");
+	if (cost != NULL && yyjson_is_obj(cost)) {
+		usage->cost_input = val_real(cost, "input", 0.0);
+		usage->cost_output = val_real(cost, "output", 0.0);
+		usage->cost_cache_read = val_real(cost, "cacheRead", 0.0);
+		usage->cost_cache_write = val_real(cost, "cacheWrite", 0.0);
+		usage->cost_total = val_real(cost, "total", 0.0);
+	}
+}
+
+static int parse_image(yyjson_val *item, tau_ai_content *content, tau_err *err) {
+	const char *data = val_str(item, "data");
+	const char *mime = val_str(item, "mimeType");
+	tau_buf decoded;
+	int rc;
+
+	if (data == NULL) {
+		return TAU_OK;
+	}
+	tau_buf_init(&decoded);
+	rc = tau_base64_decode(data, strlen(data), &decoded, err);
+	if (rc == TAU_OK) {
+		rc = tau_ai_content_set_image(content, mime != NULL ? mime : "application/octet-stream",
+									  decoded.data, decoded.len, err);
+	}
+	tau_buf_free(&decoded);
+	return rc;
+}
+
+static int parse_content_item(yyjson_val *item, tau_ai_message *message, tau_err *err) {
+	const char *type;
+	tau_ai_content *content;
+
+	if (item == NULL || !yyjson_is_obj(item)) {
+		return TAU_OK;
+	}
+	type = val_str(item, "type");
+	if (type == NULL) {
+		return TAU_OK;
+	}
+	if (strcmp(type, "text") == 0) {
+		const char *text = val_str(item, "text");
+
+		content = tau_ai_message_add(message, TAU_AI_CONTENT_TEXT, err);
+		if (content == NULL) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		return tau_ai_content_set_text(content, text != NULL ? text : "",
+									   text != NULL ? strlen(text) : 0, err);
+	}
+	if (strcmp(type, "thinking") == 0) {
+		const char *text = val_str(item, "thinking");
+		const char *signature = val_str(item, "thinkingSignature");
+
+		content = tau_ai_message_add(message, TAU_AI_CONTENT_THINKING, err);
+		if (content == NULL) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		return tau_ai_content_set_thinking(content, text != NULL ? text : "",
+										   text != NULL ? strlen(text) : 0, signature, err);
+	}
+	if (strcmp(type, "image") == 0) {
+		content = tau_ai_message_add(message, TAU_AI_CONTENT_IMAGE, err);
+		if (content == NULL) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		return parse_image(item, content, err);
+	}
+	if (strcmp(type, "toolCall") == 0) {
+		yyjson_val *arguments = yyjson_obj_get(item, "arguments");
+		const char *id = val_str(item, "id");
+		const char *name = val_str(item, "name");
+		char *args_text = NULL;
+		size_t args_len = 0;
+		int rc;
+
+		if (arguments != NULL) {
+			args_text = yyjson_val_write(arguments, YYJSON_WRITE_NOFLAG, &args_len);
+		}
+		content = tau_ai_message_add(message, TAU_AI_CONTENT_TOOL_CALL, err);
+		if (content == NULL) {
+			free(args_text);
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		rc = tau_ai_content_set_tool_call(content, id != NULL ? id : "",
+										 name != NULL ? name : "",
+										 args_text != NULL ? args_text : "{}", err);
+		free(args_text);
+		return rc;
+	}
+	return TAU_OK;
+}
+
+static int parse_message_content(yyjson_val *content, tau_ai_message *message, tau_err *err) {
+	size_t i;
+	size_t len;
+
+	if (content == NULL) {
+		return TAU_OK;
+	}
+	if (yyjson_is_str(content)) {
+		tau_ai_content *part = tau_ai_message_add(message, TAU_AI_CONTENT_TEXT, err);
+
+		if (part == NULL) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+		return tau_ai_content_set_text(part, yyjson_get_str(content),
+									   yyjson_get_len(content), err);
+	}
+	if (!yyjson_is_arr(content)) {
+		return TAU_OK;
+	}
+	len = yyjson_arr_size(content);
+	for (i = 0; i < len; i++) {
+		int rc = parse_content_item(yyjson_arr_get(content, i), message, err);
+
+		if (rc != TAU_OK) {
+			return rc;
+		}
+	}
+	return TAU_OK;
+}
+
+static int parse_tool_result_content(yyjson_val *content, tau_ai_message *message,
+									 const char *call_id, const char *tool_name, bool is_error,
+									 tau_err *err) {
+	tau_ai_content *result;
+	tau_str text;
+	size_t i;
+	size_t len;
+	int rc;
+
+	tau_str_init(&text);
+	if (content != NULL && yyjson_is_str(content)) {
+		rc = tau_str_append(&text, yyjson_get_str(content), yyjson_get_len(content), err);
+		if (rc != TAU_OK) {
+			tau_str_free(&text);
+			return rc;
+		}
+	} else if (content != NULL && yyjson_is_arr(content)) {
+		len = yyjson_arr_size(content);
+		for (i = 0; i < len; i++) {
+			yyjson_val *item = yyjson_arr_get(content, i);
+			const char *type = val_str(item, "type");
+
+			if (type != NULL && strcmp(type, "text") == 0) {
+				const char *part = val_str(item, "text");
+
+				if (part != NULL) {
+					rc = tau_str_append(&text, part, strlen(part), err);
+					if (rc != TAU_OK) {
+						tau_str_free(&text);
+						return rc;
+					}
+				}
+			}
+		}
+	}
+	result = tau_ai_message_add(message, TAU_AI_CONTENT_TOOL_RESULT, err);
+	if (result == NULL) {
+		tau_str_free(&text);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	rc = tau_ai_content_set_tool_result(result, call_id != NULL ? call_id : "",
+										tool_name != NULL ? tool_name : "",
+										text.data != NULL ? text.data : "", text.len, is_error,
+										err);
+	tau_str_free(&text);
+	if (rc != TAU_OK || content == NULL || !yyjson_is_arr(content)) {
+		return rc;
+	}
+	len = yyjson_arr_size(content);
+	for (i = 0; i < len; i++) {
+		yyjson_val *item = yyjson_arr_get(content, i);
+		const char *type = val_str(item, "type");
+
+		if (type != NULL && strcmp(type, "image") == 0) {
+			tau_ai_content *part = tau_ai_content_add_part(result, TAU_AI_CONTENT_IMAGE, err);
+
+			if (part == NULL) {
+				return err != NULL ? err->code : TAU_ERR_NOMEM;
+			}
+			rc = parse_image(item, part, err);
+			if (rc != TAU_OK) {
+				return rc;
+			}
+		}
+	}
+	return TAU_OK;
+}
+
+static int parse_message(yyjson_val *root, tau_ai_message *out, tau_err *err) {
+	const char *role_text;
+	const char *provider;
+	const char *model;
+	yyjson_val *content;
+	int64_t timestamp;
+
+	if (root == NULL || !yyjson_is_obj(root)) {
+		tau_err_set(err, TAU_ERR_PARSE, "session", "message is not an object");
+		return TAU_ERR_PARSE;
+	}
+	role_text = val_str(root, "role");
+	timestamp = val_int(root, "timestamp", 0);
+	tau_ai_message_init(out, parse_role(role_text), timestamp);
+	content = yyjson_obj_get(root, "content");
+	if (out->role == TAU_AI_ROLE_TOOL_RESULT) {
+		const char *call_id = val_str(root, "toolCallId");
+		const char *tool_name = val_str(root, "toolName");
+		bool is_error = val_bool(root, "isError", false);
+		int rc = parse_tool_result_content(content, out, call_id, tool_name, is_error, err);
+
+		if (rc != TAU_OK) {
+			tau_ai_message_free(out);
+			return rc;
+		}
+	} else {
+		int rc = parse_message_content(content, out, err);
+
+		if (rc != TAU_OK) {
+			tau_ai_message_free(out);
+			return rc;
+		}
+	}
+	if (out->role == TAU_AI_ROLE_ASSISTANT) {
+		int rc;
+
+		provider = val_str(root, "provider");
+		model = val_str(root, "model");
+		rc = tau_ai_message_set_meta(out, provider, model, err);
+		if (rc != TAU_OK) {
+			tau_ai_message_free(out);
+			return rc;
+		}
+		out->stop_reason = parse_stop_reason(val_str(root, "stopReason"));
+		parse_usage(yyjson_obj_get(root, "usage"), &out->usage);
+		if (val_str(root, "responseId") != NULL) {
+			rc = tau_ai_message_set_response_id(out, val_str(root, "responseId"), err);
+			if (rc != TAU_OK) {
+				tau_ai_message_free(out);
+				return rc;
+			}
+		}
+		if (val_str(root, "errorMessage") != NULL) {
+			rc = tau_ai_message_set_error(out, val_str(root, "errorMessage"), err);
+			if (rc != TAU_OK) {
+				tau_ai_message_free(out);
+				return rc;
+			}
+		}
+	} else if (out->role == TAU_AI_ROLE_TOOL_RESULT) {
+		parse_usage(yyjson_obj_get(root, "usage"), &out->usage);
+	}
+	return TAU_OK;
+}
+
+static int parse_entry(tau_session *session, yyjson_val *root, const char *line, tau_err *err) {
+	const char *type;
+	const char *id;
+	const char *parent;
+	const char *timestamp;
+	session_entry entry;
+	int rc;
+
+	if (root == NULL || !yyjson_is_obj(root)) {
+		return TAU_OK;
+	}
+	type = val_str(root, "type");
+	id = val_str(root, "id");
+	if (type == NULL || id == NULL) {
+		return TAU_OK;
+	}
+	parent = val_str(root, "parentId");
+	timestamp = val_str(root, "timestamp");
+	memset(&entry, 0, sizeof(entry));
+	entry.type = dup_cstr(type, err);
+	entry.id = dup_cstr(id, err);
+	entry.parent_id = parent != NULL ? dup_cstr(parent, err) : NULL;
+	entry.timestamp = dup_cstr(timestamp, err);
+	entry.json = dup_cstr(line, err);
+	if (entry.type == NULL || entry.id == NULL || entry.timestamp == NULL || entry.json == NULL ||
+		(parent != NULL && entry.parent_id == NULL)) {
+		entry_free(&entry);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	if (strcmp(type, "message") == 0) {
+		yyjson_val *message = yyjson_obj_get(root, "message");
+
+		rc = parse_message(message, &entry.message, err);
+		if (rc != TAU_OK) {
+			entry_free(&entry);
+			return TAU_OK;
+		}
+		entry.has_message = true;
+	}
+	rc = ensure_capacity(session, 1, err);
+	if (rc != TAU_OK) {
+		entry_free(&entry);
+		return rc;
+	}
+	session->entries[session->len] = entry;
+	session->len++;
+	if (set_string(&session->leaf_id, id, err) != TAU_OK) {
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+int tau_session_open(const char *path, tau_session **out, tau_err *err) {
+	tau_session *session;
+	tau_buf data;
+	tau_str resolved;
+	char *cursor;
+	char *end;
+	bool header_seen = false;
+	int rc;
+
+	if (path == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null path or output");
+		return TAU_ERR_INVALID;
+	}
+	*out = NULL;
+	tau_str_init(&resolved);
+	{
+		tau_str base;
+
+		tau_str_init(&base);
+		rc = resolve_cwd(NULL, &base, err);
+		if (rc == TAU_OK) {
+			rc = resolve_path(base.data, path, &resolved, err);
+		}
+		tau_str_free(&base);
+	}
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	session = (tau_session *)calloc(1, sizeof(*session));
+	if (session == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory opening session");
+		rc = TAU_ERR_NOMEM;
+		goto done;
+	}
+	session->path = dup_cstr(resolved.data, err);
+	if (session->path == NULL) {
+		tau_session_free(session);
+		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+		goto done;
+	}
+	tau_buf_init(&data);
+	rc = tau_fs_read_file(session->path, &data, err);
+	if (rc != TAU_OK) {
+		tau_buf_free(&data);
+		tau_session_free(session);
+		goto done;
+	}
+	if (data.len == 0) {
+		tau_err_set(err, TAU_ERR_PARSE, "session", "session file is empty");
+		tau_buf_free(&data);
+		tau_session_free(session);
+		rc = TAU_ERR_PARSE;
+		goto done;
+	}
+	cursor = (char *)data.data;
+	end = cursor + data.len;
+	while (cursor < end) {
+		char *newline = memchr(cursor, '\n', (size_t)(end - cursor));
+		char *line_end = newline != NULL ? newline : end;
+		char *trim = cursor;
+		char *trim_end = line_end;
+		char *line = NULL;
+		size_t line_len;
+
+		while (trim < trim_end && (*trim == ' ' || *trim == '\t' || *trim == '\r')) {
+			trim++;
+		}
+		while (trim_end > trim &&
+			   (trim_end[-1] == ' ' || trim_end[-1] == '\t' || trim_end[-1] == '\r')) {
+			trim_end--;
+		}
+		line_len = (size_t)(trim_end - trim);
+		if (line_len != 0) {
+			yyjson_doc *doc;
+
+			line = (char *)malloc(line_len + 1);
+			if (line == NULL) {
+				tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory reading session");
+				rc = TAU_ERR_NOMEM;
+				break;
+			}
+			memcpy(line, trim, line_len);
+			line[line_len] = '\0';
+			doc = yyjson_read(line, line_len, YYJSON_READ_NOFLAG);
+			if (doc != NULL) {
+				yyjson_val *root = yyjson_doc_get_root(doc);
+				const char *type = val_str(root, "type");
+
+				if (type != NULL && strcmp(type, "session") == 0) {
+					if (!header_seen) {
+						const char *id = val_str(root, "id");
+						int64_t version = val_int(root, "version", 1);
+
+						if (id == NULL) {
+							tau_err_set(err, TAU_ERR_PARSE, "session",
+										"session header has no id");
+							rc = TAU_ERR_PARSE;
+						} else if (version != TAU_SESSION_VERSION) {
+							tau_err_set(err, TAU_ERR_UNSUPPORTED, "session",
+										"unsupported session version %lld",
+										(long long)version);
+							rc = TAU_ERR_UNSUPPORTED;
+						} else {
+							session->version = (int)version;
+							session->id = dup_cstr(id, err);
+							session->timestamp = dup_cstr(val_str(root, "timestamp"), err);
+							session->cwd = dup_cstr(val_str(root, "cwd"), err);
+							session->parent_session = dup_cstr(val_str(root, "parentSession"), err);
+							if (session->id == NULL || session->timestamp == NULL ||
+								session->cwd == NULL) {
+								rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+							} else {
+								header_seen = true;
+							}
+						}
+					}
+				} else if (header_seen) {
+					rc = parse_entry(session, root, line, err);
+				}
+				yyjson_doc_free(doc);
+			}
+			free(line);
+			if (rc != TAU_OK) {
+				break;
+			}
+		}
+		if (newline == NULL) {
+			break;
+		}
+		cursor = newline + 1;
+	}
+	tau_buf_free(&data);
+	if (rc != TAU_OK) {
+		tau_session_free(session);
+		goto done;
+	}
+	if (!header_seen) {
+		tau_err_set(err, TAU_ERR_PARSE, "session", "session header not found");
+		tau_session_free(session);
+		rc = TAU_ERR_PARSE;
+		goto done;
+	}
+	session->flushed = true;
+	session->written = session->len;
+	*out = session;
+	rc = TAU_OK;
+done:
+	tau_str_free(&resolved);
+	return rc;
+}
+
+void tau_session_free(tau_session *session) {
+	size_t i;
+
+	if (session == NULL) {
+		return;
+	}
+	for (i = 0; i < session->len; i++) {
+		entry_free(&session->entries[i]);
+	}
+	free(session->entries);
+	free(session->id);
+	free(session->timestamp);
+	free(session->cwd);
+	free(session->parent_session);
+	free(session->path);
+	free(session->leaf_id);
+	free(session);
+}
+
+const char *tau_session_id(const tau_session *session) {
+	return session != NULL ? session->id : NULL;
+}
+
+const char *tau_session_path(const tau_session *session) {
+	return session != NULL ? session->path : NULL;
+}
+
+const char *tau_session_cwd(const tau_session *session) {
+	return session != NULL ? session->cwd : NULL;
+}
+
+const char *tau_session_leaf_id(const tau_session *session) {
+	return session != NULL ? session->leaf_id : NULL;
+}
+
+size_t tau_session_entry_count(const tau_session *session) {
+	return session != NULL ? session->len : 0;
+}
+
+int tau_session_entry_at(const tau_session *session, size_t index,
+						 tau_session_entry_view *out) {
+	if (session == NULL || out == NULL || index >= session->len) {
+		return TAU_ERR_INVALID;
+	}
+	memset(out, 0, sizeof(*out));
+	out->type = session->entries[index].type;
+	out->id = session->entries[index].id;
+	out->parent_id = session->entries[index].parent_id;
+	out->timestamp = session->entries[index].timestamp;
+	out->message = session->entries[index].has_message ? &session->entries[index].message : NULL;
+	return TAU_OK;
+}
+
+int tau_session_append_message(tau_session *session, const tau_ai_message *message,
+							   char **out_id, tau_err *err) {
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	yyjson_mut_val *message_value;
+	char *id = NULL;
+	char *timestamp = NULL;
+	int rc;
+
+	if (session == NULL || message == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null session or message");
+		return TAU_ERR_INVALID;
+	}
+	if (out_id != NULL) {
+		*out_id = NULL;
+	}
+	rc = build_entry(session, "message", &doc, &root, &id, &timestamp, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	rc = message_to_json_value(doc, message, &message_value, err);
+	if (rc == TAU_OK) {
+		rc = add_val(doc, root, "message", message_value, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_entry(session, "message", doc, root, id, timestamp, message, out_id, err);
+	}
+	yyjson_mut_doc_free(doc);
+	free(id);
+	free(timestamp);
+	return rc;
+}
+
+int tau_session_append_model_change(tau_session *session, const char *provider,
+									const char *model_id, char **out_id, tau_err *err) {
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	char *id = NULL;
+	char *timestamp = NULL;
+	int rc;
+
+	if (session == NULL || provider == NULL || model_id == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "invalid model change");
+		return TAU_ERR_INVALID;
+	}
+	if (out_id != NULL) {
+		*out_id = NULL;
+	}
+	rc = build_entry(session, "model_change", &doc, &root, &id, &timestamp, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	if (add_str(doc, root, "provider", provider, err) != TAU_OK ||
+		add_str(doc, root, "modelId", model_id, err) != TAU_OK) {
+		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+	} else {
+		rc = add_entry(session, "model_change", doc, root, id, timestamp, NULL, out_id, err);
+	}
+	yyjson_mut_doc_free(doc);
+	free(id);
+	free(timestamp);
+	return rc;
+}
+
+int tau_session_append_thinking_level_change(tau_session *session, const char *level,
+											 char **out_id, tau_err *err) {
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	char *id = NULL;
+	char *timestamp = NULL;
+	int rc;
+
+	if (session == NULL || level == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "invalid thinking level change");
+		return TAU_ERR_INVALID;
+	}
+	if (out_id != NULL) {
+		*out_id = NULL;
+	}
+	rc = build_entry(session, "thinking_level_change", &doc, &root, &id, &timestamp, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	if (add_str(doc, root, "thinkingLevel", level, err) != TAU_OK) {
+		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+	} else {
+		rc = add_entry(session, "thinking_level_change", doc, root, id, timestamp, NULL, out_id,
+					   err);
+	}
+	yyjson_mut_doc_free(doc);
+	free(id);
+	free(timestamp);
+	return rc;
+}
+
+int tau_session_append_usage(tau_session *session, const char *kind, const char *provider,
+							 const char *model, const tau_ai_usage *usage, const char *note,
+							 char **out_id, tau_err *err) {
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	yyjson_mut_val *usage_value;
+	char *id = NULL;
+	char *timestamp = NULL;
+	int rc;
+
+	if (session == NULL || kind == NULL || provider == NULL || model == NULL || usage == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "invalid usage entry");
+		return TAU_ERR_INVALID;
+	}
+	if (out_id != NULL) {
+		*out_id = NULL;
+	}
+	rc = build_entry(session, "usage", &doc, &root, &id, &timestamp, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	rc = usage_to_json(doc, usage, &usage_value, err);
+	if (rc == TAU_OK) {
+		rc = add_str(doc, root, "kind", kind, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_str(doc, root, "provider", provider, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_str(doc, root, "model", model, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_val(doc, root, "usage", usage_value, err);
+	}
+	if (rc == TAU_OK && note != NULL) {
+		rc = add_str(doc, root, "note", note, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_entry(session, "usage", doc, root, id, timestamp, NULL, out_id, err);
+	}
+	yyjson_mut_doc_free(doc);
+	free(id);
+	free(timestamp);
+	return rc;
+}
+
+int tau_session_write(tau_session *session, tau_err *err) {
+	if (session == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null session");
+		return TAU_ERR_INVALID;
+	}
+	return persist_all(session, false, err);
+}
+
+int tau_session_flush(tau_session *session, tau_err *err) {
+	if (session == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null session");
+		return TAU_ERR_INVALID;
+	}
+	if (session->path == NULL || session->flushed) {
+		return TAU_OK;
+	}
+	return persist_all(session, true, err);
+}

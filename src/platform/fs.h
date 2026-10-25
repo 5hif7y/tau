@@ -18,6 +18,9 @@ int tau_fs_read_file(const char *path, tau_buf *out, tau_err *err);
 int tau_fs_write_file(const char *path, const void *data, size_t len, tau_err *err);
 int tau_fs_write_file_mode(const char *path, const void *data, size_t len, unsigned mode,
 						   tau_err *err);
+int tau_fs_write_file_exclusive(const char *path, const void *data, size_t len, unsigned mode,
+								tau_err *err);
+int tau_fs_append_file(const char *path, const void *data, size_t len, tau_err *err);
 bool tau_fs_exists(const char *path);
 bool tau_fs_is_dir(const char *path);
 int tau_fs_list_dir(const char *path, tau_fs_dir_entry **entries, size_t *count, tau_err *err);

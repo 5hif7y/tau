@@ -33,6 +33,14 @@ int tau_agent_follow_up(tau_agent *agent, const tau_ai_message *message, tau_err
  */
 const tau_ai_message *tau_agent_messages(const tau_agent *agent);
 size_t tau_agent_message_count(const tau_agent *agent);
+
+/*
+ * Seed the transcript and provider-visible context with already-persisted
+ * messages. No lifecycle events are emitted; the next prompt starts from this
+ * history. Copies are made, so the input can be freed immediately.
+ */
+int tau_agent_append_messages(tau_agent *agent, const tau_ai_message *messages, size_t count,
+							  tau_err *err);
 const tau_err *tau_agent_error(const tau_agent *agent);
 const tau_agent_config *tau_agent_config_get(const tau_agent *agent);
 

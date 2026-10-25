@@ -35,3 +35,21 @@ set_tests_properties(cli_print_faux PROPERTIES PASS_REGULAR_EXPRESSION "hello fr
 
 add_test(NAME cli_print_usage COMMAND tau --print)
 set_tests_properties(cli_print_usage PROPERTIES WILL_FAIL TRUE)
+
+add_test(NAME cli_json_faux COMMAND tau --mode json --no-session --model faux/faux
+	--faux-text "json hello" hi)
+set_tests_properties(cli_json_faux PROPERTIES PASS_REGULAR_EXPRESSION "\"type\":\"session\"")
+
+add_test(NAME cli_json_events COMMAND tau --mode json --no-session --model faux/faux
+	--faux-text "json hello" hi)
+set_tests_properties(cli_json_events PROPERTIES PASS_REGULAR_EXPRESSION "\"type\":\"agent_end\"")
+
+add_test(NAME cli_json_session COMMAND tau --mode json --session
+	${CMAKE_CURRENT_BINARY_DIR}/cli-json-session.jsonl --model faux/faux --faux-text "stored" hi)
+set_tests_properties(cli_json_session PROPERTIES PASS_REGULAR_EXPRESSION "\"type\":\"session\"")
+
+add_test(NAME cli_json_bad_mode COMMAND tau --mode nope hi)
+set_tests_properties(cli_json_bad_mode PROPERTIES WILL_FAIL TRUE)
+
+add_test(NAME cli_json_rpc COMMAND tau --mode rpc hi)
+set_tests_properties(cli_json_rpc PROPERTIES WILL_FAIL TRUE)
