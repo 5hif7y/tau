@@ -25,6 +25,8 @@ typedef struct {
 	char *json;
 	tau_ai_message message;
 	bool has_message;
+	tau_ai_usage usage;
+	bool has_usage;
 	char *summary;
 	char *first_kept_entry_id;
 	uint64_t tokens_before;
@@ -405,6 +407,8 @@ static int entry_copy(session_entry *dst, const session_entry *src, tau_err *err
 	dst->summary = dup_cstr(src->summary, err);
 	dst->first_kept_entry_id = dup_cstr(src->first_kept_entry_id, err);
 	dst->tokens_before = src->tokens_before;
+	dst->usage = src->usage;
+	dst->has_usage = src->has_usage;
 	if (dst->type == NULL || dst->id == NULL || dst->timestamp == NULL ||
 		dst->json == NULL || (src->parent_id != NULL && dst->parent_id == NULL) ||
 		(src->summary != NULL && dst->summary == NULL) ||
@@ -580,6 +584,12 @@ static const char *message_api(const tau_ai_message *message) {
 		return "faux";
 	}
 	return message->provider;
+}
+
+static bool usage_is_zero(const tau_ai_usage *usage) {
+	return usage->input == 0 && usage->output == 0 && usage->cache_read == 0 &&
+		   usage->cache_write == 0 && usage->cost_input == 0 && usage->cost_output == 0 &&
+		   usage->cost_cache_read == 0 && usage->cost_cache_write == 0 && usage->cost_total == 0;
 }
 
 static int usage_to_json(yyjson_mut_doc *doc, const tau_ai_usage *usage, yyjson_mut_val **out,
@@ -787,6 +797,17 @@ static int message_to_json_value(yyjson_mut_doc *doc, const tau_ai_message *mess
 				}
 			}
 			if (add_val(doc, obj, "content", content, err) != TAU_OK) {
+				return err != NULL ? err->code : TAU_ERR_NOMEM;
+			}
+		}
+		if (!usage_is_zero(&message->usage)) {
+			yyjson_mut_val *usage;
+
+			rc = usage_to_json(doc, &message->usage, &usage, err);
+			if (rc != TAU_OK) {
+				return rc;
+			}
+			if (add_val(doc, obj, "usage", usage, err) != TAU_OK) {
 				return err != NULL ? err->code : TAU_ERR_NOMEM;
 			}
 		}
@@ -1508,6 +1529,7 @@ static int parse_message(yyjson_val *root, tau_ai_message *out, tau_err *err) {
 			tau_ai_message_free(out);
 			return rc;
 		}
+		parse_usage(yyjson_obj_get(root, "usage"), &out->usage);
 	} else {
 		int rc = parse_message_content(content, out, err);
 
@@ -1590,14 +1612,26 @@ static int parse_entry(tau_session *session, yyjson_val *root, const char *line,
 		const char *summary = val_str(root, "summary");
 		const char *first_kept = val_str(root, "firstKeptEntryId");
 		int64_t tokens_before = val_int(root, "tokensBefore", 0);
+		yyjson_val *usage = yyjson_obj_get(root, "usage");
 
 		entry.summary = dup_cstr(summary, err);
 		entry.first_kept_entry_id = dup_cstr(first_kept, err);
 		entry.tokens_before = tokens_before > 0 ? (uint64_t)tokens_before : 0;
+		if (usage != NULL && yyjson_is_obj(usage)) {
+			parse_usage(usage, &entry.usage);
+			entry.has_usage = true;
+		}
 		if ((summary != NULL && entry.summary == NULL) ||
 			(first_kept != NULL && entry.first_kept_entry_id == NULL)) {
 			entry_free(&entry);
 			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+	} else if (strcmp(type, "usage") == 0 || strcmp(type, "branch_summary") == 0) {
+		yyjson_val *usage = yyjson_obj_get(root, "usage");
+
+		if (usage != NULL && yyjson_is_obj(usage)) {
+			parse_usage(usage, &entry.usage);
+			entry.has_usage = true;
 		}
 	}
 	rc = ensure_capacity(session, 1, err);
@@ -2332,6 +2366,11 @@ int tau_session_entry_at(const tau_session *session, size_t index,
 	out->parent_id = session->entries[index].parent_id;
 	out->timestamp = session->entries[index].timestamp;
 	out->message = session->entries[index].has_message ? &session->entries[index].message : NULL;
+	if (out->message != NULL) {
+		out->usage = &out->message->usage;
+	} else if (session->entries[index].has_usage) {
+		out->usage = &session->entries[index].usage;
+	}
 	out->summary = session->entries[index].summary;
 	out->first_kept_entry_id = session->entries[index].first_kept_entry_id;
 	out->tokens_before = session->entries[index].tokens_before;
@@ -2566,6 +2605,10 @@ int tau_session_append_compaction(tau_session *session, const char *summary,
 		session->entries[session->len - 1].summary = summary_copy;
 		session->entries[session->len - 1].first_kept_entry_id = kept_copy;
 		session->entries[session->len - 1].tokens_before = tokens_before;
+		if (usage != NULL) {
+			session->entries[session->len - 1].usage = *usage;
+			session->entries[session->len - 1].has_usage = true;
+		}
 		summary_copy = NULL;
 		kept_copy = NULL;
 	}
@@ -2678,6 +2721,11 @@ int tau_session_append_usage(tau_session *session, const char *kind, const char 
 	}
 	if (rc == TAU_OK) {
 		rc = add_entry(session, "usage", doc, root, id, timestamp, NULL, out_id, err);
+	}
+	if (session->len != 0 && id != NULL && session->entries[session->len - 1].id != NULL &&
+		strcmp(session->entries[session->len - 1].id, id) == 0) {
+		session->entries[session->len - 1].usage = *usage;
+		session->entries[session->len - 1].has_usage = true;
 	}
 	yyjson_mut_doc_free(doc);
 	free(id);

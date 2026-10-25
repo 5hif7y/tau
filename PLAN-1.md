@@ -5,7 +5,8 @@ Estado: M2 y M3 completados. M4 (coding core) en progreso: las siete tools
 integradas (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el núcleo
 de sesiones JSONL v3 (con branching/fork, descubrimiento de directorio, flags
 de sesión, migración v1/v2 y extracción de ramas), compactación automática,
-skills, prompt templates y `--mode json` están implementados. M3 (agent core) queda
+totales de usage/costos por sesión, skills, prompt templates y `--mode json`
+están implementados. M3 (agent core) queda
 cerrado con una divergencia consciente: los callbacks C de tools son síncronos
 y no se solapan, aunque el scheduling paralelo y el orden de eventos siguen a
 `pi`. Este documento es el plan operativo para retomar el trabajo después de
@@ -35,6 +36,7 @@ Documentos relacionados:
 - `RESUMEN-17.md`: compactación automática de contexto.
 - `RESUMEN-18.md`: prompt templates y expansión de comandos `/name`.
 - `RESUMEN-19.md`: skills, expansión `/skill:name` y sección del system prompt.
+- `RESUMEN-20.md`: totales de usage/costos y estadísticas de sesión.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -125,7 +127,7 @@ proveedores.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 55 tests CTest (37 unitarios + 18 CLI), verdes en Debug/Release GCC,
+- 56 tests CTest (38 unitarios + 18 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
@@ -151,10 +153,13 @@ proveedores.
   de nombre/descripción y no se implementa la clave `skills` de settings. Los
   `*.md` directos requieren `description`. Un error de E/S al leer una skill es
   fatal; `pi` emite un diagnóstico y continúa.
+- Los contadores de tokens de `tau_session_stats_get` saturan en `UINT64_MAX`
+  en vez de desbordar. Los totales de usage/costos agregan todas las entradas
+  de la sesión, incluidas las compactadas, igual que `pi`.
 
 ### No implementado (M4+)
 
-- Compactación manual, usage/costos, cache stats y project trust.
+- Compactación manual y project trust.
 - RPC y API C estable.
 - TUI.
 
@@ -376,15 +381,16 @@ Progreso: las siete tools integradas, el núcleo de sesiones JSONL v3 con
 branching/fork, descubrimiento de directorio, flags de sesión en la CLI,
 migración v1/v2, extracción de ramas, filtrado de tools, `--print` unificado,
 `--mode json`, settings por capas, contexto `AGENTS.md`/`CLAUDE.md`, system
-prompt, compactación automática, skills y prompt templates están implementados
-y testados. Siguiente: usage/costos y project trust.
+prompt, compactación automática, totales de usage/costos, skills y prompt
+templates están implementados y testados. Siguiente: project trust y
+compactación manual.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
 - System prompt, AGENTS/CLAUDE, skills, prompt templates, settings, trust.
   (AGENTS/CLAUDE, settings, system prompt, skills y prompt templates hechos;
   trust queda pendiente)
 - Tools `read`, `write`, `edit`, `bash`, `ls`, `grep`, `find`.
-- Compactación automática (hecha), manual, usage/costos, modos
+- Compactación automática (hecha), manual, usage/costos (hechos), modos
   `text`/`print`/`json`.
 
 ### M5 - RPC y API C

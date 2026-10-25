@@ -590,8 +590,9 @@ Estado: en progreso. Las siete tools integradas, el núcleo de sesiones JSONL v3
 (header, árbol append-only, mensajes, entradas de setup, branching, fork,
 clone, descubrimiento de directorio, flags de sesión, migración v1/v2,
 filtrado de tools, settings por capas, contexto `AGENTS.md`/`CLAUDE.md`,
-system prompt, compactación automática, skills, prompt templates y `--print`
-sobre el agent loop) y `--mode json` están implementados.
+system prompt, compactación automática, totales de usage/costos, skills,
+prompt templates y `--print` sobre el agent loop) y `--mode json` están
+implementados.
 
 Entregables:
 
@@ -604,7 +605,8 @@ Entregables:
 - Tools `read` (hecho), `write` (hecho), `edit` (hecho), `ls` (hecho),
   `find` (hecho), `grep` (hecho), `bash` (hecho), con truncado, límites de
   bytes/líneas y diff unificado.
-- Compactación automática (hecha), manual, usage/costos, cache stats básicos.
+- Compactación automática (hecha), manual, usage/costos (hechos), cache stats
+  básicos (incluidos en los totales de usage).
 - Modos `text`/`print` y `json` (ambos comparten el agent loop, con
   `--session`, `--no-session`, `-c`, `--session-id`, `--fork`, filtrado de
   tools, skills y prompt templates).
@@ -637,6 +639,9 @@ Divergencias de M4:
   fatal; `pi` emite un diagnóstico y continúa.
 - Las skills se expanden en la CLI mediante `/skill:name args`; no se
   anuncian como comandos interactivos.
+- Los contadores de tokens de `tau_session_stats_get` saturan en `UINT64_MAX`
+  en vez de desbordar. Los totales agregan todas las entradas de la sesión,
+  incluidas las compactadas, igual que `pi`.
 
 Aceptación: sesión completa contra el proveedor `faux`; el JSONL emitido es
 equivalente al de `pi` tras normalizar IDs y timestamps; `pi` puede abrir una

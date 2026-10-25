@@ -28,6 +28,12 @@ typedef struct {
 	const char *timestamp;
 	/* Non-NULL only for type == "message". */
 	const tau_ai_message *message;
+	/*
+	 * Usage reported by this entry: the message usage for message entries, or
+	 * the stored usage for usage/compaction/branch_summary entries. NULL when
+	 * the entry has no usage.
+	 */
+	const tau_ai_usage *usage;
 	/* Set for type == "compaction" when present in the entry. */
 	const char *summary;
 	const char *first_kept_entry_id;
