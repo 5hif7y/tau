@@ -2096,14 +2096,13 @@ size_t tau_session_entry_count(const tau_session *session) {
 	return session != NULL ? session->len : 0;
 }
 
-int tau_session_active_messages(const tau_session *session, tau_ai_message **out,
-								size_t *out_len, tau_err *err) {
+static int collect_branch_indices(const tau_session *session, const char *leaf_id,
+								  size_t **out, size_t *out_len, tau_err *err) {
 	size_t *path = NULL;
-	tau_ai_message *messages = NULL;
 	size_t depth = 0;
-	size_t message_count = 0;
 	size_t current = SIZE_MAX;
 	size_t i;
+	const char *leaf;
 	int rc = TAU_OK;
 
 	if (session == NULL || out == NULL || out_len == NULL) {
@@ -2112,19 +2111,19 @@ int tau_session_active_messages(const tau_session *session, tau_ai_message **out
 	}
 	*out = NULL;
 	*out_len = 0;
-	if (session->leaf_id == NULL) {
+	leaf = leaf_id != NULL ? leaf_id : session->leaf_id;
+	if (leaf == NULL) {
 		return TAU_OK;
 	}
 	for (i = 0; i < session->len; i++) {
-		if (strcmp(session->entries[i].id, session->leaf_id) == 0) {
+		if (strcmp(session->entries[i].id, leaf) == 0) {
 			current = i;
 			break;
 		}
 	}
 	if (current == SIZE_MAX) {
-		tau_err_set(err, TAU_ERR_STATE, "session", "leaf %s is not in the session",
-					session->leaf_id);
-		return TAU_ERR_STATE;
+		tau_err_set(err, TAU_ERR_INVALID, "session", "entry %s not found", leaf);
+		return TAU_ERR_INVALID;
 	}
 	path = (size_t *)malloc(session->len * sizeof(*path));
 	if (path == NULL) {
@@ -2137,7 +2136,7 @@ int tau_session_active_messages(const tau_session *session, tau_ai_message **out
 		if (depth >= session->len) {
 			tau_err_set(err, TAU_ERR_STATE, "session", "cycle in session parent chain");
 			rc = TAU_ERR_STATE;
-			goto done;
+			goto fail;
 		}
 		path[depth++] = current;
 		parent_id = session->entries[current].parent_id;
@@ -2154,22 +2153,60 @@ int tau_session_active_messages(const tau_session *session, tau_ai_message **out
 		if (current == SIZE_MAX) {
 			tau_err_set(err, TAU_ERR_STATE, "session", "missing parent %s", parent_id);
 			rc = TAU_ERR_STATE;
-			goto done;
+			goto fail;
 		}
+	}
+	for (i = 0; i < depth / 2; i++) {
+		size_t tmp = path[i];
+
+		path[i] = path[depth - 1 - i];
+		path[depth - 1 - i] = tmp;
+	}
+	*out = path;
+	*out_len = depth;
+	return TAU_OK;
+
+fail:
+	free(path);
+	return rc;
+}
+
+int tau_session_active_messages(const tau_session *session, tau_ai_message **out,
+								size_t *out_len, tau_err *err) {
+	size_t *path = NULL;
+	tau_ai_message *messages = NULL;
+	size_t depth = 0;
+	size_t message_count = 0;
+	size_t i;
+	int rc;
+
+	if (session == NULL || out == NULL || out_len == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null session or output");
+		return TAU_ERR_INVALID;
+	}
+	*out = NULL;
+	*out_len = 0;
+	rc = collect_branch_indices(session, NULL, &path, &depth, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	if (depth == 0) {
+		free(path);
+		return TAU_OK;
 	}
 	messages = (tau_ai_message *)calloc(depth, sizeof(*messages));
 	if (messages == NULL) {
 		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory collecting session messages");
-		rc = TAU_ERR_NOMEM;
-		goto done;
+		free(path);
+		return TAU_ERR_NOMEM;
 	}
-	for (i = depth; i > 0; i--) {
-		const session_entry *entry = &session->entries[path[i - 1]];
+	for (i = 0; i < depth; i++) {
+		const session_entry *entry = &session->entries[path[i]];
 
 		if (entry->has_message) {
 			rc = tau_ai_message_copy(&messages[message_count], &entry->message, err);
 			if (rc != TAU_OK) {
-				goto done;
+				goto fail;
 			}
 			message_count++;
 		}
@@ -2180,15 +2217,14 @@ int tau_session_active_messages(const tau_session *session, tau_ai_message **out
 	}
 	*out = messages;
 	*out_len = message_count;
-	messages = NULL;
+	free(path);
+	return TAU_OK;
 
-done:
-	if (rc != TAU_OK && messages != NULL) {
-		for (i = 0; i < message_count; i++) {
-			tau_ai_message_free(&messages[i]);
-		}
-		free(messages);
+fail:
+	for (i = 0; i < message_count; i++) {
+		tau_ai_message_free(&messages[i]);
 	}
+	free(messages);
 	free(path);
 	return rc;
 }
@@ -2292,6 +2328,71 @@ int tau_session_fork(const tau_session *source, const char *cwd, const char *pat
 
 fail:
 	tau_session_free(forked);
+	return rc;
+}
+
+int tau_session_create_branched(const tau_session *source, const char *leaf_id,
+								 const char *cwd, const char *path,
+								 tau_session **out, tau_err *err) {
+	tau_session *clone = NULL;
+	size_t *indices = NULL;
+	size_t count = 0;
+	size_t i;
+	const char *use_cwd;
+	int rc;
+
+	if (source == NULL || path == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null source, path, or output");
+		return TAU_ERR_INVALID;
+	}
+	*out = NULL;
+	rc = collect_branch_indices(source, leaf_id, &indices, &count, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	if (count == 0) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "session has no branch");
+		rc = TAU_ERR_INVALID;
+		goto done;
+	}
+	use_cwd = cwd != NULL ? cwd : source->cwd;
+	rc = tau_session_new(use_cwd, path, &clone, err);
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	if (source->path != NULL) {
+		rc = set_string(&clone->parent_session, source->path, err);
+		if (rc != TAU_OK) {
+			goto done;
+		}
+	}
+	rc = ensure_capacity(clone, count, err);
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	for (i = 0; i < count; i++) {
+		session_entry copy;
+
+		rc = entry_copy(&copy, &source->entries[indices[i]], err);
+		if (rc != TAU_OK) {
+			goto done;
+		}
+		clone->entries[clone->len++] = copy;
+	}
+	rc = set_string(&clone->leaf_id, clone->entries[clone->len - 1].id, err);
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	rc = persist_all(clone, true, err);
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	*out = clone;
+	clone = NULL;
+
+done:
+	free(indices);
+	tau_session_free(clone);
 	return rc;
 }
 

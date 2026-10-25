@@ -39,5 +39,5 @@ Estado: M4 en progreso. Continúa `RESUMEN-11.md` (flags de sesión).
 
 ## Pendiente
 
-- `createBranchedSession`/clone, compactación, settings/`AGENTS.md` y flags de
-  sesión en `--print`.
+- Compactación, settings/`AGENTS.md` y flags de sesión en `--print`. La
+  extracción de ramas quedó en `RESUMEN-13.md`.

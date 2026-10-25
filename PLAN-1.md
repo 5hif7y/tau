@@ -4,7 +4,8 @@ Fecha: 2026-10-25
 Estado: M2 y M3 completados. M4 (coding core) en progreso: las siete tools
 integradas (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el núcleo
 de sesiones JSONL v3 (con branching/fork, descubrimiento de directorio, flags
-de sesión y migración v1/v2) y `--mode json` están implementados. M3 (agent core) queda
+de sesión, migración v1/v2 y extracción de ramas) y `--mode json` están
+implementados. M3 (agent core) queda
 cerrado con una divergencia consciente: los callbacks C de tools son síncronos
 y no se solapan, aunque el scheduling paralelo y el orden de eventos siguen a
 `pi`. Este documento es el plan operativo para retomar el trabajo después de
@@ -27,6 +28,7 @@ Documentos relacionados:
 - `RESUMEN-10.md`: directorio por defecto, nombres y búsqueda de sesiones.
 - `RESUMEN-11.md`: flags de sesión en la CLI e historial de la rama activa.
 - `RESUMEN-12.md`: migración de sesiones v1/v2 a v3.
+- `RESUMEN-13.md`: extracción de una rama a una sesión nueva.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -89,7 +91,7 @@ proveedores.
   `id`/`parentId`, mensajes, `model_change`, `thinking_level_change` y `usage`;
   carga, escritura, flush, round-trip de mensajes, branching, fork, directorio
   por defecto, nombres generados, búsqueda por cwd/ID, historial de la rama
-  activa y migración v1/v2.
+  activa, migración v1/v2 y extracción de ramas.
 - `src/coding/events.[ch]`: serialización JSON de eventos de agente, mensajes,
   streaming y tool execution.
 - `src/cli/main.c`: `--version`, `--help`, `models list`, `--print` y
@@ -332,8 +334,8 @@ Criterios de cierre (cumplidos):
 
 Progreso: las siete tools integradas, el núcleo de sesiones JSONL v3 con
 branching/fork, descubrimiento de directorio, flags de sesión en la CLI,
-migración v1/v2 y `--mode json` están implementados y testeados. Siguiente:
-`createBranchedSession`/clone, compactación y settings/`AGENTS.md`.
+migración v1/v2, extracción de ramas y `--mode json` están implementados y
+testeados. Siguiente: compactación y settings/`AGENTS.md`.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
 - System prompt, AGENTS/CLAUDE, skills, prompt templates, settings, trust.
@@ -412,4 +414,5 @@ migración v1/v2 y `--mode json` están implementados y testeados. Siguiente:
 28. [x] Implementar descubrimiento de directorio, nombres y búsqueda de sesiones.
 29. [x] Integrar `--session-dir`, `-c`, `--session-id` y `--fork` en la CLI.
 30. [ ] Implementar settings/`AGENTS.md` y llevar las flags de sesión a `--print`.
-31. [ ] Implementar `createBranchedSession`/clone y compactación.
+31. [x] Implementar `createBranchedSession`/clone.
+32. [ ] Implementar compactación.

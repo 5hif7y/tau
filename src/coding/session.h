@@ -99,6 +99,15 @@ void tau_session_reset_leaf(tau_session *session);
 int tau_session_fork(const tau_session *source, const char *cwd, const char *path,
 					 tau_session **out, tau_err *err);
 
+/*
+ * Write a new session containing only the root-to-leaf path selected by
+ * leaf_id (or the source leaf when NULL). Entries keep their IDs and parent
+ * links; the header gets a new ID, timestamp, cwd, and parentSession.
+ */
+int tau_session_create_branched(const tau_session *source, const char *leaf_id,
+								 const char *cwd, const char *path,
+								 tau_session **out, tau_err *err);
+
 /* Write header + all entries, replacing the file if it already exists. */
 int tau_session_write(tau_session *session, tau_err *err);
 /* Write the header and all entries only if the file has not been flushed. */

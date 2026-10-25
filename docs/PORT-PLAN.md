@@ -4,16 +4,16 @@ Fecha: 2026-10-25
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2 y M3 completados (2026-10-23); M4 (coding core) en progreso con
 `read`, `write`, `edit`, `ls`, `find`, `grep`, `bash`, el núcleo de sesiones
-JSONL v3 (con branching/fork, descubrimiento de directorio, flags de sesión y
-migración v1/v2) y `--mode json`.
+JSONL v3 (con branching/fork/clone, descubrimiento de directorio, flags de
+sesión y migración v1/v2) y `--mode json`.
 M1 completado, adaptadores Anthropic/OpenAI, vtable/registro de proveedores,
 auth `0600`, `--print`, retries/backoff y fixtures de wire listos.
 M3 agrega `Agent`, loop, tools secuenciales/paralelas, colas steering/follow-up,
 hooks y eventos. La única divergencia aceptada es que los callbacks C de tools
 son síncronos y no se solapan. M4 agrega header/entradas JSONL v3, árbol
-append-only, branching/fork, descubrimiento de directorio, flags de sesión,
-migración v1/v2, round-trip de mensajes y eventos JSON; faltan
-`createBranchedSession`/clone, compactación y settings.
+append-only, branching/fork/clone, descubrimiento de directorio, flags de
+sesión, migración v1/v2, round-trip de mensajes y eventos JSON; faltan
+compactación y settings.
 
 Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
 entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
@@ -325,7 +325,7 @@ omisión de `undefined` son observables en los fixtures de sesión. Reglas:
 | `ai/src/utils/retry.ts` | `core/retry.*` | Reintentos y clasificación de errores |
 | `agent/src/agent-loop.ts` (959) | `agent/loop.c` | Steering, follow-up, tool modes |
 | `agent/src/agent.ts` (623) | `agent/agent.c` | Estado y API |
-| `coding-agent/src/core/session-manager.ts` | `coding/session.c` | JSONL v3, árbol, ramas, fork, storage, migración |
+| `coding-agent/src/core/session-manager.ts` | `coding/session.c` | JSONL v3, árbol, ramas, fork/clone, storage |
 | `coding-agent/src/core/messages.ts` | `coding/messages.c` | `AgentMessage` -> `Message` |
 | `coding-agent/src/core/system-prompt.ts` | `coding/system_prompt.c` | Secciones y parches |
 | `coding-agent/src/core/resource-loader.ts` | `coding/resources.c` | AGENTS/CLAUDE, skills, prompts, temas |
@@ -581,15 +581,14 @@ abortos. La aceptación se cumple salvo el overlap real, documentado arriba.
 
 Estado: en progreso. Las siete tools integradas, el núcleo de sesiones JSONL v3
 (header, árbol append-only, mensajes, entradas de setup, branching, fork,
-descubrimiento de directorio, flags de sesión y migración v1/v2) y
-`--mode json` están implementados; faltan `createBranchedSession`/clone,
-compactación y settings/`AGENTS.md`.
+clone, descubrimiento de directorio, flags de sesión y migración v1/v2) y
+`--mode json` están implementados; faltan compactación y settings/`AGENTS.md`.
 
 Entregables:
 
 - `AgentSession`, `SessionManager`, JSONL v3, ramas, fork/clone, migración.
-  (branching/fork, directorio por defecto, flags de CLI y migración hechos;
-  clone/extracción pendientes)
+  (branching/fork, clone, directorio por defecto, flags de CLI y migración
+  hechos)
 - Contexto: `AGENTS.md`/`CLAUDE.md`, skills, prompt templates, settings,
   project trust.
 - Tools `read` (hecho), `write` (hecho), `edit` (hecho), `ls` (hecho),
