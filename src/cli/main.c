@@ -10,6 +10,7 @@
 #include "ai/provider.h"
 #include "coding/compaction.h"
 #include "coding/events.h"
+#include "coding/prompts.h"
 #include "coding/resources.h"
 #include "coding/session.h"
 #include "coding/settings.h"
@@ -49,6 +50,8 @@ static void print_usage(FILE *out) {
 			"  --system, --system-prompt <text>  System prompt (text or file)\n"
 			"  --append-system-prompt <text>  Append to the system prompt\n"
 			"  -nc, --no-context-files  Disable AGENTS.md/CLAUDE.md discovery\n"
+			"  --prompt-template <path>  Load a prompt template file or directory (repeatable)\n"
+			"  -np, --no-prompt-templates  Disable prompt template discovery\n"
 			"  --max-tokens <n>     Maximum output tokens\n"
 			"  --api-key <key>      Explicit API key (otherwise auth.json or env)\n"
 			"  --base-url <url>     Override the provider base URL\n"
@@ -57,7 +60,7 @@ static void print_usage(FILE *out) {
 			"Commands:\n"
 			"  models list          List built-in models\n"
 			"\n"
-			"Milestone M4: coding tools, sessions, tool filtering, and text/json modes.\n",
+			"Milestone M4: coding tools, sessions, prompt templates, and text/json modes.\n",
 			TAU_VERSION);
 }
 
@@ -248,6 +251,9 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	const char *fork_arg = NULL;
 	const char *tools_opt = NULL;
 	const char *exclude_tools_opt = NULL;
+	const char **prompt_template_paths = NULL;
+	size_t prompt_template_count = 0;
+	size_t prompt_template_cap = 0;
 	const tau_ai_model *model_info;
 	tau_ai_model_spec spec;
 	tau_ai_auth auth;
@@ -274,6 +280,8 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	tau_str append_prompt_text;
 	tau_str settings_tools_csv;
 	tau_str built_prompt;
+	tau_str expanded_prompt;
+	tau_prompt_templates prompt_templates;
 	json_event_output out;
 	text_event_output text_out;
 	tau_err err;
@@ -288,6 +296,8 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	bool continue_session = false;
 	bool no_tools = false;
 	bool no_context_files = false;
+	bool no_prompt_templates = false;
+	bool prompt_expanded = false;
 	int exit_code = 1;
 	int i;
 	int rc;
@@ -307,6 +317,8 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	tau_str_init(&append_prompt_text);
 	tau_str_init(&settings_tools_csv);
 	tau_str_init(&built_prompt);
+	tau_str_init(&expanded_prompt);
+	tau_prompt_templates_init(&prompt_templates);
 	tau_coding_tools_init(&tools);
 	tau_ai_auth_init(&auth);
 	tau_err_clear(&err);
@@ -390,6 +402,40 @@ static int cmd_agent(int argc, char **argv, bool json) {
 			no_context_files = true;
 			continue;
 		}
+		if (strcmp(argv[i], "--prompt-template") == 0) {
+			if (i + 1 >= argc) {
+				fprintf(stderr, "tau: --prompt-template requires a path\n");
+				exit_code = 2;
+				goto cleanup;
+			}
+			if (prompt_template_count == prompt_template_cap) {
+				size_t next_cap = prompt_template_cap == 0 ? 4 : prompt_template_cap * 2;
+				const char **next;
+
+				if (next_cap < prompt_template_cap ||
+					next_cap > SIZE_MAX / sizeof(*next)) {
+					fprintf(stderr, "tau: too many prompt template paths\n");
+					exit_code = 2;
+					goto cleanup;
+				}
+				next = (const char **)realloc(prompt_template_paths,
+											 next_cap * sizeof(*next));
+				if (next == NULL) {
+					fprintf(stderr, "tau: out of memory\n");
+					exit_code = 2;
+					goto cleanup;
+				}
+				prompt_template_paths = next;
+				prompt_template_cap = next_cap;
+			}
+			prompt_template_paths[prompt_template_count++] = argv[++i];
+			continue;
+		}
+		if (strcmp(argv[i], "--no-prompt-templates") == 0 ||
+			strcmp(argv[i], "-np") == 0) {
+			no_prompt_templates = true;
+			continue;
+		}
 		if (strcmp(argv[i], "--api-key") == 0 && i + 1 < argc) {
 			api_key_opt = argv[++i];
 			continue;
@@ -460,6 +506,15 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	if (rc != TAU_OK) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
+	}
+	if (!no_prompt_templates || prompt_template_count != 0) {
+		rc = tau_prompt_templates_load(cwd.data, agent_dir.data, prompt_template_paths,
+									   prompt_template_count, !no_prompt_templates,
+									   &prompt_templates, &err);
+		if (rc != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			goto cleanup;
+		}
 	}
 	if (model_text == NULL) {
 		const char *settings_provider = settings.default_provider;
@@ -605,6 +660,15 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	if (rc != TAU_OK) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
+	}
+	rc = tau_prompt_expand(prompt, &prompt_templates, &expanded_prompt, &prompt_expanded,
+						   &err);
+	if (rc != TAU_OK) {
+		fprintf(stderr, "tau: %s\n", err.message);
+		goto cleanup;
+	}
+	if (prompt_expanded) {
+		prompt = expanded_prompt.data;
 	}
 
 	if (!no_session && session_path == NULL &&
@@ -820,6 +884,9 @@ cleanup:
 		tau_ai_faux_free(&compaction_faux);
 	}
 	tau_ai_auth_free(&auth);
+	tau_prompt_templates_free(&prompt_templates);
+	tau_str_free(&expanded_prompt);
+	free(prompt_template_paths);
 	tau_str_free(&built_prompt);
 	tau_str_free(&settings_tools_csv);
 	tau_str_free(&append_prompt_text);

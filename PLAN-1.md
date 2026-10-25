@@ -4,8 +4,8 @@ Fecha: 2026-10-25
 Estado: M2 y M3 completados. M4 (coding core) en progreso: las siete tools
 integradas (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el núcleo
 de sesiones JSONL v3 (con branching/fork, descubrimiento de directorio, flags
-de sesión, migración v1/v2 y extracción de ramas), compactación automática y
-`--mode json` están implementados. M3 (agent core) queda
+de sesión, migración v1/v2 y extracción de ramas), compactación automática,
+prompt templates y `--mode json` están implementados. M3 (agent core) queda
 cerrado con una divergencia consciente: los callbacks C de tools son síncronos
 y no se solapan, aunque el scheduling paralelo y el orden de eventos siguen a
 `pi`. Este documento es el plan operativo para retomar el trabajo después de
@@ -33,6 +33,7 @@ Documentos relacionados:
 - `RESUMEN-15.md`: `--print` sobre el agent loop y flags de sesión.
 - `RESUMEN-16.md`: settings, contexto `AGENTS.md`/`CLAUDE.md` y system prompt.
 - `RESUMEN-17.md`: compactación automática de contexto.
+- `RESUMEN-18.md`: prompt templates y expansión de comandos `/name`.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -99,6 +100,9 @@ proveedores.
 - `src/coding/compaction.[ch]`: estimación de tokens, umbral de compactación,
   selección del punto de corte en límites de turno de usuario, resumen con una
   llamada one-shot al proveedor y append de la entrada `compaction`.
+- `src/coding/prompts.[ch]`: descubrimiento no recursivo de `*.md` en
+  `prompts/` global y `.pi/prompts`, frontmatter mínimo, parseo de argumentos
+  con comillas y sustitución `$1`/`$@`/`$ARGUMENTS`/defaults/slices.
 - `src/coding/events.[ch]`: serialización JSON de eventos de agente, mensajes,
   streaming y tool execution.
 - `src/coding/settings.[ch]`: capas `$TAU_CODING_AGENT_DIR/settings.json` y
@@ -110,12 +114,12 @@ proveedores.
   `SYSTEM.md`/`APPEND_SYSTEM.md` y composición del system prompt.
 - `src/cli/main.c`: `--version`, `--help`, `models list`, `--print` y
   `--mode json` con `--session`, `--session-dir`, `-c`, `--session-id`,
-  `--fork`, `--no-session`, `--system-prompt`, `--append-system-prompt` y
-  `--no-context-files`.
+  `--fork`, `--no-session`, `--system-prompt`, `--append-system-prompt`,
+  `--no-context-files`, `--prompt-template` y `--no-prompt-templates`/`-np`.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 51 tests CTest (35 unitarios + 16 CLI), verdes en Debug/Release GCC,
+- 53 tests CTest (36 unitarios + 17 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
@@ -126,10 +130,19 @@ proveedores.
   eventos de `pi`; una API asíncrona de tools queda diferida hasta que M4+ la
   necesite.
 
+### Divergencias de M4
+
+- La compactación no parte turnos: elige el mensaje de usuario más cercano
+  hacia atrás como `firstKeptEntryId`. Es automática antes del prompt; no hay
+  comando manual `/compact` en el modo non-interactive.
+- El frontmatter de prompt templates soporta `description` y `argument-hint`
+  como pares `clave: valor`; no se implementa YAML completo. Los templates
+  sólo se expanden desde la CLI (`/name args`), no se anuncian como comandos
+  interactivos.
+
 ### No implementado (M4+)
 
-- Compactación manual, usage/costos, cache stats, skills, prompt templates y
-  project trust.
+- Compactación manual, usage/costos, cache stats, skills y project trust.
 - RPC y API C estable.
 - TUI.
 
@@ -351,12 +364,12 @@ Progreso: las siete tools integradas, el núcleo de sesiones JSONL v3 con
 branching/fork, descubrimiento de directorio, flags de sesión en la CLI,
 migración v1/v2, extracción de ramas, filtrado de tools, `--print` unificado,
 `--mode json`, settings por capas, contexto `AGENTS.md`/`CLAUDE.md`, system
-prompt y compactación automática están implementados y testeados. Siguiente:
-usage/costos, skills y prompt templates.
+prompt, compactación automática y prompt templates están implementados y
+testados. Siguiente: usage/costos, skills y project trust.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
 - System prompt, AGENTS/CLAUDE, skills, prompt templates, settings, trust.
-  (AGENTS/CLAUDE, settings y system prompt hechos; skills, prompt templates y
+  (AGENTS/CLAUDE, settings, system prompt y prompt templates hechos; skills y
   trust quedan pendientes)
 - Tools `read`, `write`, `edit`, `bash`, `ls`, `grep`, `find`.
 - Compactación automática (hecha), manual, usage/costos, modos
@@ -438,3 +451,4 @@ usage/costos, skills y prompt templates.
 32. [x] Implementar compactación automática.
 33. [x] Implementar `--tools`, `--exclude-tools` y `--no-tools`.
 34. [x] Unificar `--print` con el agent loop y soportar flags de sesión.
+35. [x] Implementar prompt templates y expansión `/name`.

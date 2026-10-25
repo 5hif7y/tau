@@ -6,7 +6,8 @@ Status: M2 and M3 complete. M4 (coding core) is in progress: all seven built-in
 coding tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, and `bash`) are
 implemented, along with the JSONL v3 session core (branch/fork/clone, storage
 discovery, session CLI flags, and v1/v2 migration), automatic context
-compaction, and `--mode json`. The I/O runtime (reactor, streams, HTTP, SSE), core
+compaction, prompt-template discovery and expansion, and `--mode json`. The
+I/O runtime (reactor, streams, HTTP, SSE), core
 crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
 deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
@@ -33,8 +34,8 @@ loading/appending/saving, branching and forking, branch extraction, default
 session-directory discovery, `--session-dir`, `-c`, `--session-id`, `--fork`,
 active-branch history, v1/v2 migration, message and event serialization,
 layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
-composition, automatic context compaction, and `--mode json`. RPC remains in
-M5.
+composition, automatic context compaction, prompt-template discovery and
+expansion, and `--mode json`. RPC remains in M5.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -49,7 +50,7 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-11.md](RESUMEN-11.md), [RESUMEN-12.md](RESUMEN-12.md),
   [RESUMEN-13.md](RESUMEN-13.md), [RESUMEN-14.md](RESUMEN-14.md),
   [RESUMEN-15.md](RESUMEN-15.md), [RESUMEN-16.md](RESUMEN-16.md),
-  [RESUMEN-17.md](RESUMEN-17.md)
+  [RESUMEN-17.md](RESUMEN-17.md), [RESUMEN-18.md](RESUMEN-18.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -90,7 +91,12 @@ Requirements:
 
 `--print` accepts `--model provider/id[:thinking]`, `--system` /
 `--system-prompt`, `--append-system-prompt`, `--no-context-files`,
-`--max-tokens`, `--api-key`, and `--base-url`. `--mode json` accepts the same
+`--max-tokens`, `--api-key`, and `--base-url`. Prompt templates are discovered
+in `$TAU_CODING_AGENT_DIR/prompts` and `<cwd>/.pi/prompts`;
+`--prompt-template <path>` adds a file or directory and
+`--no-prompt-templates`/`-np` disables discovery. A leading `/name args`
+prompt expands with `$1`, `$@`, `$ARGUMENTS`, `${N:-default}`, and
+`${@:N[:L]}` substitution. `--mode json` accepts the same
 model/auth flags plus `--session <path>` and `--no-session`; it emits a JSONL
 session header followed by agent events. Settings are read from
 `$TAU_CODING_AGENT_DIR/settings.json` (falling back to `~/.pi/agent`) and
@@ -127,13 +133,14 @@ overrides the deterministic faux response in tests.
   (combined output, timeout, tail truncation). Also JSONL v3 sessions
   (branching, fork, branch extraction, default-directory discovery, recent/ID
   lookup, session CLI flags, active-branch history, v1/v2 migration),
-  automatic context compaction, layered settings, `AGENTS.md`/`CLAUDE.md`
-  context discovery, system-prompt composition, and agent-event JSON
-  serialization.
+  automatic context compaction, prompt-template discovery and expansion,
+  layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
+  composition, and agent-event JSON serialization.
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries/execution, and random bytes.
 - `src/cli/` — CLI entry point, `tau models list`, `tau --print`, and
-  `tau --mode json` with session selection flags.
+  `tau --mode json` with session selection, tool filtering, and prompt
+  template flags.
 - `test/` — CTest suites, shared assertions, the local HTTP test server, and
   ported SSE fixtures with provenance.
 - `third_party/` — pinned `yyjson` and `utf8proc`.
@@ -141,9 +148,9 @@ overrides the deterministic faux response in tests.
 
 ## Current verification
 
-51 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
+53 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
 ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
 248 checks, `test_session` runs 432 checks, `test_events` runs 36 checks,
-`test_settings` runs 54 checks, `test_resources` runs 92 checks, and
-`test_compaction` runs 61 checks.
+`test_settings` runs 54 checks, `test_resources` runs 92 checks,
+`test_compaction` runs 61 checks, and `test_prompts` runs 123 checks.
 Tests use only local `127.0.0.1` servers and never contact external networks.
