@@ -41,4 +41,5 @@ Estado: M4 en progreso. Continúa `RESUMEN-12.md` (migración v1/v2).
 
 ## Pendiente
 
-- Compactación, settings/`AGENTS.md`, `--tools` y flags de sesión en `--print`.
+- Compactación, settings/`AGENTS.md`, `--tools` (hecho en `RESUMEN-14.md`) y
+  flags de sesión en `--print`.

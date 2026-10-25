@@ -39,6 +39,9 @@ static void print_usage(FILE *out) {
 			"  --fork <path|id>     Fork a session into a new session (json mode)\n"
 			"  --session-dir <dir>  Session storage directory (json mode)\n"
 			"  --no-session         Keep the session in memory (json mode)\n"
+			"  -t, --tools <list>   Comma-separated tool allowlist (json mode)\n"
+			"  -xt, --exclude-tools <list>  Comma-separated tool denylist (json mode)\n"
+			"  -nt, --no-tools      Disable all built-in tools (json mode)\n"
 			"  --model <model>      provider/id[:thinking] (default: catalog default)\n"
 			"  --system <text>      System prompt\n"
 			"  --max-tokens <n>     Maximum output tokens\n"
@@ -417,6 +420,8 @@ static int cmd_json(int argc, char **argv) {
 	const char *session_dir_opt = NULL;
 	const char *session_id = NULL;
 	const char *fork_arg = NULL;
+	const char *tools_opt = NULL;
+	const char *exclude_tools_opt = NULL;
 	const tau_ai_model *model_info;
 	tau_ai_model_spec spec;
 	tau_ai_auth auth;
@@ -444,6 +449,7 @@ static int cmd_json(int argc, char **argv) {
 	bool faux_ready = false;
 	bool no_session = false;
 	bool continue_session = false;
+	bool no_tools = false;
 	int exit_code = 1;
 	int i;
 	int rc;
@@ -487,6 +493,20 @@ static int cmd_json(int argc, char **argv) {
 		}
 		if (strcmp(argv[i], "--no-session") == 0) {
 			no_session = true;
+			continue;
+		}
+		if (strcmp(argv[i], "--no-tools") == 0 || strcmp(argv[i], "-nt") == 0) {
+			no_tools = true;
+			continue;
+		}
+		if ((strcmp(argv[i], "--tools") == 0 || strcmp(argv[i], "-t") == 0) &&
+			i + 1 < argc) {
+			tools_opt = argv[++i];
+			continue;
+		}
+		if ((strcmp(argv[i], "--exclude-tools") == 0 || strcmp(argv[i], "-xt") == 0) &&
+			i + 1 < argc) {
+			exclude_tools_opt = argv[++i];
 			continue;
 		}
 		if (strcmp(argv[i], "--model") == 0 && i + 1 < argc) {
@@ -686,6 +706,10 @@ static int cmd_json(int argc, char **argv) {
 	rc = tau_coding_tools_set_cwd(&tools, cwd.data, &err);
 	if (rc == TAU_OK) {
 		rc = tau_coding_tools_make(&tools, tool_list, 7, &tool_count, &err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_coding_tools_select(tool_list, &tool_count, tools_opt, exclude_tools_opt,
+									 no_tools, &err);
 	}
 	if (rc != TAU_OK) {
 		fprintf(stderr, "tau: %s\n", err.message);

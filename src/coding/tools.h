@@ -34,4 +34,12 @@ void tau_coding_tools_set_read_limits(tau_coding_tools *tools, size_t max_lines,
 int tau_coding_tools_make(tau_coding_tools *tools, tau_agent_tool *out, size_t cap,
 						  size_t *out_len, tau_err *err);
 
+/*
+ * Filter a tool array in place. allow_csv/deny_csv are comma-separated names or
+ * simple globs ("read", "re*", "*"). allow_csv may instead contain only +name
+ * and -name modifiers. no_tools clears the selection.
+ */
+int tau_coding_tools_select(tau_agent_tool *tools, size_t *count, const char *allow_csv,
+							const char *deny_csv, bool no_tools, tau_err *err);
+
 #endif

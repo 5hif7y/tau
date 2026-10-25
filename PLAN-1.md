@@ -29,6 +29,7 @@ Documentos relacionados:
 - `RESUMEN-11.md`: flags de sesión en la CLI e historial de la rama activa.
 - `RESUMEN-12.md`: migración de sesiones v1/v2 a v3.
 - `RESUMEN-13.md`: extracción de una rama a una sesión nueva.
+- `RESUMEN-14.md`: selección de tools en la CLI.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -100,7 +101,7 @@ proveedores.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 45 tests CTest (32 unitarios + 13 CLI), verdes en Debug/Release GCC,
+- 46 tests CTest (32 unitarios + 14 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
@@ -334,8 +335,8 @@ Criterios de cierre (cumplidos):
 
 Progreso: las siete tools integradas, el núcleo de sesiones JSONL v3 con
 branching/fork, descubrimiento de directorio, flags de sesión en la CLI,
-migración v1/v2, extracción de ramas y `--mode json` están implementados y
-testeados. Siguiente: compactación y settings/`AGENTS.md`.
+migración v1/v2, extracción de ramas, filtrado de tools y `--mode json` están
+implementados y testeados. Siguiente: compactación y settings/`AGENTS.md`.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
 - System prompt, AGENTS/CLAUDE, skills, prompt templates, settings, trust.
@@ -416,3 +417,4 @@ testeados. Siguiente: compactación y settings/`AGENTS.md`.
 30. [ ] Implementar settings/`AGENTS.md` y llevar las flags de sesión a `--print`.
 31. [x] Implementar `createBranchedSession`/clone.
 32. [ ] Implementar compactación.
+33. [x] Implementar `--tools`, `--exclude-tools` y `--no-tools`.

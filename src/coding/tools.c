@@ -1862,6 +1862,217 @@ void tau_coding_tools_set_read_limits(tau_coding_tools *tools, size_t max_lines,
 	tools->max_read_bytes = max_bytes != 0 ? max_bytes : TAU_CODING_DEFAULT_MAX_BYTES;
 }
 
+static char *trim_token(char *text) {
+	char *end;
+
+	while (*text == ' ' || *text == '\t') {
+		text++;
+	}
+	end = text + strlen(text);
+	while (end > text && (end[-1] == ' ' || end[-1] == '\t')) {
+		end--;
+	}
+	*end = '\0';
+	return text;
+}
+
+static int split_csv(const char *csv, char ***out, size_t *out_len, tau_err *err) {
+	char *copy;
+	char *save = NULL;
+	char *token;
+	char **items = NULL;
+	size_t len = 0;
+	size_t cap = 0;
+	int rc = TAU_OK;
+
+	*out = NULL;
+	*out_len = 0;
+	if (csv == NULL) {
+		return TAU_OK;
+	}
+	copy = strdup(csv);
+	if (copy == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "coding", "out of memory parsing tool list");
+		return TAU_ERR_NOMEM;
+	}
+	token = strtok_r(copy, ",", &save);
+	while (token != NULL) {
+		char *name = trim_token(token);
+
+		if (name[0] != '\0') {
+			char **grown;
+			char *item;
+
+			if (len == cap) {
+				size_t next = cap == 0 ? 8 : cap * 2;
+
+				grown = (char **)realloc(items, next * sizeof(*grown));
+				if (grown == NULL) {
+					rc = TAU_ERR_NOMEM;
+					goto done;
+				}
+				items = grown;
+				cap = next;
+			}
+			item = strdup(name);
+			if (item == NULL) {
+				rc = TAU_ERR_NOMEM;
+				goto done;
+			}
+			items[len++] = item;
+		}
+		token = strtok_r(NULL, ",", &save);
+	}
+	*out = items;
+	*out_len = len;
+	items = NULL;
+	len = 0;
+
+done:
+	if (rc != TAU_OK) {
+		tau_err_set(err, TAU_ERR_NOMEM, "coding", "out of memory parsing tool list");
+	}
+	while (len > 0) {
+		free(items[--len]);
+	}
+	free(items);
+	free(copy);
+	return rc;
+}
+
+static void free_csv(char **items, size_t len) {
+	size_t i;
+
+	for (i = 0; i < len; i++) {
+		free(items[i]);
+	}
+	free(items);
+}
+
+static bool tool_pattern_match(const char *pattern, const char *name) {
+	size_t len;
+
+	if (pattern == NULL || name == NULL) {
+		return false;
+	}
+	if (strcmp(pattern, "*") == 0) {
+		return true;
+	}
+	len = strlen(pattern);
+	if (len != 0 && pattern[len - 1] == '*') {
+		return strncmp(pattern, name, len - 1) == 0;
+	}
+	return strcmp(pattern, name) == 0;
+}
+
+int tau_coding_tools_select(tau_agent_tool *tools, size_t *count, const char *allow_csv,
+							const char *deny_csv, bool no_tools, tau_err *err) {
+	char **allow = NULL;
+	char **deny = NULL;
+	size_t allow_len = 0;
+	size_t deny_len = 0;
+	bool *selected = NULL;
+	size_t i;
+	size_t write = 0;
+	bool allow_modifiers = false;
+	bool allow_plain = false;
+	int rc;
+
+	if (tools == NULL || count == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "coding", "null tool list or count");
+		return TAU_ERR_INVALID;
+	}
+	rc = split_csv(allow_csv, &allow, &allow_len, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	rc = split_csv(deny_csv, &deny, &deny_len, err);
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	if (*count != 0) {
+		selected = (bool *)malloc(*count * sizeof(*selected));
+		if (selected == NULL) {
+			tau_err_set(err, TAU_ERR_NOMEM, "coding", "out of memory selecting tools");
+			rc = TAU_ERR_NOMEM;
+			goto done;
+		}
+	}
+	for (i = 0; i < *count; i++) {
+		selected[i] = true;
+	}
+	if (no_tools) {
+		for (i = 0; i < *count; i++) {
+			selected[i] = false;
+		}
+	} else if (allow != NULL) {
+		for (i = 0; i < allow_len; i++) {
+			if (allow[i][0] == '+' || allow[i][0] == '-') {
+				allow_modifiers = true;
+			} else {
+				allow_plain = true;
+			}
+		}
+		if (allow_modifiers && allow_plain) {
+			tau_err_set(err, TAU_ERR_INVALID, "coding",
+						"tool names cannot be mixed with +name or -name entries");
+			rc = TAU_ERR_INVALID;
+			goto done;
+		}
+		if (allow_modifiers) {
+			size_t j;
+
+			for (i = 0; i < allow_len; i++) {
+				const char *name = allow[i] + 1;
+
+				if (name[0] == '\0') {
+					continue;
+				}
+				for (j = 0; j < *count; j++) {
+					if (strcmp(tools[j].name, name) == 0) {
+						selected[j] = allow[i][0] == '+';
+					}
+				}
+			}
+		} else {
+			for (i = 0; i < *count; i++) {
+				selected[i] = false;
+			}
+			for (i = 0; i < allow_len; i++) {
+				size_t j;
+
+				for (j = 0; j < *count; j++) {
+					if (tool_pattern_match(allow[i], tools[j].name)) {
+						selected[j] = true;
+					}
+				}
+			}
+		}
+	}
+	for (i = 0; i < deny_len; i++) {
+		size_t j;
+
+		for (j = 0; j < *count; j++) {
+			if (tool_pattern_match(deny[i], tools[j].name)) {
+				selected[j] = false;
+			}
+		}
+	}
+	for (i = 0; i < *count; i++) {
+		if (selected[i]) {
+			tools[write++] = tools[i];
+		}
+	}
+	*count = write;
+	rc = TAU_OK;
+
+done:
+	free(selected);
+	free_csv(deny, deny_len);
+	free_csv(allow, allow_len);
+	return rc;
+}
+
 int tau_coding_tools_make(tau_coding_tools *tools, tau_agent_tool *out, size_t cap,
 						  size_t *out_len, tau_err *err) {
 	if (tools == NULL || out == NULL || out_len == NULL) {

@@ -44,6 +44,10 @@ add_test(NAME cli_json_events COMMAND tau --mode json --no-session --model faux/
 	--faux-text "json hello" hi)
 set_tests_properties(cli_json_events PROPERTIES PASS_REGULAR_EXPRESSION "\"type\":\"agent_end\"")
 
+add_test(NAME cli_json_tools COMMAND tau --mode json --no-session --model faux/faux
+	--tools read,write --exclude-tools write --faux-text "tools hello" hi)
+set_tests_properties(cli_json_tools PROPERTIES PASS_REGULAR_EXPRESSION "\"type\":\"agent_end\"")
+
 add_test(NAME cli_json_session COMMAND tau --mode json --session
 	${CMAKE_CURRENT_BINARY_DIR}/cli-json-session.jsonl --model faux/faux --faux-text "stored" hi)
 set_tests_properties(cli_json_session PROPERTIES PASS_REGULAR_EXPRESSION "\"type\":\"session\"")

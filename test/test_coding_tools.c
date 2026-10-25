@@ -642,6 +642,70 @@ static void test_read_empty_file(const char *dir) {
 	tau_coding_tools_free(&tools);
 }
 
+static void test_tool_selection(void) {
+	tau_coding_tools tools;
+	tau_agent_tool agent_tools[7];
+	tau_err err;
+	size_t count;
+
+	tau_coding_tools_init(&tools);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 7, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_select(agent_tools, &count, "read,write", NULL, false,
+											 &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(count, 2);
+	TAU_CHECK_STR_EQ(agent_tools[0].name, "read");
+	TAU_CHECK_STR_EQ(agent_tools[1].name, "write");
+
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 7, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_select(agent_tools, &count, "*", NULL, false, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(count, 7);
+
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 7, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_select(agent_tools, &count, "re*", NULL, false, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(count, 1);
+	TAU_CHECK_STR_EQ(agent_tools[0].name, "read");
+
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 7, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_select(agent_tools, &count, NULL, "bash,write", false,
+											 &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(count, 5);
+	TAU_CHECK_STR_EQ(agent_tools[0].name, "read");
+	TAU_CHECK_STR_EQ(agent_tools[4].name, "grep");
+
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 7, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_select(agent_tools, &count, "-bash,-write", NULL, false,
+											 &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(count, 5);
+
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 7, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_select(agent_tools, &count, "+read,-read,-bash", NULL,
+											 false, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(count, 5);
+
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 7, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_select(agent_tools, &count, "read", NULL, true, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(count, 0);
+
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 7, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_select(agent_tools, &count, "read,-write", NULL, false,
+											 &err),
+					 TAU_ERR_INVALID);
+
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 7, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_select(agent_tools, &count, "", NULL, false, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(count, 7);
+
+	tau_coding_tools_free(&tools);
+}
+
 int main(void) {
 	tau_str dir;
 	tau_err err;
@@ -666,6 +730,7 @@ int main(void) {
 	test_bash_basic(dir.data);
 	test_read_rejects_binary(dir.data);
 	test_read_empty_file(dir.data);
+	test_tool_selection();
 	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
 	tau_str_free(&dir);
 	TAU_TEST_REPORT("test_coding_tools");
