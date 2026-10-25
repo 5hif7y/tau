@@ -26,9 +26,10 @@ is cooperative: when called from an agent event callback, the streaming
 providers stop at the next SSE event, emit a canceled error, and skip retries.
 M3 is closed with one accepted divergence: synchronous C tool callbacks do not
 overlap, although parallel scheduling and event order match `pi`. M4 now has
-the seven coding tools, JSONL v3 session loading/appending/saving, message and
-event serialization, and `--mode json`; branches/fork/clone, migration v1/v2,
-compaction, settings, and `AGENTS.md` handling remain. RPC remains in M5.
+the seven coding tools, JSONL v3 session loading/appending/saving, branching and
+forking, message and event serialization, and `--mode json`; clone/extract,
+migration v1/v2, compaction, settings, and `AGENTS.md` handling remain. RPC
+remains in M5.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -38,7 +39,8 @@ embedded C API. The interactive TUI is deferred.
 - Work summaries: [RESUMEN-1.md](RESUMEN-1.md), [RESUMEN-2.md](RESUMEN-2.md),
   [RESUMEN-3.md](RESUMEN-3.md), [RESUMEN-4.md](RESUMEN-4.md),
   [RESUMEN-5.md](RESUMEN-5.md), [RESUMEN-6.md](RESUMEN-6.md),
-  [RESUMEN-7.md](RESUMEN-7.md), [RESUMEN-8.md](RESUMEN-8.md)
+  [RESUMEN-7.md](RESUMEN-7.md), [RESUMEN-8.md](RESUMEN-8.md),
+  [RESUMEN-9.md](RESUMEN-9.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3, RPC/JSON event protocol, CLI behavior
 
@@ -102,8 +104,8 @@ overrides the deterministic faux response in tests.
   and CRLF preservation), `ls` (sorted entries, limits), `find` (glob
   patterns, recursive walk, `.git`/`node_modules` skipping), `grep` (POSIX
   regex/literal search, context lines, glob filters, limits), and `bash`
-  (combined output, timeout, tail truncation). Also JSONL v3 sessions and
-  agent-event JSON serialization.
+  (combined output, timeout, tail truncation). Also JSONL v3 sessions
+  (branching and fork), and agent-event JSON serialization.
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries/execution, and random bytes.
 - `src/cli/` — CLI entry point, `tau models list`, `tau --print`, and
@@ -117,5 +119,5 @@ overrides the deterministic faux response in tests.
 
 44 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 Clang ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
-217 checks, `test_session` runs 147 checks, and `test_events` runs 36 checks.
+217 checks, `test_session` runs 216 checks, and `test_events` runs 36 checks.
 Tests use only local `127.0.0.1` servers and never contact external networks.

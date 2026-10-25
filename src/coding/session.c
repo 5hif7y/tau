@@ -143,6 +143,31 @@ static void entry_free(session_entry *entry) {
 	memset(entry, 0, sizeof(*entry));
 }
 
+static int entry_copy(session_entry *dst, const session_entry *src, tau_err *err) {
+	int rc = TAU_OK;
+
+	memset(dst, 0, sizeof(*dst));
+	dst->type = dup_cstr(src->type, err);
+	dst->id = dup_cstr(src->id, err);
+	dst->parent_id = dup_cstr(src->parent_id, err);
+	dst->timestamp = dup_cstr(src->timestamp, err);
+	dst->json = dup_cstr(src->json, err);
+	if (dst->type == NULL || dst->id == NULL || dst->timestamp == NULL ||
+		dst->json == NULL || (src->parent_id != NULL && dst->parent_id == NULL)) {
+		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	if (rc == TAU_OK && src->has_message) {
+		rc = tau_ai_message_copy(&dst->message, &src->message, err);
+		if (rc == TAU_OK) {
+			dst->has_message = true;
+		}
+	}
+	if (rc != TAU_OK) {
+		entry_free(dst);
+	}
+	return rc;
+}
+
 static int ensure_capacity(tau_session *session, size_t extra, tau_err *err) {
 	session_entry *next;
 	size_t cap;
@@ -1507,6 +1532,82 @@ int tau_session_entry_at(const tau_session *session, size_t index,
 	out->timestamp = session->entries[index].timestamp;
 	out->message = session->entries[index].has_message ? &session->entries[index].message : NULL;
 	return TAU_OK;
+}
+
+int tau_session_branch(tau_session *session, const char *entry_id, tau_err *err) {
+	size_t i;
+
+	if (session == NULL || entry_id == NULL || entry_id[0] == '\0') {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null session or entry id");
+		return TAU_ERR_INVALID;
+	}
+	for (i = 0; i < session->len; i++) {
+		if (strcmp(session->entries[i].id, entry_id) == 0) {
+			return set_string(&session->leaf_id, entry_id, err);
+		}
+	}
+	tau_err_set(err, TAU_ERR_INVALID, "session", "entry %s not found", entry_id);
+	return TAU_ERR_INVALID;
+}
+
+void tau_session_reset_leaf(tau_session *session) {
+	if (session == NULL) {
+		return;
+	}
+	free(session->leaf_id);
+	session->leaf_id = NULL;
+}
+
+int tau_session_fork(const tau_session *source, const char *cwd, const char *path,
+					 tau_session **out, tau_err *err) {
+	tau_session *forked = NULL;
+	size_t i;
+	int rc;
+
+	if (source == NULL || path == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null source, path, or output");
+		return TAU_ERR_INVALID;
+	}
+	*out = NULL;
+	rc = tau_session_new(cwd, path, &forked, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	if (source->path != NULL) {
+		rc = set_string(&forked->parent_session, source->path, err);
+		if (rc != TAU_OK) {
+			goto fail;
+		}
+	}
+	rc = ensure_capacity(forked, source->len, err);
+	if (rc != TAU_OK) {
+		goto fail;
+	}
+	for (i = 0; i < source->len; i++) {
+		session_entry copy;
+
+		rc = entry_copy(&copy, &source->entries[i], err);
+		if (rc != TAU_OK) {
+			goto fail;
+		}
+		forked->entries[forked->len++] = copy;
+	}
+	if (source->leaf_id != NULL) {
+		rc = set_string(&forked->leaf_id, source->leaf_id, err);
+		if (rc != TAU_OK) {
+			goto fail;
+		}
+	}
+	rc = persist_all(forked, true, err);
+	if (rc != TAU_OK) {
+		goto fail;
+	}
+	*out = forked;
+	return TAU_OK;
+
+fail:
+	tau_session_free(forked);
+	return rc;
 }
 
 int tau_session_append_message(tau_session *session, const tau_ai_message *message,

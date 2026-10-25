@@ -77,7 +77,8 @@ serialización de mensajes/eventos y el modo JSON no interactivo.
 ## Divergencias y pendientes
 
 - No se implementó todavía migración v1/v2, branches/fork/clone ni
-  compactación. La carga solo acepta sesiones v3.
+  compactación. La carga solo acepta sesiones v3. (Actualización posterior:
+  branching/fork quedaron implementados en `RESUMEN-9.md`.)
 - El modo JSON no crea una sesión persistente por defecto; para persistir hay
   que pasar `--session`. El directorio automático de sesiones de `pi` queda
   pendiente.

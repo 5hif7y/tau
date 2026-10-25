@@ -62,6 +62,20 @@ int tau_session_append_usage(tau_session *session, const char *kind, const char 
 							 const char *model, const tau_ai_usage *usage, const char *note,
 							 char **out_id, tau_err *err);
 
+/*
+ * Branching changes only the in-memory leaf; existing entries stay untouched.
+ * The next append creates a child of entry_id (or a new root after reset).
+ */
+int tau_session_branch(tau_session *session, const char *entry_id, tau_err *err);
+void tau_session_reset_leaf(tau_session *session);
+
+/*
+ * Fork a session into a new file: a fresh header (new id/timestamp/cwd and
+ * parentSession=source path) plus copies of every entry from the source.
+ */
+int tau_session_fork(const tau_session *source, const char *cwd, const char *path,
+					 tau_session **out, tau_err *err);
+
 /* Write header + all entries, replacing the file if it already exists. */
 int tau_session_write(tau_session *session, tau_err *err);
 /* Write the header and all entries only if the file has not been flushed. */

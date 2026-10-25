@@ -30,6 +30,19 @@ static bool file_contains(const char *path, const char *needle) {
 	return found;
 }
 
+static void init_text_message(tau_ai_message *message, tau_ai_role role, int64_t timestamp,
+							 const char *text) {
+	tau_ai_content *content;
+	tau_err err;
+
+	tau_ai_message_init(message, role, timestamp);
+	content = tau_ai_message_add(message, TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(content != NULL);
+	if (content != NULL) {
+		TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, text, strlen(text), &err), TAU_OK);
+	}
+}
+
 static void test_header_and_message_roundtrip(void) {
 	tau_str dir;
 	tau_str path;
@@ -312,6 +325,139 @@ static void test_persist_failure_is_safe(void) {
 	tau_str_free(&dir);
 }
 
+static void test_branching(void) {
+	tau_str dir;
+	tau_str path;
+	tau_session *session = NULL;
+	tau_session *loaded = NULL;
+	tau_session_entry_view view;
+	tau_ai_message message;
+	tau_err err;
+	char *user_id = NULL;
+	char *assistant_id = NULL;
+	char *branch_id = NULL;
+
+	tau_str_init(&dir);
+	tau_str_init(&path);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&path, dir.data, "branch.jsonl", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_new(dir.data, path.data, &session, &err), TAU_OK);
+
+	init_text_message(&message, TAU_AI_ROLE_USER, 1, "question");
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, &user_id, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	init_text_message(&message, TAU_AI_ROLE_ASSISTANT, 2, "first answer");
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, &assistant_id, &err),
+					 TAU_OK);
+	tau_ai_message_free(&message);
+
+	TAU_CHECK_INT_EQ(tau_session_branch(session, user_id, &err), TAU_OK);
+	TAU_CHECK_STR_EQ(tau_session_leaf_id(session), user_id);
+	TAU_CHECK_INT_EQ(tau_session_branch(session, "missing", &err), TAU_ERR_INVALID);
+
+	init_text_message(&message, TAU_AI_ROLE_ASSISTANT, 3, "second answer");
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, &branch_id, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 3);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(session, 2, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.parent_id, user_id);
+	TAU_CHECK_STR_EQ(tau_session_leaf_id(session), branch_id);
+
+	TAU_CHECK_INT_EQ(tau_session_write(session, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(loaded), 3);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 1, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.parent_id, user_id);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 2, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.parent_id, user_id);
+	TAU_CHECK_STR_EQ(tau_session_leaf_id(loaded), branch_id);
+
+	tau_session_free(loaded);
+	tau_session_free(session);
+	free(branch_id);
+	free(assistant_id);
+	free(user_id);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&path);
+	tau_str_free(&dir);
+}
+
+static void test_fork(void) {
+	tau_str dir;
+	tau_str source_path;
+	tau_str fork_path;
+	tau_str header;
+	tau_session *source = NULL;
+	tau_session *forked = NULL;
+	tau_session *loaded = NULL;
+	tau_session_entry_view view;
+	tau_ai_message message;
+	tau_err err;
+	char *user_id = NULL;
+	char *assistant_id = NULL;
+	char *fork_user_id = NULL;
+
+	tau_str_init(&dir);
+	tau_str_init(&source_path);
+	tau_str_init(&fork_path);
+	tau_str_init(&header);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&source_path, dir.data, "source.jsonl", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&fork_path, dir.data, "fork.jsonl", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_new(dir.data, source_path.data, &source, &err), TAU_OK);
+	init_text_message(&message, TAU_AI_ROLE_USER, 1, "source question");
+	TAU_CHECK_INT_EQ(tau_session_append_message(source, &message, &user_id, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	init_text_message(&message, TAU_AI_ROLE_ASSISTANT, 2, "source answer");
+	TAU_CHECK_INT_EQ(tau_session_append_message(source, &message, &assistant_id, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	TAU_CHECK_INT_EQ(tau_session_branch(source, user_id, &err), TAU_OK);
+
+	TAU_CHECK_INT_EQ(tau_session_fork(source, dir.data, fork_path.data, &forked, &err), TAU_OK);
+	TAU_CHECK(forked != NULL);
+	TAU_CHECK(strcmp(tau_session_id(source), tau_session_id(forked)) != 0);
+	TAU_CHECK_STR_EQ(tau_session_path(forked), fork_path.data);
+	TAU_CHECK_STR_EQ(tau_session_cwd(forked), dir.data);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(forked), 2);
+	TAU_CHECK_STR_EQ(tau_session_leaf_id(forked), user_id);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(forked, 0, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.message->content[0].text, "source question");
+	TAU_CHECK_INT_EQ(tau_session_entry_at(forked, 1, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.message->content[0].text, "source answer");
+	TAU_CHECK_INT_EQ(tau_session_header_json(forked, &header, &err), TAU_OK);
+	TAU_CHECK(strstr(header.data, "\"parentSession\":\"") != NULL);
+	TAU_CHECK(strstr(header.data, source_path.data) != NULL);
+
+	init_text_message(&message, TAU_AI_ROLE_USER, 3, "fork question");
+	TAU_CHECK_INT_EQ(tau_session_append_message(forked, &message, &fork_user_id, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(forked), 3);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(forked, 2, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.parent_id, user_id);
+	TAU_CHECK_STR_EQ(tau_session_leaf_id(forked), fork_user_id);
+
+	TAU_CHECK_INT_EQ(tau_session_fork(source, dir.data, fork_path.data, &loaded, &err), TAU_ERR_IO);
+	TAU_CHECK(loaded == NULL);
+	TAU_CHECK_INT_EQ(tau_session_open(fork_path.data, &loaded, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(loaded), 3);
+	TAU_CHECK_STR_EQ(tau_session_leaf_id(loaded), fork_user_id);
+
+	tau_session_free(loaded);
+	tau_session_free(forked);
+	tau_session_free(source);
+	free(fork_user_id);
+	free(assistant_id);
+	free(user_id);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(fork_path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(source_path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&header);
+	tau_str_free(&fork_path);
+	tau_str_free(&source_path);
+	tau_str_free(&dir);
+}
+
 static void test_in_memory(void) {
 	tau_session *session = NULL;
 	tau_ai_message message;
@@ -337,6 +483,8 @@ int main(void) {
 	test_tool_result_roundtrip();
 	test_malformed_input();
 	test_persist_failure_is_safe();
+	test_branching();
+	test_fork();
 	test_in_memory();
 	TAU_TEST_REPORT("test_session");
 }
