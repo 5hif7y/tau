@@ -4,8 +4,8 @@ Port of [pi](https://github.com/earendil-works/pi) to C99.
 
 Status: M2 and M3 complete. M4 (coding core) is in progress: all seven built-in
 coding tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, and `bash`) are
-implemented, along with the JSONL v3 session core (branch/fork and storage
-discovery) and `--mode json`. The I/O
+implemented, along with the JSONL v3 session core (branch/fork, storage
+discovery, and session CLI flags) and `--mode json`. The I/O
 runtime (reactor, streams, HTTP, SSE), core
 crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
@@ -28,9 +28,10 @@ providers stop at the next SSE event, emit a canceled error, and skip retries.
 M3 is closed with one accepted divergence: synchronous C tool callbacks do not
 overlap, although parallel scheduling and event order match `pi`. M4 now has
 the seven coding tools, JSONL v3 session loading/appending/saving, branching and
-forking, default session-directory discovery, message and event serialization,
-and `--mode json`; CLI session flags, clone/extract, migration v1/v2,
-compaction, settings, and `AGENTS.md` handling remain. RPC remains in M5.
+forking, default session-directory discovery, `--session-dir`, `-c`,
+`--session-id`, `--fork`, active-branch history, message and event
+serialization, and `--mode json`; clone/extract, migration v1/v2, compaction,
+settings, and `AGENTS.md` handling remain. RPC remains in M5.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -41,7 +42,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-3.md](RESUMEN-3.md), [RESUMEN-4.md](RESUMEN-4.md),
   [RESUMEN-5.md](RESUMEN-5.md), [RESUMEN-6.md](RESUMEN-6.md),
   [RESUMEN-7.md](RESUMEN-7.md), [RESUMEN-8.md](RESUMEN-8.md),
-  [RESUMEN-9.md](RESUMEN-9.md), [RESUMEN-10.md](RESUMEN-10.md)
+  [RESUMEN-9.md](RESUMEN-9.md), [RESUMEN-10.md](RESUMEN-10.md),
+  [RESUMEN-11.md](RESUMEN-11.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3, RPC/JSON event protocol, CLI behavior
 
@@ -106,12 +108,12 @@ overrides the deterministic faux response in tests.
   patterns, recursive walk, `.git`/`node_modules` skipping), `grep` (POSIX
   regex/literal search, context lines, glob filters, limits), and `bash`
   (combined output, timeout, tail truncation). Also JSONL v3 sessions
-  (branching, fork, default-directory discovery, recent/ID lookup), and
-  agent-event JSON serialization.
+  (branching, fork, default-directory discovery, recent/ID lookup, session
+  CLI flags, active-branch history), and agent-event JSON serialization.
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries/execution, and random bytes.
 - `src/cli/` — CLI entry point, `tau models list`, `tau --print`, and
-  `tau --mode json`.
+  `tau --mode json` with session selection flags.
 - `test/` — CTest suites, shared assertions, the local HTTP test server, and
   ported SSE fixtures with provenance.
 - `third_party/` — pinned `yyjson` and `utf8proc`.
@@ -119,7 +121,7 @@ overrides the deterministic faux response in tests.
 
 ## Current verification
 
-44 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
+45 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
 ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
-217 checks, `test_session` runs 249 checks, and `test_events` runs 36 checks.
+217 checks, `test_session` runs 259 checks, and `test_events` runs 36 checks.
 Tests use only local `127.0.0.1` servers and never contact external networks.

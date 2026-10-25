@@ -310,7 +310,9 @@ int tau_session_find_recent(const char *dir, const char *cwd, tau_str *out, bool
 		tau_str_free(&resolved_cwd);
 		return rc;
 	}
-	qsort(entries, count, sizeof(*entries), compare_dir_desc);
+	if (count > 1) {
+		qsort(entries, count, sizeof(*entries), compare_dir_desc);
+	}
 	for (i = 0; i < count && !*found; i++) {
 		tau_str path;
 		tau_session *session = NULL;
@@ -1794,6 +1796,115 @@ const char *tau_session_leaf_id(const tau_session *session) {
 
 size_t tau_session_entry_count(const tau_session *session) {
 	return session != NULL ? session->len : 0;
+}
+
+int tau_session_active_messages(const tau_session *session, tau_ai_message **out,
+								size_t *out_len, tau_err *err) {
+	size_t *path = NULL;
+	tau_ai_message *messages = NULL;
+	size_t depth = 0;
+	size_t message_count = 0;
+	size_t current = SIZE_MAX;
+	size_t i;
+	int rc = TAU_OK;
+
+	if (session == NULL || out == NULL || out_len == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null session or output");
+		return TAU_ERR_INVALID;
+	}
+	*out = NULL;
+	*out_len = 0;
+	if (session->leaf_id == NULL) {
+		return TAU_OK;
+	}
+	for (i = 0; i < session->len; i++) {
+		if (strcmp(session->entries[i].id, session->leaf_id) == 0) {
+			current = i;
+			break;
+		}
+	}
+	if (current == SIZE_MAX) {
+		tau_err_set(err, TAU_ERR_STATE, "session", "leaf %s is not in the session",
+					session->leaf_id);
+		return TAU_ERR_STATE;
+	}
+	path = (size_t *)malloc(session->len * sizeof(*path));
+	if (path == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory walking session branch");
+		return TAU_ERR_NOMEM;
+	}
+	for (;;) {
+		const char *parent_id;
+
+		if (depth >= session->len) {
+			tau_err_set(err, TAU_ERR_STATE, "session", "cycle in session parent chain");
+			rc = TAU_ERR_STATE;
+			goto done;
+		}
+		path[depth++] = current;
+		parent_id = session->entries[current].parent_id;
+		if (parent_id == NULL) {
+			break;
+		}
+		current = SIZE_MAX;
+		for (i = 0; i < session->len; i++) {
+			if (strcmp(session->entries[i].id, parent_id) == 0) {
+				current = i;
+				break;
+			}
+		}
+		if (current == SIZE_MAX) {
+			tau_err_set(err, TAU_ERR_STATE, "session", "missing parent %s", parent_id);
+			rc = TAU_ERR_STATE;
+			goto done;
+		}
+	}
+	messages = (tau_ai_message *)calloc(depth, sizeof(*messages));
+	if (messages == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory collecting session messages");
+		rc = TAU_ERR_NOMEM;
+		goto done;
+	}
+	for (i = depth; i > 0; i--) {
+		const session_entry *entry = &session->entries[path[i - 1]];
+
+		if (entry->has_message) {
+			rc = tau_ai_message_copy(&messages[message_count], &entry->message, err);
+			if (rc != TAU_OK) {
+				goto done;
+			}
+			message_count++;
+		}
+	}
+	if (message_count == 0) {
+		free(messages);
+		messages = NULL;
+	}
+	*out = messages;
+	*out_len = message_count;
+	messages = NULL;
+
+done:
+	if (rc != TAU_OK && messages != NULL) {
+		for (i = 0; i < message_count; i++) {
+			tau_ai_message_free(&messages[i]);
+		}
+		free(messages);
+	}
+	free(path);
+	return rc;
+}
+
+void tau_session_active_messages_free(tau_ai_message *messages, size_t len) {
+	size_t i;
+
+	if (messages == NULL) {
+		return;
+	}
+	for (i = 0; i < len; i++) {
+		tau_ai_message_free(&messages[i]);
+	}
+	free(messages);
 }
 
 int tau_session_entry_at(const tau_session *session, size_t index,

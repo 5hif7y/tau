@@ -362,6 +362,17 @@ static void test_branching(void) {
 	TAU_CHECK_INT_EQ(tau_session_entry_at(session, 2, &view), TAU_OK);
 	TAU_CHECK_STR_EQ(view.parent_id, user_id);
 	TAU_CHECK_STR_EQ(tau_session_leaf_id(session), branch_id);
+	{
+		tau_ai_message *active = NULL;
+		size_t active_len = 0;
+
+		TAU_CHECK_INT_EQ(tau_session_active_messages(session, &active, &active_len, &err),
+						 TAU_OK);
+		TAU_CHECK_INT_EQ(active_len, 2);
+		TAU_CHECK_STR_EQ(active[0].content[0].text, "question");
+		TAU_CHECK_STR_EQ(active[1].content[0].text, "second answer");
+		tau_session_active_messages_free(active, active_len);
+	}
 
 	TAU_CHECK_INT_EQ(tau_session_write(session, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_OK);
@@ -371,6 +382,16 @@ static void test_branching(void) {
 	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 2, &view), TAU_OK);
 	TAU_CHECK_STR_EQ(view.parent_id, user_id);
 	TAU_CHECK_STR_EQ(tau_session_leaf_id(loaded), branch_id);
+	{
+		tau_ai_message *active = NULL;
+		size_t active_len = 0;
+
+		TAU_CHECK_INT_EQ(tau_session_active_messages(loaded, &active, &active_len, &err),
+						 TAU_OK);
+		TAU_CHECK_INT_EQ(active_len, 2);
+		TAU_CHECK_STR_EQ(active[1].content[0].text, "second answer");
+		tau_session_active_messages_free(active, active_len);
+	}
 
 	tau_session_free(loaded);
 	tau_session_free(session);
@@ -425,6 +446,16 @@ static void test_fork(void) {
 	TAU_CHECK_STR_EQ(view.message->content[0].text, "source question");
 	TAU_CHECK_INT_EQ(tau_session_entry_at(forked, 1, &view), TAU_OK);
 	TAU_CHECK_STR_EQ(view.message->content[0].text, "source answer");
+	{
+		tau_ai_message *active = NULL;
+		size_t active_len = 0;
+
+		TAU_CHECK_INT_EQ(tau_session_active_messages(forked, &active, &active_len, &err),
+						 TAU_OK);
+		TAU_CHECK_INT_EQ(active_len, 1);
+		TAU_CHECK_STR_EQ(active[0].content[0].text, "source question");
+		tau_session_active_messages_free(active, active_len);
+	}
 	TAU_CHECK_INT_EQ(tau_session_header_json(forked, &header, &err), TAU_OK);
 	TAU_CHECK(strstr(header.data, "\"parentSession\":\"") != NULL);
 	TAU_CHECK(strstr(header.data, source_path.data) != NULL);

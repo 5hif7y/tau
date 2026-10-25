@@ -49,6 +49,6 @@ Estado: M4 en progreso. Continúa `RESUMEN-9.md` (branching y fork).
 ## Pendiente
 
 - Integrar en la CLI `--session-dir`, `-c/--continue`, `--session-id` y
-  `--fork <path|id>`.
+  `--fork <path|id>`. (Hecho en `RESUMEN-11.md`.)
 - `createBranchedSession`/clone, migración v1/v2, compactación y
   settings/`AGENTS.md`.

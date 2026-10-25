@@ -56,6 +56,15 @@ int tau_session_entry_at(const tau_session *session, size_t index,
 						 tau_session_entry_view *out);
 
 /*
+ * Deep-copied messages on the active leaf-to-root path, in chronological
+ * order. The returned array must be freed with
+ * tau_session_active_messages_free(). It is empty when the leaf is NULL.
+ */
+int tau_session_active_messages(const tau_session *session, tau_ai_message **out,
+							size_t *out_len, tau_err *err);
+void tau_session_active_messages_free(tau_ai_message *messages, size_t len);
+
+/*
  * Serialize the session header as a single JSON object (without a newline).
  * The result is the first JSONL line emitted by --mode json.
  */

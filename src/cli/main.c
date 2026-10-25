@@ -12,7 +12,9 @@
 #include "coding/session.h"
 #include "coding/tools.h"
 #include "core/log.h"
+#include "core/uuid.h"
 #include "platform/fs.h"
+#include "platform/path.h"
 #include "platform/proc.h"
 
 #ifndef TAU_VERSION
@@ -32,6 +34,10 @@ static void print_usage(FILE *out) {
 			"  -p, --print <prompt> Run one prompt and print the assistant text\n"
 			"  --mode <mode>        Output mode: text (default) or json\n"
 			"  --session <path>     JSONL session file to open or create (json mode)\n"
+			"  -c, --continue       Continue most recent session for cwd (json mode)\n"
+			"  --session-id <id>    Open or create an exact session id (json mode)\n"
+			"  --fork <path|id>     Fork a session into a new session (json mode)\n"
+			"  --session-dir <dir>  Session storage directory (json mode)\n"
 			"  --no-session         Keep the session in memory (json mode)\n"
 			"  --model <model>      provider/id[:thinking] (default: catalog default)\n"
 			"  --system <text>      System prompt\n"
@@ -327,6 +333,79 @@ static void json_event_cb(const tau_agent_event *event, void *ctx) {
 	tau_str_free(&json);
 }
 
+static int prepare_session_dir(const char *cwd, const char *override, tau_str *out,
+							 tau_err *err) {
+	int rc;
+
+	if (override == NULL) {
+		return tau_session_default_dir(cwd, out, err);
+	}
+	rc = tau_path_expand_tilde(override, out, err);
+	if (rc == TAU_OK) {
+		rc = tau_fs_mkdir_p_mode(out->data, 0700, err);
+	}
+	return rc;
+}
+
+static int new_session_in_dir(const char *cwd, const char *dir, const char *id,
+							 tau_session **out, tau_err *err) {
+	char generated[37];
+	const char *use_id = id;
+	tau_str path;
+	int rc;
+
+	tau_str_init(&path);
+	if (use_id == NULL) {
+		rc = tau_uuid_v4_string(generated, err);
+		if (rc != TAU_OK) {
+			goto done;
+		}
+		use_id = generated;
+	}
+	rc = tau_session_default_path(dir, use_id, &path, err);
+	if (rc == TAU_OK) {
+		rc = tau_session_new_with_id(cwd, path.data, use_id, out, err);
+	}
+done:
+	tau_str_free(&path);
+	return rc;
+}
+
+static int open_or_create_session(const char *cwd, const char *path, tau_session **out,
+								  tau_err *err) {
+	if (tau_fs_exists(path)) {
+		return tau_session_open(path, out, err);
+	}
+	return tau_session_new(cwd, path, out, err);
+}
+
+static int resolve_fork_source(const char *arg, const char *dir, tau_str *out, tau_err *err) {
+	tau_str expanded;
+	bool found = false;
+	int rc;
+
+	tau_str_init(&expanded);
+	rc = tau_path_expand_tilde(arg, &expanded, err);
+	if (rc == TAU_OK && tau_fs_exists(expanded.data)) {
+		rc = tau_str_set(out, expanded.data, expanded.len, err);
+		tau_str_free(&expanded);
+		return rc;
+	}
+	tau_str_free(&expanded);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	rc = tau_session_find_id(dir, arg, out, &found, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	if (!found) {
+		tau_err_set(err, TAU_ERR_INVALID, "cli", "session '%s' not found", arg);
+		return TAU_ERR_INVALID;
+	}
+	return TAU_OK;
+}
+
 static int cmd_json(int argc, char **argv) {
 	const char *prompt = NULL;
 	const char *model_text = NULL;
@@ -335,6 +414,9 @@ static int cmd_json(int argc, char **argv) {
 	const char *base_url = NULL;
 	const char *faux_text = NULL;
 	const char *session_path = NULL;
+	const char *session_dir_opt = NULL;
+	const char *session_id = NULL;
+	const char *fork_arg = NULL;
 	const tau_ai_model *model_info;
 	tau_ai_model_spec spec;
 	tau_ai_auth auth;
@@ -349,6 +431,9 @@ static int cmd_json(int argc, char **argv) {
 	size_t tool_count = 0;
 	tau_str cwd;
 	tau_str header;
+	tau_str session_dir;
+	tau_str source_path;
+	tau_str target_path;
 	json_event_output out;
 	tau_err err;
 	char default_model[256];
@@ -358,6 +443,7 @@ static int cmd_json(int argc, char **argv) {
 	bool use_faux = false;
 	bool faux_ready = false;
 	bool no_session = false;
+	bool continue_session = false;
 	int exit_code = 1;
 	int i;
 	int rc;
@@ -365,6 +451,9 @@ static int cmd_json(int argc, char **argv) {
 	memset(&out, 0, sizeof(out));
 	tau_str_init(&cwd);
 	tau_str_init(&header);
+	tau_str_init(&session_dir);
+	tau_str_init(&source_path);
+	tau_str_init(&target_path);
 	tau_coding_tools_init(&tools);
 	tau_ai_auth_init(&auth);
 	tau_err_clear(&err);
@@ -378,6 +467,22 @@ static int cmd_json(int argc, char **argv) {
 		}
 		if (strcmp(argv[i], "--session") == 0 && i + 1 < argc) {
 			session_path = argv[++i];
+			continue;
+		}
+		if (strcmp(argv[i], "--session-dir") == 0 && i + 1 < argc) {
+			session_dir_opt = argv[++i];
+			continue;
+		}
+		if (strcmp(argv[i], "--continue") == 0 || strcmp(argv[i], "-c") == 0) {
+			continue_session = true;
+			continue;
+		}
+		if (strcmp(argv[i], "--session-id") == 0 && i + 1 < argc) {
+			session_id = argv[++i];
+			continue;
+		}
+		if (strcmp(argv[i], "--fork") == 0 && i + 1 < argc) {
+			fork_arg = argv[++i];
 			continue;
 		}
 		if (strcmp(argv[i], "--no-session") == 0) {
@@ -423,6 +528,24 @@ static int cmd_json(int argc, char **argv) {
 	}
 	if (prompt == NULL) {
 		fprintf(stderr, "tau: --mode json requires a prompt\n");
+		return 2;
+	}
+	if (no_session && (session_path != NULL || session_dir_opt != NULL ||
+					   continue_session || session_id != NULL || fork_arg != NULL)) {
+		fprintf(stderr, "tau: --no-session cannot be combined with session options\n");
+		return 2;
+	}
+	if (session_path != NULL && (session_dir_opt != NULL || continue_session ||
+							  session_id != NULL || fork_arg != NULL)) {
+		fprintf(stderr, "tau: --session cannot be combined with other session options\n");
+		return 2;
+	}
+	if (continue_session && (session_id != NULL || fork_arg != NULL)) {
+		fprintf(stderr, "tau: --continue cannot be combined with --session-id or --fork\n");
+		return 2;
+	}
+	if (session_id != NULL && fork_arg != NULL) {
+		fprintf(stderr, "tau: --session-id cannot be combined with --fork\n");
 		return 2;
 	}
 	if (model_text == NULL) {
@@ -486,17 +609,66 @@ static int cmd_json(int argc, char **argv) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
 	}
-	if (!no_session && session_path != NULL) {
-		if (tau_fs_exists(session_path)) {
-			rc = tau_session_open(session_path, &session, &err);
-		} else {
-			rc = tau_session_new(cwd.data, session_path, &session, &err);
+	if (!no_session && session_path == NULL &&
+		(fork_arg != NULL || continue_session || session_id != NULL || session_dir_opt != NULL)) {
+		rc = prepare_session_dir(cwd.data, session_dir_opt, &session_dir, &err);
+		if (rc != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			goto cleanup;
 		}
+	}
+	if (!no_session && fork_arg != NULL) {
+		tau_session *source = NULL;
+		char fork_id[37];
+
+		rc = resolve_fork_source(fork_arg, session_dir.data, &source_path, &err);
+		if (rc == TAU_OK) {
+			rc = tau_session_open(source_path.data, &source, &err);
+		}
+		if (rc == TAU_OK) {
+			rc = tau_uuid_v4_string(fork_id, &err);
+		}
+		if (rc == TAU_OK) {
+			rc = tau_session_default_path(session_dir.data, fork_id, &target_path, &err);
+		}
+		if (rc == TAU_OK) {
+			rc = tau_session_fork(source, cwd.data, target_path.data, &session, &err);
+		}
+		tau_session_free(source);
+	} else if (!no_session && continue_session) {
+		bool found = false;
+
+		rc = tau_session_find_recent(session_dir.data, cwd.data, &target_path, &found, &err);
+		if (rc == TAU_OK) {
+			if (found) {
+				rc = tau_session_open(target_path.data, &session, &err);
+			} else {
+				rc = new_session_in_dir(cwd.data, session_dir.data, NULL, &session, &err);
+			}
+		}
+	} else if (!no_session && session_id != NULL) {
+		bool found = false;
+
+		rc = tau_session_find_id(session_dir.data, session_id, &target_path, &found, &err);
+		if (rc == TAU_OK) {
+			if (found) {
+				rc = tau_session_open(target_path.data, &session, &err);
+			} else {
+				rc = new_session_in_dir(cwd.data, session_dir.data, session_id, &session, &err);
+			}
+		}
+	} else if (!no_session && session_path != NULL) {
+		rc = open_or_create_session(cwd.data, session_path, &session, &err);
+	} else if (!no_session && session_dir_opt != NULL) {
+		rc = new_session_in_dir(cwd.data, session_dir.data, NULL, &session, &err);
 	} else {
 		rc = tau_session_new(cwd.data, NULL, &session, &err);
 	}
 	if (rc != TAU_OK) {
 		fprintf(stderr, "tau: %s\n", err.message);
+		if (rc == TAU_ERR_INVALID) {
+			exit_code = 2;
+		}
 		goto cleanup;
 	}
 	out.session = session;
@@ -537,25 +709,15 @@ static int cmd_json(int argc, char **argv) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
 	}
-	if (tau_session_entry_count(session) != 0) {
-		size_t count = tau_session_entry_count(session);
-		tau_ai_message *history = (tau_ai_message *)calloc(count, sizeof(*history));
+	{
+		tau_ai_message *history = NULL;
 		size_t history_len = 0;
-		size_t index;
 
-		if (history == NULL) {
-			fprintf(stderr, "tau: out of memory loading session history\n");
-			goto cleanup;
+		rc = tau_session_active_messages(session, &history, &history_len, &err);
+		if (rc == TAU_OK && history_len != 0) {
+			rc = tau_agent_append_messages(agent, history, history_len, &err);
 		}
-		for (index = 0; index < count; index++) {
-			tau_session_entry_view view;
-
-			if (tau_session_entry_at(session, index, &view) == TAU_OK && view.message != NULL) {
-				history[history_len++] = *view.message;
-			}
-		}
-		rc = tau_agent_append_messages(agent, history, history_len, &err);
-		free(history);
+		tau_session_active_messages_free(history, history_len);
 		if (rc != TAU_OK) {
 			fprintf(stderr, "tau: %s\n", err.message);
 			goto cleanup;
@@ -599,6 +761,9 @@ cleanup:
 	}
 	tau_ai_auth_free(&auth);
 	tau_str_free(&header);
+	tau_str_free(&target_path);
+	tau_str_free(&source_path);
+	tau_str_free(&session_dir);
 	tau_str_free(&cwd);
 	return exit_code;
 }
