@@ -55,6 +55,9 @@ set_tests_properties(cli_json_session PROPERTIES PASS_REGULAR_EXPRESSION "\"type
 add_test(NAME cli_session_flags COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_session.sh
 	$<TARGET_FILE:tau>)
 
+add_test(NAME cli_settings COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_settings.sh
+	$<TARGET_FILE:tau>)
+
 add_test(NAME cli_json_bad_mode COMMAND tau --mode nope hi)
 set_tests_properties(cli_json_bad_mode PROPERTIES WILL_FAIL TRUE)
 

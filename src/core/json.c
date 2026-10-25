@@ -124,6 +124,104 @@ size_t tau_json_get_array_len(const tau_json *json, const char *key) {
 	return yyjson_arr_size(value);
 }
 
+bool tau_json_has_key(const tau_json *json, const char *key) {
+	if (key == NULL) {
+		return false;
+	}
+	return yyjson_obj_get(json_root(json), key) != NULL;
+}
+
+const char *tau_json_get_array_str(const tau_json *json, const char *key, size_t index) {
+	yyjson_val *value;
+	yyjson_val *item;
+
+	if (key == NULL) {
+		return NULL;
+	}
+	value = yyjson_obj_get(json_root(json), key);
+	if (value == NULL || !yyjson_is_arr(value)) {
+		return NULL;
+	}
+	item = yyjson_arr_get(value, index);
+	if (item == NULL || !yyjson_is_str(item)) {
+		return NULL;
+	}
+	return yyjson_get_str(item);
+}
+
+static yyjson_val *json_nested_object(const tau_json *json, const char *key) {
+	yyjson_val *value;
+
+	if (key == NULL) {
+		return NULL;
+	}
+	value = yyjson_obj_get(json_root(json), key);
+	if (value == NULL || !yyjson_is_obj(value)) {
+		return NULL;
+	}
+	return value;
+}
+
+bool tau_json_get_nested_str(const tau_json *json, const char *key, const char *subkey,
+							 const char **out) {
+	yyjson_val *object;
+	yyjson_val *value;
+
+	if (subkey == NULL || out == NULL) {
+		return false;
+	}
+	object = json_nested_object(json, key);
+	if (object == NULL) {
+		return false;
+	}
+	value = yyjson_obj_get(object, subkey);
+	if (value == NULL || !yyjson_is_str(value)) {
+		return false;
+	}
+	*out = yyjson_get_str(value);
+	return true;
+}
+
+bool tau_json_get_nested_bool(const tau_json *json, const char *key, const char *subkey,
+							  bool *out) {
+	yyjson_val *object;
+	yyjson_val *value;
+
+	if (subkey == NULL || out == NULL) {
+		return false;
+	}
+	object = json_nested_object(json, key);
+	if (object == NULL) {
+		return false;
+	}
+	value = yyjson_obj_get(object, subkey);
+	if (value == NULL || !yyjson_is_bool(value)) {
+		return false;
+	}
+	*out = yyjson_get_bool(value);
+	return true;
+}
+
+bool tau_json_get_nested_int(const tau_json *json, const char *key, const char *subkey,
+							 int64_t *out) {
+	yyjson_val *object;
+	yyjson_val *value;
+
+	if (subkey == NULL || out == NULL) {
+		return false;
+	}
+	object = json_nested_object(json, key);
+	if (object == NULL) {
+		return false;
+	}
+	value = yyjson_obj_get(object, subkey);
+	if (value == NULL || !yyjson_is_int(value)) {
+		return false;
+	}
+	*out = yyjson_get_sint(value);
+	return true;
+}
+
 int tau_json_write(const tau_json *json, tau_str *out, tau_err *err) {
 	yyjson_val *root = json_root(json);
 	char *text;

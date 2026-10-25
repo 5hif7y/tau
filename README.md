@@ -31,9 +31,9 @@ the seven coding tools, tool allow/deny filtering (`--tools`, `--exclude-tools`,
 `--no-tools`), `--print` over the full agent loop, JSONL v3 session
 loading/appending/saving, branching and forking, branch extraction, default
 session-directory discovery, `--session-dir`, `-c`, `--session-id`, `--fork`,
-active-branch history, v1/v2 migration, message and event serialization, and
-`--mode json`; compaction, settings, and `AGENTS.md` handling remain. RPC
-remains in M5.
+active-branch history, v1/v2 migration, message and event serialization,
+layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
+composition, and `--mode json`; compaction remains. RPC remains in M5.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -47,7 +47,7 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-9.md](RESUMEN-9.md), [RESUMEN-10.md](RESUMEN-10.md),
   [RESUMEN-11.md](RESUMEN-11.md), [RESUMEN-12.md](RESUMEN-12.md),
   [RESUMEN-13.md](RESUMEN-13.md), [RESUMEN-14.md](RESUMEN-14.md),
-  [RESUMEN-15.md](RESUMEN-15.md)
+  [RESUMEN-15.md](RESUMEN-15.md), [RESUMEN-16.md](RESUMEN-16.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -86,10 +86,17 @@ Requirements:
 ./build/tau --mode json --session /tmp/session.jsonl --model faux/faux "hello"
 ```
 
-`--print` accepts `--model provider/id[:thinking]`, `--system`, `--max-tokens`,
-`--api-key`, and `--base-url`. `--mode json` accepts the same model/auth flags
-plus `--session <path>` and `--no-session`; it emits a JSONL session header
-followed by agent events. API-key precedence is explicit `--api-key`, then
+`--print` accepts `--model provider/id[:thinking]`, `--system` /
+`--system-prompt`, `--append-system-prompt`, `--no-context-files`,
+`--max-tokens`, `--api-key`, and `--base-url`. `--mode json` accepts the same
+model/auth flags plus `--session <path>` and `--no-session`; it emits a JSONL
+session header followed by agent events. Settings are read from
+`$TAU_CODING_AGENT_DIR/settings.json` (falling back to `~/.pi/agent`) and
+`<cwd>/.pi/settings.json`; supported keys are `defaultProvider`,
+`defaultModel`, `defaultThinkingLevel`, `defaultTools`, and `compaction`.
+`AGENTS.md`/`CLAUDE.md` files are loaded from the agent directory and every
+ancestor of the cwd; `SYSTEM.md`/`APPEND_SYSTEM.md` are loaded from `.pi` or the
+agent directory. API-key precedence is explicit `--api-key`, then
 `~/.pi/agent/auth.json`, then the provider environment variable. `--faux-text`
 overrides the deterministic faux response in tests.
 
@@ -114,8 +121,9 @@ overrides the deterministic faux response in tests.
   regex/literal search, context lines, glob filters, limits), and `bash`
   (combined output, timeout, tail truncation). Also JSONL v3 sessions
   (branching, fork, branch extraction, default-directory discovery, recent/ID
-  lookup, session CLI flags, active-branch history, v1/v2 migration), and
-  agent-event JSON serialization.
+  lookup, session CLI flags, active-branch history, v1/v2 migration), layered
+  settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
+  composition, and agent-event JSON serialization.
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries/execution, and random bytes.
 - `src/cli/` — CLI entry point, `tau models list`, `tau --print`, and
@@ -127,7 +135,8 @@ overrides the deterministic faux response in tests.
 
 ## Current verification
 
-46 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
+49 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
 ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
-248 checks, `test_session` runs 379 checks, and `test_events` runs 36 checks.
+248 checks, `test_session` runs 379 checks, `test_events` runs 36 checks,
+`test_settings` runs 54 checks, and `test_resources` runs 92 checks.
 Tests use only local `127.0.0.1` servers and never contact external networks.

@@ -6,9 +6,14 @@
 static void test_parse(void) {
 	tau_json json;
 	tau_err err;
-	const char *text = "{\"name\":\"tau\",\"n\":42,\"ok\":true,\"arr\":[1,2,3]}";
+	const char *text =
+		"{\"name\":\"tau\",\"n\":42,\"ok\":true,\"arr\":[1,\"x\",3],"
+		"\"obj\":{\"s\":\"v\",\"b\":false,\"i\":7}}";
+	const char *nested_str = NULL;
 	bool flag = false;
+	bool nested_bool = true;
 	int64_t number = 0;
+	int64_t nested_int = 0;
 
 	tau_json_init(&json);
 	TAU_CHECK_INT_EQ(tau_json_parse(&json, text, strlen(text), &err), TAU_OK);
@@ -20,6 +25,18 @@ static void test_parse(void) {
 	TAU_CHECK(tau_json_get_bool(&json, "ok", &flag));
 	TAU_CHECK(flag);
 	TAU_CHECK_INT_EQ(tau_json_get_array_len(&json, "arr"), 3);
+	TAU_CHECK(tau_json_has_key(&json, "name"));
+	TAU_CHECK(!tau_json_has_key(&json, "missing"));
+	TAU_CHECK_STR_EQ(tau_json_get_array_str(&json, "arr", 1), "x");
+	TAU_CHECK(tau_json_get_array_str(&json, "arr", 0) == NULL);
+	TAU_CHECK(tau_json_get_array_str(&json, "arr", 3) == NULL);
+	TAU_CHECK(tau_json_get_nested_str(&json, "obj", "s", &nested_str));
+	TAU_CHECK_STR_EQ(nested_str, "v");
+	TAU_CHECK(tau_json_get_nested_bool(&json, "obj", "b", &nested_bool));
+	TAU_CHECK(!nested_bool);
+	TAU_CHECK(tau_json_get_nested_int(&json, "obj", "i", &nested_int));
+	TAU_CHECK_INT_EQ(nested_int, 7);
+	TAU_CHECK(!tau_json_get_nested_str(&json, "name", "s", &nested_str));
 	TAU_CHECK(tau_json_get_str(&json, "missing") == NULL);
 	TAU_CHECK(!tau_json_get_int(&json, "name", &number));
 	tau_json_free(&json);

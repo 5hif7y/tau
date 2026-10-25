@@ -9,7 +9,9 @@
 #include "ai/model.h"
 #include "ai/provider.h"
 #include "coding/events.h"
+#include "coding/resources.h"
 #include "coding/session.h"
+#include "coding/settings.h"
 #include "coding/tools.h"
 #include "core/log.h"
 #include "core/uuid.h"
@@ -42,8 +44,10 @@ static void print_usage(FILE *out) {
 			"  -t, --tools <list>   Comma-separated tool allowlist\n"
 			"  -xt, --exclude-tools <list>  Comma-separated tool denylist\n"
 			"  -nt, --no-tools      Disable all built-in tools\n"
-			"  --model <model>      provider/id[:thinking] (default: catalog default)\n"
-			"  --system <text>      System prompt\n"
+			"  --model <model>      provider/id[:thinking] (default: settings/catalog)\n"
+			"  --system, --system-prompt <text>  System prompt (text or file)\n"
+			"  --append-system-prompt <text>  Append to the system prompt\n"
+			"  -nc, --no-context-files  Disable AGENTS.md/CLAUDE.md discovery\n"
 			"  --max-tokens <n>     Maximum output tokens\n"
 			"  --api-key <key>      Explicit API key (otherwise auth.json or env)\n"
 			"  --base-url <url>     Override the provider base URL\n"
@@ -255,11 +259,19 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	tau_coding_tools tools;
 	tau_agent_tool tool_list[7];
 	size_t tool_count = 0;
+	tau_settings settings;
+	tau_context_files context;
 	tau_str cwd;
+	tau_str agent_dir;
 	tau_str header;
 	tau_str session_dir;
 	tau_str source_path;
 	tau_str target_path;
+	tau_str append_prompt;
+	tau_str system_prompt_text;
+	tau_str append_prompt_text;
+	tau_str settings_tools_csv;
+	tau_str built_prompt;
 	json_event_output out;
 	text_event_output text_out;
 	tau_err err;
@@ -272,17 +284,26 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	bool no_session = false;
 	bool continue_session = false;
 	bool no_tools = false;
+	bool no_context_files = false;
 	int exit_code = 1;
 	int i;
 	int rc;
 
 	memset(&out, 0, sizeof(out));
 	memset(&text_out, 0, sizeof(text_out));
+	tau_settings_init(&settings);
+	tau_context_files_init(&context);
 	tau_str_init(&cwd);
+	tau_str_init(&agent_dir);
 	tau_str_init(&header);
 	tau_str_init(&session_dir);
 	tau_str_init(&source_path);
 	tau_str_init(&target_path);
+	tau_str_init(&append_prompt);
+	tau_str_init(&system_prompt_text);
+	tau_str_init(&append_prompt_text);
+	tau_str_init(&settings_tools_csv);
+	tau_str_init(&built_prompt);
 	tau_coding_tools_init(&tools);
 	tau_ai_auth_init(&auth);
 	tau_err_clear(&err);
@@ -336,8 +357,34 @@ static int cmd_agent(int argc, char **argv, bool json) {
 			model_text = argv[++i];
 			continue;
 		}
-		if (strcmp(argv[i], "--system") == 0 && i + 1 < argc) {
+		if ((strcmp(argv[i], "--system") == 0 ||
+			 strcmp(argv[i], "--system-prompt") == 0) &&
+			i + 1 < argc) {
 			system_prompt = argv[++i];
+			continue;
+		}
+		if (strcmp(argv[i], "--append-system-prompt") == 0 && i + 1 < argc) {
+			tau_str part;
+			int append_rc;
+
+			tau_str_init(&part);
+			append_rc = tau_prompt_resolve_input(argv[++i], &part, &err);
+			if (append_rc == TAU_OK && append_prompt.len != 0) {
+				append_rc = tau_str_append_cstr(&append_prompt, "\n\n", &err);
+			}
+			if (append_rc == TAU_OK) {
+				append_rc = tau_str_append(&append_prompt, part.data, part.len, &err);
+			}
+			tau_str_free(&part);
+			if (append_rc != TAU_OK) {
+				fprintf(stderr, "tau: %s\n", err.message);
+				exit_code = 2;
+				goto cleanup;
+			}
+			continue;
+		}
+		if (strcmp(argv[i], "--no-context-files") == 0 || strcmp(argv[i], "-nc") == 0) {
+			no_context_files = true;
 			continue;
 		}
 		if (strcmp(argv[i], "--api-key") == 0 && i + 1 < argc) {
@@ -395,12 +442,45 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		fprintf(stderr, "tau: --session-id cannot be combined with --fork\n");
 		return 2;
 	}
+	rc = tau_proc_cwd(&cwd, &err);
+	if (rc != TAU_OK) {
+		fprintf(stderr, "tau: %s\n", err.message);
+		goto cleanup;
+	}
+	rc = tau_settings_load(cwd.data, &settings, &err);
+	if (rc != TAU_OK) {
+		fprintf(stderr, "tau: %s\n", err.message);
+		exit_code = 2;
+		goto cleanup;
+	}
+	rc = tau_settings_agent_dir(&agent_dir, &err);
+	if (rc != TAU_OK) {
+		fprintf(stderr, "tau: %s\n", err.message);
+		goto cleanup;
+	}
 	if (model_text == NULL) {
-		model_info = tau_ai_catalog_default();
-		if (snprintf(default_model, sizeof(default_model), "%s/%s", model_info->provider,
-					 model_info->id) >= (int)sizeof(default_model)) {
+		const char *settings_provider = settings.default_provider;
+		const char *model = settings.default_model;
+		int written = -1;
+
+		if (model != NULL && model[0] != '\0' &&
+			(strchr(model, '/') != NULL ||
+			 (settings_provider != NULL && settings_provider[0] != '\0'))) {
+			if (strchr(model, '/') == NULL) {
+				written = snprintf(default_model, sizeof(default_model), "%s/%s",
+								   settings_provider, model);
+			} else {
+				written = snprintf(default_model, sizeof(default_model), "%s", model);
+			}
+		} else {
+			model_info = tau_ai_catalog_default();
+			written = snprintf(default_model, sizeof(default_model), "%s/%s",
+							   model_info->provider, model_info->id);
+		}
+		if (written < 0 || written >= (int)sizeof(default_model)) {
 			fprintf(stderr, "tau: default model identifier is too long\n");
-			return 2;
+			exit_code = 2;
+			goto cleanup;
 		}
 		model_text = default_model;
 	}
@@ -409,6 +489,16 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		return 2;
 	}
 	model_info = tau_ai_catalog_find(spec.provider, spec.id);
+	if (!spec.has_thinking && settings.default_thinking_level != NULL &&
+		(model_info == NULL || model_info->reasoning)) {
+		if (strlen(settings.default_thinking_level) >= sizeof(spec.thinking)) {
+			fprintf(stderr, "tau: default thinking level is too long\n");
+			exit_code = 2;
+			goto cleanup;
+		}
+		strcpy(spec.thinking, settings.default_thinking_level);
+		spec.has_thinking = true;
+	}
 	if (strcmp(spec.provider, "faux") == 0) {
 		api = "faux";
 		use_faux = true;
@@ -451,11 +541,69 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		provider = &faux_provider;
 	}
 
-	rc = tau_proc_cwd(&cwd, &err);
+	rc = tau_coding_tools_set_cwd(&tools, cwd.data, &err);
+	if (rc == TAU_OK) {
+		rc = tau_coding_tools_make(&tools, tool_list, 7, &tool_count, &err);
+	}
+	if (rc == TAU_OK && tools_opt == NULL && settings.default_tool_count != 0) {
+		size_t tool_index;
+
+		for (tool_index = 0; tool_index < settings.default_tool_count; tool_index++) {
+			if (tool_index != 0) {
+				rc = tau_str_append_cstr(&settings_tools_csv, ",", &err);
+			}
+			if (rc == TAU_OK) {
+				rc = tau_str_append_cstr(&settings_tools_csv,
+										 settings.default_tools[tool_index], &err);
+			}
+			if (rc != TAU_OK) {
+				break;
+			}
+		}
+		if (rc == TAU_OK) {
+			rc = tau_coding_tools_select(tool_list, &tool_count, settings_tools_csv.data,
+										 exclude_tools_opt, no_tools, &err);
+		}
+	} else if (rc == TAU_OK) {
+		rc = tau_coding_tools_select(tool_list, &tool_count, tools_opt, exclude_tools_opt,
+									 no_tools, &err);
+	}
 	if (rc != TAU_OK) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
 	}
+	if (system_prompt != NULL) {
+		rc = tau_prompt_resolve_input(system_prompt, &system_prompt_text, &err);
+	} else {
+		bool found = false;
+
+		rc = tau_prompt_file_load(cwd.data, agent_dir.data, "SYSTEM.md",
+								  &system_prompt_text, &found, &err);
+	}
+	if (rc == TAU_OK) {
+		if (append_prompt.len != 0) {
+			rc = tau_str_set(&append_prompt_text, append_prompt.data, append_prompt.len,
+							 &err);
+		} else {
+			bool found = false;
+
+			rc = tau_prompt_file_load(cwd.data, agent_dir.data, "APPEND_SYSTEM.md",
+									  &append_prompt_text, &found, &err);
+		}
+	}
+	if (rc == TAU_OK && !no_context_files) {
+		rc = tau_context_files_load(cwd.data, agent_dir.data, &context, &err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_system_prompt_build(system_prompt_text.data, append_prompt_text.data,
+									 &context, tool_list, tool_count, cwd.data,
+									 &built_prompt, &err);
+	}
+	if (rc != TAU_OK) {
+		fprintf(stderr, "tau: %s\n", err.message);
+		goto cleanup;
+	}
+
 	if (!no_session && session_path == NULL &&
 		(fork_arg != NULL || continue_session || session_id != NULL || session_dir_opt != NULL)) {
 		rc = prepare_session_dir(cwd.data, session_dir_opt, &session_dir, &err);
@@ -533,24 +681,12 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		(void)fflush(stdout);
 	}
 
-	rc = tau_coding_tools_set_cwd(&tools, cwd.data, &err);
-	if (rc == TAU_OK) {
-		rc = tau_coding_tools_make(&tools, tool_list, 7, &tool_count, &err);
-	}
-	if (rc == TAU_OK) {
-		rc = tau_coding_tools_select(tool_list, &tool_count, tools_opt, exclude_tools_opt,
-									 no_tools, &err);
-	}
-	if (rc != TAU_OK) {
-		fprintf(stderr, "tau: %s\n", err.message);
-		goto cleanup;
-	}
 	memset(&config, 0, sizeof(config));
 	config.provider = provider;
 	config.base_url = base_url;
 	config.api_key = api_key;
 	config.model = spec.id;
-	config.system_prompt = system_prompt;
+	config.system_prompt = built_prompt.data;
 	config.tools = tool_list;
 	config.tool_len = tool_count;
 	config.tool_mode = TAU_AGENT_TOOL_PARALLEL;
@@ -622,6 +758,14 @@ cleanup:
 		tau_ai_faux_free(&faux);
 	}
 	tau_ai_auth_free(&auth);
+	tau_str_free(&built_prompt);
+	tau_str_free(&settings_tools_csv);
+	tau_str_free(&append_prompt_text);
+	tau_str_free(&system_prompt_text);
+	tau_str_free(&append_prompt);
+	tau_str_free(&agent_dir);
+	tau_context_files_free(&context);
+	tau_settings_free(&settings);
 	tau_str_free(&header);
 	tau_str_free(&target_path);
 	tau_str_free(&source_path);

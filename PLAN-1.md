@@ -31,6 +31,7 @@ Documentos relacionados:
 - `RESUMEN-13.md`: extracción de una rama a una sesión nueva.
 - `RESUMEN-14.md`: selección de tools en la CLI.
 - `RESUMEN-15.md`: `--print` sobre el agent loop y flags de sesión.
+- `RESUMEN-16.md`: settings, contexto `AGENTS.md`/`CLAUDE.md` y system prompt.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -96,13 +97,21 @@ proveedores.
   activa, migración v1/v2 y extracción de ramas.
 - `src/coding/events.[ch]`: serialización JSON de eventos de agente, mensajes,
   streaming y tool execution.
+- `src/coding/settings.[ch]`: capas `$TAU_CODING_AGENT_DIR/settings.json` y
+  `<cwd>/.pi/settings.json`; `defaultProvider`, `defaultModel`,
+  `defaultThinkingLevel`, `defaultTools` (resueltos contra las siete tools) y
+  umbrales de compactación.
+- `src/coding/resources.[ch]`: descubrimiento de `AGENTS.md`/`CLAUDE.md` desde
+  el directorio del agente y los ancestros del cwd, carga de
+  `SYSTEM.md`/`APPEND_SYSTEM.md` y composición del system prompt.
 - `src/cli/main.c`: `--version`, `--help`, `models list`, `--print` y
   `--mode json` con `--session`, `--session-dir`, `-c`, `--session-id`,
-  `--fork` y `--no-session`.
+  `--fork`, `--no-session`, `--system-prompt`, `--append-system-prompt` y
+  `--no-context-files`.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 46 tests CTest (32 unitarios + 14 CLI), verdes en Debug/Release GCC,
+- 49 tests CTest (34 unitarios + 15 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
@@ -336,12 +345,14 @@ Criterios de cierre (cumplidos):
 
 Progreso: las siete tools integradas, el núcleo de sesiones JSONL v3 con
 branching/fork, descubrimiento de directorio, flags de sesión en la CLI,
-migración v1/v2, extracción de ramas, filtrado de tools, `--print` unificado y
-`--mode json` están implementados y testeados. Siguiente: compactación y
-settings/`AGENTS.md`.
+migración v1/v2, extracción de ramas, filtrado de tools, `--print` unificado,
+`--mode json`, settings por capas, contexto `AGENTS.md`/`CLAUDE.md` y system
+prompt están implementados y testeados. Siguiente: compactación.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
 - System prompt, AGENTS/CLAUDE, skills, prompt templates, settings, trust.
+  (AGENTS/CLAUDE, settings y system prompt hechos; skills, prompt templates y
+  trust quedan pendientes)
 - Tools `read`, `write`, `edit`, `bash`, `ls`, `grep`, `find`.
 - Compactación, usage/costos, modos `text`/`print`/`json`.
 
@@ -416,7 +427,7 @@ settings/`AGENTS.md`.
 27. [x] Implementar migración v1/v2.
 28. [x] Implementar descubrimiento de directorio, nombres y búsqueda de sesiones.
 29. [x] Integrar `--session-dir`, `-c`, `--session-id` y `--fork` en la CLI.
-30. [ ] Implementar settings/`AGENTS.md`.
+30. [x] Implementar settings/`AGENTS.md`.
 31. [x] Implementar `createBranchedSession`/clone.
 32. [ ] Implementar compactación.
 33. [x] Implementar `--tools`, `--exclude-tools` y `--no-tools`.

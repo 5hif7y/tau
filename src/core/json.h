@@ -22,6 +22,14 @@ const char *tau_json_get_str(const tau_json *json, const char *key);
 bool tau_json_get_bool(const tau_json *json, const char *key, bool *out);
 bool tau_json_get_int(const tau_json *json, const char *key, int64_t *out);
 size_t tau_json_get_array_len(const tau_json *json, const char *key);
+bool tau_json_has_key(const tau_json *json, const char *key);
+const char *tau_json_get_array_str(const tau_json *json, const char *key, size_t index);
+bool tau_json_get_nested_str(const tau_json *json, const char *key, const char *subkey,
+							 const char **out);
+bool tau_json_get_nested_bool(const tau_json *json, const char *key, const char *subkey,
+							  bool *out);
+bool tau_json_get_nested_int(const tau_json *json, const char *key, const char *subkey,
+							 int64_t *out);
 int tau_json_write(const tau_json *json, tau_str *out, tau_err *err);
 
 #endif

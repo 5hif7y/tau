@@ -1,4 +1,5 @@
 #include "coding/session.h"
+#include "coding/settings.h"
 
 #include "core/base64.h"
 #include "core/buf.h"
@@ -150,26 +151,6 @@ static bool valid_session_id(const char *id) {
 	return true;
 }
 
-static int agent_dir(tau_str *out, tau_err *err) {
-	const char *env = getenv("TAU_CODING_AGENT_DIR");
-	tau_str home;
-	int rc;
-
-	if (env == NULL || env[0] == '\0') {
-		env = getenv("PI_CODING_AGENT_DIR");
-	}
-	if (env != NULL && env[0] != '\0') {
-		return tau_path_expand_tilde(env, out, err);
-	}
-	tau_str_init(&home);
-	rc = tau_path_home(&home, err);
-	if (rc == TAU_OK) {
-		rc = tau_path_join(out, home.data, ".pi/agent", err);
-	}
-	tau_str_free(&home);
-	return rc;
-}
-
 int tau_session_default_dir(const char *cwd, tau_str *out, tau_err *err) {
 	const char *env = getenv("TAU_CODING_AGENT_SESSION_DIR");
 	tau_str resolved_cwd;
@@ -196,7 +177,7 @@ int tau_session_default_dir(const char *cwd, tau_str *out, tau_err *err) {
 	tau_str_init(&safe);
 	rc = resolve_cwd(cwd, &resolved_cwd, err);
 	if (rc == TAU_OK) {
-		rc = agent_dir(&sessions, err);
+		rc = tau_settings_agent_dir(&sessions, err);
 	}
 	if (rc == TAU_OK) {
 		rc = tau_path_join(out, sessions.data, "sessions", err);
