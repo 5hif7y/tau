@@ -6,6 +6,7 @@
 
 #include "yyjson.h"
 
+#include <regex.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -13,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+
+#define GREP_MAX_LINE_LENGTH 500
 
 static const char *const READ_SCHEMA =
 	"{\"type\":\"object\",\"properties\":{"
@@ -47,6 +50,17 @@ static const char *const FIND_SCHEMA =
 	"\"limit\":{\"type\":\"integer\",\"description\":\"Maximum number of results (default: 1000)\"}},"
 	"\"required\":[\"pattern\"]}";
 
+static const char *const GREP_SCHEMA =
+	"{\"type\":\"object\",\"properties\":{"
+	"\"pattern\":{\"type\":\"string\",\"description\":\"Search pattern (regex or literal string)\"},"
+	"\"path\":{\"type\":\"string\",\"description\":\"Directory or file to search (default: current directory)\"},"
+	"\"glob\":{\"type\":\"string\",\"description\":\"Filter files by glob pattern, e.g. '*.ts'\"},"
+	"\"ignoreCase\":{\"type\":\"boolean\",\"description\":\"Case-insensitive search (default: false)\"},"
+	"\"literal\":{\"type\":\"boolean\",\"description\":\"Treat pattern as literal string (default: false)\"},"
+	"\"context\":{\"type\":\"integer\",\"description\":\"Lines before and after each match (default: 0)\"},"
+	"\"limit\":{\"type\":\"integer\",\"description\":\"Maximum number of matches (default: 100)\"}},"
+	"\"required\":[\"pattern\"]}";
+
 static const char *const READ_DESCRIPTION =
 	"Read the contents of a text file. Output is truncated to 2000 lines or 50KB, "
 	"whichever is hit first. Use offset/limit for large files.";
@@ -66,6 +80,10 @@ static const char *const LS_DESCRIPTION =
 static const char *const FIND_DESCRIPTION =
 	"Search for files by glob pattern. Returns paths relative to the search directory, "
 	"skipping .git and node_modules. Output is truncated to 1000 results or 50KB.";
+
+static const char *const GREP_DESCRIPTION =
+	"Search file contents for a pattern. Returns matching lines with file paths and line "
+	"numbers, skips .git and node_modules, and truncates to 100 matches or 50KB.";
 
 static int result_error(tau_agent_tool_result *result, const char *message, tau_err *err) {
 	return tau_agent_tool_result_set_error(result, message, strlen(message), err);
@@ -650,6 +668,468 @@ done:
 	return rc;
 }
 
+typedef struct {
+	const tau_coding_tools *tools;
+	regex_t regex;
+	bool has_regex;
+	const char *glob;
+	size_t limit;
+	size_t context;
+	size_t count;
+	bool limit_reached;
+	bool byte_limit_reached;
+	bool lines_truncated;
+	tau_str *output;
+} grep_context;
+
+static int grep_compile(const char *pattern, bool literal, bool ignore_case, regex_t *regex,
+						tau_err *err) {
+	tau_str escaped;
+	const char *compiled = pattern;
+	int flags = REG_EXTENDED | REG_NOSUB;
+	int rc;
+	size_t i;
+
+	if (ignore_case) {
+		flags |= REG_ICASE;
+	}
+	if (literal) {
+		tau_str_init(&escaped);
+		for (i = 0; pattern[i] != '\0'; i++) {
+			if (strchr(".[](){}*+?|^$\\", pattern[i]) != NULL) {
+				rc = tau_str_append_cstr(&escaped, "\\", err);
+				if (rc != TAU_OK) {
+					tau_str_free(&escaped);
+					return rc;
+				}
+			}
+			rc = tau_str_append(&escaped, pattern + i, 1, err);
+			if (rc != TAU_OK) {
+				tau_str_free(&escaped);
+				return rc;
+			}
+		}
+		compiled = escaped.data != NULL ? escaped.data : "";
+	}
+	rc = regcomp(regex, compiled, flags);
+	if (literal) {
+		tau_str_free(&escaped);
+	}
+	if (rc != 0) {
+		char message[256];
+		size_t n = regerror(rc, regex, message, sizeof(message));
+
+		if (n == 0) {
+			(void)snprintf(message, sizeof(message), "invalid regular expression");
+		}
+		tau_err_set(err, TAU_ERR_PARSE, "grep", "invalid pattern: %s", message);
+		return TAU_ERR_PARSE;
+	}
+	return TAU_OK;
+}
+
+static int grep_append_line(grep_context *ctx, const char *display, size_t line_index,
+							const unsigned char *data, size_t start, size_t end,
+							bool is_match, tau_err *err) {
+	tau_str line;
+	char number[32];
+	size_t text_len;
+	size_t needed;
+	bool truncated = false;
+	int rc;
+
+	while (end > start && data[end - 1] == '\r') {
+		end--;
+	}
+	text_len = end - start;
+	if (text_len > GREP_MAX_LINE_LENGTH) {
+		text_len = GREP_MAX_LINE_LENGTH;
+		truncated = true;
+		ctx->lines_truncated = true;
+	}
+	tau_str_init(&line);
+	rc = tau_str_append_cstr(&line, display, err);
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(&line, is_match ? ":" : "-", err);
+	}
+	if (rc == TAU_OK) {
+		(void)snprintf(number, sizeof(number), "%zu", line_index + 1);
+		rc = tau_str_append_cstr(&line, number, err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(&line, is_match ? ": " : "- ", err);
+	}
+	if (rc == TAU_OK && text_len != 0) {
+		rc = tau_str_append(&line, (const char *)data + start, text_len, err);
+	}
+	if (rc == TAU_OK && truncated) {
+		rc = tau_str_append_cstr(&line, "... [truncated]", err);
+	}
+	if (rc != TAU_OK) {
+		tau_str_free(&line);
+		return rc;
+	}
+	needed = line.len + (ctx->output->len != 0 ? 1 : 0);
+	if (ctx->tools->max_read_bytes != 0 &&
+		ctx->output->len + needed > ctx->tools->max_read_bytes) {
+		ctx->byte_limit_reached = true;
+		tau_str_free(&line);
+		return TAU_OK;
+	}
+	if (ctx->output->len != 0) {
+		rc = tau_str_append_cstr(ctx->output, "\n", err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_str_append(ctx->output, line.data, line.len, err);
+	}
+	tau_str_free(&line);
+	return rc;
+}
+
+static int grep_file(grep_context *ctx, const char *path, const char *display, tau_err *err) {
+	tau_buf data;
+	size_t total_lines;
+	size_t line_index;
+	int rc;
+
+	tau_buf_init(&data);
+	rc = tau_fs_read_file(path, &data, err);
+	if (rc != TAU_OK) {
+		tau_buf_free(&data);
+		return TAU_OK;
+	}
+	if (data.len != 0 && memchr(data.data, '\0', data.len) != NULL) {
+		tau_buf_free(&data);
+		return TAU_OK;
+	}
+	total_lines = count_lines(data.data, data.len);
+	for (line_index = 0; line_index < total_lines; line_index++) {
+		size_t start;
+		size_t end;
+		size_t text_len;
+		char *text;
+		int match;
+
+		if (ctx->limit_reached || ctx->byte_limit_reached) {
+			break;
+		}
+		if (!line_bounds(data.data, data.len, line_index, &start, &end)) {
+			break;
+		}
+		while (end > start && data.data[end - 1] == '\r') {
+			end--;
+		}
+		text_len = end - start;
+		text = (char *)malloc(text_len + 1);
+		if (text == NULL) {
+			tau_buf_free(&data);
+			return TAU_ERR_NOMEM;
+		}
+		if (text_len != 0) {
+			memcpy(text, data.data + start, text_len);
+		}
+		text[text_len] = '\0';
+		match = regexec(&ctx->regex, text, 0, NULL, 0) == 0;
+		free(text);
+		if (!match) {
+			continue;
+		}
+		{
+			size_t first = ctx->context > line_index ? 0 : line_index - ctx->context;
+			size_t last;
+			size_t current;
+
+			if (ctx->context >= total_lines - line_index) {
+				last = total_lines - 1;
+			} else {
+				last = line_index + ctx->context;
+			}
+			for (current = first; current <= last; current++) {
+				size_t current_start;
+				size_t current_end;
+
+				if (ctx->byte_limit_reached) {
+					break;
+				}
+				if (!line_bounds(data.data, data.len, current, &current_start, &current_end)) {
+					break;
+				}
+				rc = grep_append_line(ctx, display, current, data.data, current_start,
+									  current_end, current == line_index, err);
+				if (rc != TAU_OK) {
+					tau_buf_free(&data);
+					return rc;
+				}
+			}
+		}
+		if (ctx->byte_limit_reached) {
+			break;
+		}
+		ctx->count++;
+		if (ctx->count >= ctx->limit) {
+			ctx->limit_reached = true;
+			break;
+		}
+	}
+	tau_buf_free(&data);
+	return TAU_OK;
+}
+
+static bool grep_glob_matches(const char *glob, const char *relative, const char *name) {
+	if (glob == NULL) {
+		return true;
+	}
+	if (glob_match(glob, relative)) {
+		return true;
+	}
+	return strchr(glob, '/') == NULL && glob_match(glob, name);
+}
+
+static int grep_walk(grep_context *ctx, const char *dir_path, const char *prefix,
+					 unsigned depth, tau_err *err) {
+	tau_fs_dir_entry *entries = NULL;
+	size_t count = 0;
+	size_t i;
+	int rc;
+
+	rc = tau_fs_list_dir(dir_path, &entries, &count, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	if (count > 1) {
+		qsort(entries, count, sizeof(*entries), dir_entry_compare);
+	}
+	for (i = 0; i < count; i++) {
+		tau_str child_path;
+		tau_str relative;
+		const char *name = entries[i].name;
+
+		if (ctx->limit_reached || ctx->byte_limit_reached) {
+			break;
+		}
+		if (entries[i].is_dir && find_skip_name(name)) {
+			continue;
+		}
+		tau_str_init(&child_path);
+		tau_str_init(&relative);
+		rc = tau_path_join(&child_path, dir_path, name, err);
+		if (rc != TAU_OK) {
+			tau_str_free(&relative);
+			tau_str_free(&child_path);
+			break;
+		}
+		if (prefix != NULL && prefix[0] != '\0') {
+			rc = tau_str_append_cstr(&relative, prefix, err);
+			if (rc == TAU_OK) {
+				rc = tau_str_append_cstr(&relative, "/", err);
+			}
+		}
+		if (rc == TAU_OK) {
+			rc = tau_str_append_cstr(&relative, name, err);
+		}
+		if (rc != TAU_OK) {
+			tau_str_free(&relative);
+			tau_str_free(&child_path);
+			break;
+		}
+		if (entries[i].is_dir && !entries[i].is_symlink) {
+			if (depth < 32) {
+				rc = grep_walk(ctx, child_path.data, relative.data, depth + 1, err);
+			}
+			tau_str_free(&relative);
+			tau_str_free(&child_path);
+			if (rc != TAU_OK) {
+				break;
+			}
+			continue;
+		}
+		if (grep_glob_matches(ctx->glob, relative.data, name)) {
+			rc = grep_file(ctx, child_path.data, relative.data, err);
+			if (rc != TAU_OK) {
+				tau_str_free(&relative);
+				tau_str_free(&child_path);
+				break;
+			}
+		}
+		tau_str_free(&relative);
+		tau_str_free(&child_path);
+	}
+	tau_fs_dir_entries_free(entries, count);
+	return rc;
+}
+
+static int grep_execute(tau_agent *agent, const tau_agent_tool_call *call,
+						tau_agent_tool_result *result, void *userdata, tau_err *err) {
+	const tau_coding_tools *tools = (const tau_coding_tools *)userdata;
+	yyjson_doc *doc = NULL;
+	yyjson_val *root;
+	yyjson_val *value;
+	const char *pattern;
+	const char *path = ".";
+	const char *glob = NULL;
+	bool ignore_case = false;
+	bool literal = false;
+	size_t context = 0;
+	size_t limit = 100;
+	tau_str resolved;
+	tau_str output;
+	grep_context ctx;
+	bool compiled = false;
+	int rc;
+
+	(void)agent;
+	tau_str_init(&resolved);
+	tau_str_init(&output);
+	if (call->arguments_json == NULL) {
+		return result_error(result, "grep requires arguments", err);
+	}
+	doc = yyjson_read(call->arguments_json, strlen(call->arguments_json), YYJSON_READ_NOFLAG);
+	if (doc == NULL) {
+		return result_error(result, "invalid grep arguments", err);
+	}
+	root = yyjson_doc_get_root(doc);
+	if (root == NULL || !yyjson_is_obj(root)) {
+		yyjson_doc_free(doc);
+		return result_error(result, "grep arguments must be an object", err);
+	}
+	if (parse_string(root, "pattern", &pattern, NULL) != TAU_OK) {
+		yyjson_doc_free(doc);
+		return result_error(result, "grep requires a pattern", err);
+	}
+	value = yyjson_obj_get(root, "path");
+	if (value != NULL && yyjson_is_str(value)) {
+		path = yyjson_get_str(value);
+	}
+	value = yyjson_obj_get(root, "glob");
+	if (value != NULL && yyjson_is_str(value)) {
+		glob = yyjson_get_str(value);
+	}
+	value = yyjson_obj_get(root, "ignoreCase");
+	if (value != NULL && yyjson_is_bool(value)) {
+		ignore_case = yyjson_get_bool(value);
+	}
+	value = yyjson_obj_get(root, "literal");
+	if (value != NULL && yyjson_is_bool(value)) {
+		literal = yyjson_get_bool(value);
+	}
+	value = yyjson_obj_get(root, "context");
+	if (value != NULL && yyjson_is_int(value)) {
+		int64_t requested = yyjson_get_sint(value);
+
+		if (requested > 0) {
+			context = (size_t)requested;
+		}
+	}
+	value = yyjson_obj_get(root, "limit");
+	if (value != NULL && yyjson_is_int(value)) {
+		int64_t requested = yyjson_get_sint(value);
+
+		if (requested > 0) {
+			limit = (size_t)requested;
+		}
+	}
+	rc = resolve_path(tools, path, &resolved, err);
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	if (!tau_fs_exists(resolved.data)) {
+		rc = tool_errorf(result, err, "Path not found: %s", resolved.data);
+		goto done;
+	}
+	memset(&ctx, 0, sizeof(ctx));
+	rc = grep_compile(pattern, literal, ignore_case, &ctx.regex, err);
+	if (rc != TAU_OK) {
+		rc = tool_errorf(result, err, "Invalid pattern: %s", err->message);
+		goto done;
+	}
+	compiled = true;
+	ctx.tools = tools;
+	ctx.glob = glob;
+	ctx.limit = limit;
+	ctx.context = context;
+	ctx.output = &output;
+	if (tau_fs_is_dir(resolved.data)) {
+		rc = grep_walk(&ctx, resolved.data, "", 0, err);
+	} else {
+		tau_str base;
+
+		tau_str_init(&base);
+		rc = tau_path_basename(resolved.data, &base, err);
+		if (rc == TAU_OK && grep_glob_matches(glob, base.data, base.data)) {
+			rc = grep_file(&ctx, resolved.data, base.data, err);
+		}
+		tau_str_free(&base);
+	}
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	if (output.len == 0 && !ctx.byte_limit_reached) {
+		rc = tau_agent_tool_result_set_text(result, "No matches found",
+											sizeof("No matches found") - 1, err);
+		goto done;
+	}
+	if (ctx.limit_reached || ctx.byte_limit_reached || ctx.lines_truncated) {
+		tau_str notice;
+
+		tau_str_init(&notice);
+		if (ctx.limit_reached) {
+			char part[160];
+
+			(void)snprintf(part, sizeof(part),
+						   "%zu matches limit reached. Use limit=%zu for more, or refine pattern",
+						   limit, limit > SIZE_MAX / 2 ? limit : limit * 2);
+			rc = tau_str_append_cstr(&notice, part, err);
+		}
+		if (rc == TAU_OK && ctx.byte_limit_reached) {
+			char size_text[32];
+			char part[64];
+
+			format_size(tools->max_read_bytes, size_text, sizeof(size_text));
+			(void)snprintf(part, sizeof(part), "%s limit reached", size_text);
+			if (notice.len != 0) {
+				rc = tau_str_append_cstr(&notice, ". ", err);
+			}
+			if (rc == TAU_OK) {
+				rc = tau_str_append_cstr(&notice, part, err);
+			}
+		}
+		if (rc == TAU_OK && ctx.lines_truncated) {
+			char part[128];
+
+			(void)snprintf(part, sizeof(part),
+						   "Some lines truncated to %d chars. Use read tool to see full lines",
+						   GREP_MAX_LINE_LENGTH);
+			if (notice.len != 0) {
+				rc = tau_str_append_cstr(&notice, ". ", err);
+			}
+			if (rc == TAU_OK) {
+				rc = tau_str_append_cstr(&notice, part, err);
+			}
+		}
+		if (rc == TAU_OK) {
+			rc = tau_str_append_cstr(&output, "\n\n[", err);
+		}
+		if (rc == TAU_OK) {
+			rc = tau_str_append(&output, notice.data, notice.len, err);
+		}
+		if (rc == TAU_OK) {
+			rc = tau_str_append_cstr(&output, "]", err);
+		}
+		tau_str_free(&notice);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_agent_tool_result_set_text(result, output.data, output.len, err);
+	}
+done:
+	if (compiled) {
+		regfree(&ctx.regex);
+	}
+	tau_str_free(&output);
+	tau_str_free(&resolved);
+	yyjson_doc_free(doc);
+	return rc;
+}
+
 static int read_execute(tau_agent *agent, const tau_agent_tool_call *call,
 						tau_agent_tool_result *result, void *userdata, tau_err *err) {
 	const tau_coding_tools *tools = (const tau_coding_tools *)userdata;
@@ -1225,9 +1705,9 @@ int tau_coding_tools_make(tau_coding_tools *tools, tau_agent_tool *out, size_t c
 		tau_err_set(err, TAU_ERR_INVALID, "coding", "null toolset or output");
 		return TAU_ERR_INVALID;
 	}
-	if (cap < 5) {
+	if (cap < 6) {
 		tau_err_set(err, TAU_ERR_INVALID, "coding",
-					"need room for read, write, edit, ls, and find tools");
+					"need room for read, write, edit, ls, find, and grep tools");
 		return TAU_ERR_INVALID;
 	}
 	out[0] = (tau_agent_tool){
@@ -1275,6 +1755,15 @@ int tau_coding_tools_make(tau_coding_tools *tools, tau_agent_tool *out, size_t c
 		.userdata = tools,
 		.prepare_arguments = NULL,
 	};
-	*out_len = 5;
+	out[5] = (tau_agent_tool){
+		.name = "grep",
+		.description = GREP_DESCRIPTION,
+		.parameters_json = GREP_SCHEMA,
+		.execution_mode = TAU_AGENT_TOOL_EXEC_INHERIT,
+		.execute = grep_execute,
+		.userdata = tools,
+		.prepare_arguments = NULL,
+	};
+	*out_len = 6;
 	return TAU_OK;
 }

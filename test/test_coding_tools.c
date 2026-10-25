@@ -30,7 +30,7 @@ static int run_tool(const tau_agent_tool *tool, const char *arguments_json,
 
 static void test_read_basic(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	char path[512];
@@ -38,8 +38,8 @@ static void test_read_basic(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(count, 5);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(count, 6);
 	(void)snprintf(path, sizeof(path), "%s/a.txt", dir);
 	write_text(path, "alpha\nbeta\ngamma\n");
 	TAU_CHECK_INT_EQ(run_tool(&agent_tools[0], "{\"path\":\"a.txt\"}", &result), TAU_OK);
@@ -52,7 +52,7 @@ static void test_read_basic(const char *dir) {
 
 static void test_read_offset_limit(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	char path[512];
@@ -60,7 +60,7 @@ static void test_read_offset_limit(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
 	(void)snprintf(path, sizeof(path), "%s/lines.txt", dir);
 	write_text(path, "alpha\nbeta\ngamma\n");
 	TAU_CHECK_INT_EQ(run_tool(&agent_tools[0],
@@ -85,7 +85,7 @@ static void test_read_offset_limit(const char *dir) {
 
 static void test_read_truncation(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	char path[512];
@@ -93,7 +93,7 @@ static void test_read_truncation(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
 	(void)snprintf(path, sizeof(path), "%s/truncate.txt", dir);
 	write_text(path, "alpha\nbeta\ngamma\n");
 	tau_coding_tools_set_read_limits(&tools, 2, TAU_CODING_DEFAULT_MAX_BYTES);
@@ -115,7 +115,7 @@ static void test_read_truncation(const char *dir) {
 
 static void test_write_creates_dirs(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	tau_buf content;
@@ -125,7 +125,7 @@ static void test_write_creates_dirs(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(run_tool(&agent_tools[1],
 							  "{\"path\":\"sub/out.txt\",\"content\":\"hello\\n\"}",
 							  &result),
@@ -155,7 +155,7 @@ static void check_file(const char *path, const void *expected, size_t len) {
 
 static void test_edit_basic(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	char path[512];
@@ -163,7 +163,7 @@ static void test_edit_basic(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
 	(void)snprintf(path, sizeof(path), "%s/edit.txt", dir);
 	write_text(path, "hello world\n");
 	TAU_CHECK_INT_EQ(run_tool(&agent_tools[2],
@@ -181,7 +181,7 @@ static void test_edit_basic(const char *dir) {
 
 static void test_edit_multiple_and_crlf(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	char path[512];
@@ -189,7 +189,7 @@ static void test_edit_multiple_and_crlf(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
 	(void)snprintf(path, sizeof(path), "%s/crlf.txt", dir);
 	TAU_CHECK_INT_EQ(tau_fs_write_file(path, "a\r\nb\r\nc\r\n", 9, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(run_tool(&agent_tools[2],
@@ -207,7 +207,7 @@ static void test_edit_multiple_and_crlf(const char *dir) {
 
 static void test_edit_preserves_bom(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	char path[512];
@@ -217,7 +217,7 @@ static void test_edit_preserves_bom(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
 	(void)snprintf(path, sizeof(path), "%s/bom.txt", dir);
 	TAU_CHECK_INT_EQ(tau_fs_write_file(path, source, sizeof(source), &err), TAU_OK);
 	TAU_CHECK_INT_EQ(run_tool(&agent_tools[2],
@@ -233,7 +233,7 @@ static void test_edit_preserves_bom(const char *dir) {
 
 static void test_edit_errors(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	char path[512];
@@ -241,7 +241,7 @@ static void test_edit_errors(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
 	(void)snprintf(path, sizeof(path), "%s/errors.txt", dir);
 	write_text(path, "foo foo\nabcdef\n");
 
@@ -306,7 +306,7 @@ static void test_edit_errors(const char *dir) {
 
 static void test_ls_basic(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	char path[512];
@@ -315,7 +315,7 @@ static void test_ls_basic(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
 	(void)snprintf(path, sizeof(path), "%s/b.txt", dir);
 	write_text(path, "b");
 	(void)snprintf(path, sizeof(path), "%s/A.txt", dir);
@@ -346,7 +346,7 @@ static void test_ls_basic(const char *dir) {
 
 static void test_find_glob_and_skip(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	char src[512];
@@ -359,7 +359,7 @@ static void test_find_glob_and_skip(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
 	(void)snprintf(src, sizeof(src), "%s/src", dir);
 	(void)snprintf(nested, sizeof(nested), "%s/src/nested", dir);
 	(void)snprintf(git, sizeof(git), "%s/.git", dir);
@@ -426,9 +426,135 @@ static void test_find_glob_and_skip(const char *dir) {
 	tau_coding_tools_free(&tools);
 }
 
+static void test_grep_search(const char *dir) {
+	tau_coding_tools tools;
+	tau_agent_tool agent_tools[6];
+	tau_agent_tool_result result;
+	tau_err err;
+	char root[512];
+	char sub[512];
+	char git[512];
+	char modules[512];
+	char pkg[512];
+	char path[1024];
+	size_t count;
+
+	tau_coding_tools_init(&tools);
+	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
+	(void)snprintf(root, sizeof(root), "%s/grepdir", dir);
+	(void)snprintf(sub, sizeof(sub), "%s/grepdir/sub", dir);
+	(void)snprintf(git, sizeof(git), "%s/grepdir/.git", dir);
+	(void)snprintf(modules, sizeof(modules), "%s/grepdir/node_modules", dir);
+	(void)snprintf(pkg, sizeof(pkg), "%s/grepdir/node_modules/pkg", dir);
+	TAU_CHECK_INT_EQ(tau_fs_mkdir_p(root, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_mkdir_p(sub, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_mkdir_p(git, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_mkdir_p(pkg, &err), TAU_OK);
+	(void)snprintf(path, sizeof(path), "%s/a.txt", root);
+	write_text(path, "alpha\nbeta\ngamma\n");
+	(void)snprintf(path, sizeof(path), "%s/b.txt", root);
+	write_text(path, "Alpha\nBETA\ndelta\n");
+	(void)snprintf(path, sizeof(path), "%s/c.md", root);
+	write_text(path, "alpha in markdown\n");
+	(void)snprintf(path, sizeof(path), "%s/ctx.txt", root);
+	write_text(path, "one\ntwo\nthree\nfour\n");
+	(void)snprintf(path, sizeof(path), "%s/literal.txt", root);
+	write_text(path, "a.b\naxb\n");
+	(void)snprintf(path, sizeof(path), "%s/sub/d.txt", root);
+	write_text(path, "alpha\n");
+	(void)snprintf(path, sizeof(path), "%s/.git/ignored.txt", root);
+	write_text(path, "needle\n");
+	(void)snprintf(path, sizeof(path), "%s/node_modules/pkg/ignored.txt", root);
+	write_text(path, "needle\n");
+
+	TAU_CHECK_INT_EQ(run_tool(&agent_tools[5],
+							  "{\"pattern\":\"alpha\",\"path\":\"grepdir\",\"glob\":\"*.txt\"}",
+							  &result),
+					 TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "a.txt:1: alpha\nsub/d.txt:1: alpha");
+	tau_agent_tool_result_free(&result);
+	TAU_CHECK_INT_EQ(run_tool(&agent_tools[5],
+							  "{\"pattern\":\"alpha\",\"path\":\"grepdir\",\"glob\":\"*.txt\","
+							  "\"ignoreCase\":true}",
+							  &result),
+					 TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "a.txt:1: alpha\nb.txt:1: Alpha\nsub/d.txt:1: alpha");
+	tau_agent_tool_result_free(&result);
+	TAU_CHECK_INT_EQ(run_tool(&agent_tools[5],
+							  "{\"pattern\":\"alpha\",\"path\":\"grepdir\",\"glob\":\"*.md\"}",
+							  &result),
+					 TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "c.md:1: alpha in markdown");
+	tau_agent_tool_result_free(&result);
+	TAU_CHECK_INT_EQ(run_tool(&agent_tools[5],
+							  "{\"pattern\":\"three\",\"path\":\"grepdir\","
+							  "\"glob\":\"ctx.txt\",\"context\":1}",
+							  &result),
+					 TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "ctx.txt-2- two\nctx.txt:3: three\nctx.txt-4- four");
+	tau_agent_tool_result_free(&result);
+	TAU_CHECK_INT_EQ(run_tool(&agent_tools[5],
+							  "{\"pattern\":\".\",\"path\":\"grepdir\","
+							  "\"glob\":\"literal.txt\",\"literal\":true}",
+							  &result),
+					 TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "literal.txt:1: a.b");
+	tau_agent_tool_result_free(&result);
+	TAU_CHECK_INT_EQ(run_tool(&agent_tools[5],
+							  "{\"pattern\":\"alpha\",\"path\":\"grepdir\","
+							  "\"glob\":\"*.txt\",\"limit\":1}",
+							  &result),
+					 TAU_OK);
+	TAU_CHECK_STR_EQ(result.text,
+					 "a.txt:1: alpha\n\n[1 matches limit reached. Use limit=2 for more, or refine pattern]");
+	tau_agent_tool_result_free(&result);
+	TAU_CHECK_INT_EQ(run_tool(&agent_tools[5],
+							  "{\"pattern\":\"needle\",\"path\":\"grepdir\",\"glob\":\"*.txt\"}",
+							  &result),
+					 TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "No matches found");
+	tau_agent_tool_result_free(&result);
+	TAU_CHECK_INT_EQ(run_tool(&agent_tools[5],
+							  "{\"pattern\":\"[\",\"path\":\"grepdir\"}", &result),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(result.is_error, true);
+	TAU_CHECK(strstr(result.text, "Invalid pattern") != NULL);
+	tau_agent_tool_result_free(&result);
+	TAU_CHECK_INT_EQ(run_tool(&agent_tools[5],
+							  "{\"pattern\":\"alpha\",\"path\":\"missing\"}", &result),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(result.is_error, true);
+	TAU_CHECK(strstr(result.text, "Path not found") != NULL);
+	tau_agent_tool_result_free(&result);
+
+	(void)snprintf(path, sizeof(path), "%s/sub/d.txt", root);
+	TAU_CHECK_INT_EQ(remove(path), 0);
+	(void)snprintf(path, sizeof(path), "%s/literal.txt", root);
+	TAU_CHECK_INT_EQ(remove(path), 0);
+	(void)snprintf(path, sizeof(path), "%s/ctx.txt", root);
+	TAU_CHECK_INT_EQ(remove(path), 0);
+	(void)snprintf(path, sizeof(path), "%s/c.md", root);
+	TAU_CHECK_INT_EQ(remove(path), 0);
+	(void)snprintf(path, sizeof(path), "%s/b.txt", root);
+	TAU_CHECK_INT_EQ(remove(path), 0);
+	(void)snprintf(path, sizeof(path), "%s/a.txt", root);
+	TAU_CHECK_INT_EQ(remove(path), 0);
+	(void)snprintf(path, sizeof(path), "%s/.git/ignored.txt", root);
+	TAU_CHECK_INT_EQ(remove(path), 0);
+	(void)snprintf(path, sizeof(path), "%s/node_modules/pkg/ignored.txt", root);
+	TAU_CHECK_INT_EQ(remove(path), 0);
+	TAU_CHECK_INT_EQ(rmdir(sub), 0);
+	TAU_CHECK_INT_EQ(rmdir(git), 0);
+	TAU_CHECK_INT_EQ(rmdir(pkg), 0);
+	TAU_CHECK_INT_EQ(rmdir(modules), 0);
+	TAU_CHECK_INT_EQ(rmdir(root), 0);
+	tau_coding_tools_free(&tools);
+}
+
 static void test_read_rejects_binary(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	char path[512];
@@ -437,7 +563,7 @@ static void test_read_rejects_binary(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
 	(void)snprintf(path, sizeof(path), "%s/binary.bin", dir);
 	TAU_CHECK_INT_EQ(tau_fs_write_file(path, binary, sizeof(binary), &err), TAU_OK);
 	TAU_CHECK_INT_EQ(run_tool(&agent_tools[0], "{\"path\":\"binary.bin\"}", &result),
@@ -451,7 +577,7 @@ static void test_read_rejects_binary(const char *dir) {
 
 static void test_read_empty_file(const char *dir) {
 	tau_coding_tools tools;
-	tau_agent_tool agent_tools[5];
+	tau_agent_tool agent_tools[6];
 	tau_agent_tool_result result;
 	tau_err err;
 	char path[512];
@@ -459,7 +585,7 @@ static void test_read_empty_file(const char *dir) {
 
 	tau_coding_tools_init(&tools);
 	TAU_CHECK_INT_EQ(tau_coding_tools_set_cwd(&tools, dir, &err), TAU_OK);
-	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 5, &count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_coding_tools_make(&tools, agent_tools, 6, &count, &err), TAU_OK);
 	(void)snprintf(path, sizeof(path), "%s/empty.txt", dir);
 	write_text(path, "");
 	TAU_CHECK_INT_EQ(run_tool(&agent_tools[0], "{\"path\":\"empty.txt\"}", &result),
@@ -491,6 +617,7 @@ int main(void) {
 	test_edit_errors(dir.data);
 	test_ls_basic(dir.data);
 	test_find_glob_and_skip(dir.data);
+	test_grep_search(dir.data);
 	test_read_rejects_binary(dir.data);
 	test_read_empty_file(dir.data);
 	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
