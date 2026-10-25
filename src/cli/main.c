@@ -8,6 +8,7 @@
 #include "ai/faux.h"
 #include "ai/model.h"
 #include "ai/provider.h"
+#include "coding/compaction.h"
 #include "coding/events.h"
 #include "coding/resources.h"
 #include "coding/session.h"
@@ -251,6 +252,7 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	tau_ai_model_spec spec;
 	tau_ai_auth auth;
 	tau_ai_faux faux;
+	tau_ai_faux compaction_faux;
 	tau_ai_provider faux_provider;
 	const tau_ai_provider *provider = NULL;
 	tau_agent_config config;
@@ -281,6 +283,7 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	uint32_t max_tokens = 0;
 	bool use_faux = false;
 	bool faux_ready = false;
+	bool compaction_faux_ready = false;
 	bool no_session = false;
 	bool continue_session = false;
 	bool no_tools = false;
@@ -681,6 +684,62 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		(void)fflush(stdout);
 	}
 
+	if (settings.compaction_enabled) {
+		tau_compaction_plan plan;
+		size_t context_window =
+			model_info != NULL && model_info->context_window != 0
+				? (size_t)model_info->context_window
+				: (size_t)TAU_COMPACTION_DEFAULT_CONTEXT_WINDOW;
+
+		tau_compaction_plan_init(&plan);
+		rc = tau_compaction_plan_session(session, settings.compaction_keep_recent_tokens,
+										 &plan, &err);
+		if (rc != TAU_OK) {
+			tau_compaction_plan_free(&plan);
+			fprintf(stderr, "tau: %s\n", err.message);
+			goto cleanup;
+		}
+		if (plan.valid &&
+			tau_compaction_should_compact(plan.tokens_before, context_window, &settings)) {
+			const tau_ai_provider *summary_provider = provider;
+			tau_ai_provider summary_faux_provider;
+			tau_str summary;
+			tau_ai_usage usage;
+
+			if (use_faux) {
+				if (!compaction_faux_ready) {
+					tau_ai_faux_init(&compaction_faux);
+					compaction_faux_ready = true;
+					rc = tau_ai_faux_set_text(&compaction_faux, "Compaction summary.",
+											  strlen("Compaction summary."), &err);
+					if (rc != TAU_OK) {
+						tau_compaction_plan_free(&plan);
+						fprintf(stderr, "tau: %s\n", err.message);
+						goto cleanup;
+					}
+				}
+				summary_faux_provider = tau_ai_provider_faux(&compaction_faux);
+				summary_provider = &summary_faux_provider;
+			}
+			tau_str_init(&summary);
+			memset(&usage, 0, sizeof(usage));
+			rc = tau_compaction_summarize(summary_provider, base_url, api_key, spec.provider,
+										  spec.id, plan.messages, plan.message_count,
+										  spec.has_thinking ? spec.thinking : NULL,
+										  plan.previous_summary, NULL, &summary, &usage, &err);
+			if (rc == TAU_OK) {
+				rc = tau_compaction_apply(session, &plan, summary.data, &usage, NULL, &err);
+			}
+			tau_str_free(&summary);
+			if (rc != TAU_OK) {
+				tau_compaction_plan_free(&plan);
+				fprintf(stderr, "tau: %s\n", err.message);
+				goto cleanup;
+			}
+		}
+		tau_compaction_plan_free(&plan);
+	}
+
 	memset(&config, 0, sizeof(config));
 	config.provider = provider;
 	config.base_url = base_url;
@@ -756,6 +815,9 @@ cleanup:
 	tau_coding_tools_free(&tools);
 	if (faux_ready) {
 		tau_ai_faux_free(&faux);
+	}
+	if (compaction_faux_ready) {
+		tau_ai_faux_free(&compaction_faux);
 	}
 	tau_ai_auth_free(&auth);
 	tau_str_free(&built_prompt);

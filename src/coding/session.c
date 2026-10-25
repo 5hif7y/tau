@@ -7,6 +7,7 @@
 #include "platform/fs.h"
 #include "platform/path.h"
 #include "platform/proc.h"
+#include "platform/time.h"
 
 #include "yyjson.h"
 
@@ -24,6 +25,9 @@ typedef struct {
 	char *json;
 	tau_ai_message message;
 	bool has_message;
+	char *summary;
+	char *first_kept_entry_id;
+	uint64_t tokens_before;
 } session_entry;
 
 struct tau_session {
@@ -381,6 +385,8 @@ static void entry_free(session_entry *entry) {
 	free(entry->parent_id);
 	free(entry->timestamp);
 	free(entry->json);
+	free(entry->summary);
+	free(entry->first_kept_entry_id);
 	if (entry->has_message) {
 		tau_ai_message_free(&entry->message);
 	}
@@ -396,8 +402,13 @@ static int entry_copy(session_entry *dst, const session_entry *src, tau_err *err
 	dst->parent_id = dup_cstr(src->parent_id, err);
 	dst->timestamp = dup_cstr(src->timestamp, err);
 	dst->json = dup_cstr(src->json, err);
+	dst->summary = dup_cstr(src->summary, err);
+	dst->first_kept_entry_id = dup_cstr(src->first_kept_entry_id, err);
+	dst->tokens_before = src->tokens_before;
 	if (dst->type == NULL || dst->id == NULL || dst->timestamp == NULL ||
-		dst->json == NULL || (src->parent_id != NULL && dst->parent_id == NULL)) {
+		dst->json == NULL || (src->parent_id != NULL && dst->parent_id == NULL) ||
+		(src->summary != NULL && dst->summary == NULL) ||
+		(src->first_kept_entry_id != NULL && dst->first_kept_entry_id == NULL)) {
 		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
 	}
 	if (rc == TAU_OK && src->has_message) {
@@ -1575,6 +1586,19 @@ static int parse_entry(tau_session *session, yyjson_val *root, const char *line,
 			return TAU_OK;
 		}
 		entry.has_message = true;
+	} else if (strcmp(type, "compaction") == 0) {
+		const char *summary = val_str(root, "summary");
+		const char *first_kept = val_str(root, "firstKeptEntryId");
+		int64_t tokens_before = val_int(root, "tokensBefore", 0);
+
+		entry.summary = dup_cstr(summary, err);
+		entry.first_kept_entry_id = dup_cstr(first_kept, err);
+		entry.tokens_before = tokens_before > 0 ? (uint64_t)tokens_before : 0;
+		if ((summary != NULL && entry.summary == NULL) ||
+			(first_kept != NULL && entry.first_kept_entry_id == NULL)) {
+			entry_free(&entry);
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
 	}
 	rc = ensure_capacity(session, 1, err);
 	if (rc != TAU_OK) {
@@ -2152,6 +2176,16 @@ fail:
 	return rc;
 }
 
+int tau_session_branch_indices(const tau_session *session, size_t **out, size_t *out_len,
+						   tau_err *err) {
+	return collect_branch_indices(session, NULL, out, out_len, err);
+}
+
+static const char COMPACTION_SUMMARY_PREFIX[] =
+	"The conversation history before this point was compacted into the following summary:\n\n"
+	"<summary>\n";
+static const char COMPACTION_SUMMARY_SUFFIX[] = "\n</summary>";
+
 int tau_session_active_messages(const tau_session *session, tau_ai_message **out,
 								size_t *out_len, tau_err *err) {
 	size_t *path = NULL;
@@ -2175,21 +2209,86 @@ int tau_session_active_messages(const tau_session *session, tau_ai_message **out
 		free(path);
 		return TAU_OK;
 	}
-	messages = (tau_ai_message *)calloc(depth, sizeof(*messages));
+	messages = (tau_ai_message *)calloc(depth + 1, sizeof(*messages));
 	if (messages == NULL) {
 		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory collecting session messages");
 		free(path);
 		return TAU_ERR_NOMEM;
 	}
-	for (i = 0; i < depth; i++) {
-		const session_entry *entry = &session->entries[path[i]];
+	{
+		size_t latest_compaction = SIZE_MAX;
+		size_t start = 0;
 
-		if (entry->has_message) {
-			rc = tau_ai_message_copy(&messages[message_count], &entry->message, err);
-			if (rc != TAU_OK) {
-				goto fail;
+		for (i = 0; i < depth; i++) {
+			if (session->entries[path[i]].type != NULL &&
+				strcmp(session->entries[path[i]].type, "compaction") == 0) {
+				latest_compaction = i;
 			}
-			message_count++;
+		}
+		if (latest_compaction != SIZE_MAX) {
+			const char *first_kept =
+				session->entries[path[latest_compaction]].first_kept_entry_id;
+
+			start = latest_compaction + 1;
+			if (first_kept != NULL) {
+				for (i = 0; i < latest_compaction; i++) {
+					const char *id = session->entries[path[i]].id;
+
+					if (id != NULL && strcmp(id, first_kept) == 0) {
+						start = i;
+						break;
+					}
+				}
+			}
+			{
+				tau_str summary;
+				tau_ai_content *content;
+				const char *text =
+					session->entries[path[latest_compaction]].summary;
+
+				tau_str_init(&summary);
+				rc = tau_str_append_cstr(&summary, COMPACTION_SUMMARY_PREFIX, err);
+				if (rc == TAU_OK) {
+					rc = tau_str_append_cstr(&summary, text != NULL ? text : "", err);
+				}
+				if (rc == TAU_OK) {
+					rc = tau_str_append_cstr(&summary, COMPACTION_SUMMARY_SUFFIX, err);
+				}
+				if (rc == TAU_OK) {
+					tau_ai_message_init(&messages[0], TAU_AI_ROLE_USER,
+										(int64_t)tau_wall_ms());
+					content = tau_ai_message_add(&messages[0], TAU_AI_CONTENT_TEXT, err);
+					if (content == NULL) {
+						rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+					} else {
+						rc = tau_ai_content_set_text(content, summary.data, summary.len, err);
+					}
+					if (rc == TAU_OK) {
+						message_count = 1;
+					}
+				}
+				tau_str_free(&summary);
+				if (rc != TAU_OK) {
+					goto fail;
+				}
+			}
+		}
+		for (i = start; i < depth; i++) {
+			const session_entry *entry = &session->entries[path[i]];
+
+			if (latest_compaction != SIZE_MAX && i == latest_compaction) {
+				continue;
+			}
+			if (entry->type != NULL && strcmp(entry->type, "compaction") == 0) {
+				continue;
+			}
+			if (entry->has_message) {
+				rc = tau_ai_message_copy(&messages[message_count], &entry->message, err);
+				if (rc != TAU_OK) {
+					goto fail;
+				}
+				message_count++;
+			}
 		}
 	}
 	if (message_count == 0) {
@@ -2233,6 +2332,9 @@ int tau_session_entry_at(const tau_session *session, size_t index,
 	out->parent_id = session->entries[index].parent_id;
 	out->timestamp = session->entries[index].timestamp;
 	out->message = session->entries[index].has_message ? &session->entries[index].message : NULL;
+	out->summary = session->entries[index].summary;
+	out->first_kept_entry_id = session->entries[index].first_kept_entry_id;
+	out->tokens_before = session->entries[index].tokens_before;
 	return TAU_OK;
 }
 
@@ -2405,6 +2507,71 @@ int tau_session_append_message(tau_session *session, const tau_ai_message *messa
 		rc = add_entry(session, "message", doc, root, id, timestamp, message, out_id, err);
 	}
 	yyjson_mut_doc_free(doc);
+	free(id);
+	free(timestamp);
+	return rc;
+}
+
+int tau_session_append_compaction(tau_session *session, const char *summary,
+								  const char *first_kept_entry_id, uint64_t tokens_before,
+								  const tau_ai_usage *usage, char **out_id, tau_err *err) {
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	yyjson_mut_val *usage_value = NULL;
+	char *id = NULL;
+	char *timestamp = NULL;
+	char *summary_copy = NULL;
+	char *kept_copy = NULL;
+	int64_t tokens = tokens_before > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)tokens_before;
+	int rc;
+
+	if (session == NULL || summary == NULL || first_kept_entry_id == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "invalid compaction entry");
+		return TAU_ERR_INVALID;
+	}
+	if (out_id != NULL) {
+		*out_id = NULL;
+	}
+	summary_copy = dup_cstr(summary, err);
+	kept_copy = dup_cstr(first_kept_entry_id, err);
+	if (summary_copy == NULL || kept_copy == NULL) {
+		free(summary_copy);
+		free(kept_copy);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	rc = build_entry(session, "compaction", &doc, &root, &id, &timestamp, err);
+	if (rc != TAU_OK) {
+		free(summary_copy);
+		free(kept_copy);
+		return rc;
+	}
+	rc = add_str(doc, root, "summary", summary, err);
+	if (rc == TAU_OK) {
+		rc = add_str(doc, root, "firstKeptEntryId", first_kept_entry_id, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_int(doc, root, "tokensBefore", tokens, err);
+	}
+	if (rc == TAU_OK && usage != NULL) {
+		rc = usage_to_json(doc, usage, &usage_value, err);
+		if (rc == TAU_OK) {
+			rc = add_val(doc, root, "usage", usage_value, err);
+		}
+	}
+	if (rc == TAU_OK) {
+		rc = add_entry(session, "compaction", doc, root, id, timestamp, NULL, out_id, err);
+	}
+	if (session->len != 0 && id != NULL && session->entries[session->len - 1].id != NULL &&
+		strcmp(session->entries[session->len - 1].id, id) == 0) {
+		session->entries[session->len - 1].summary = summary_copy;
+		session->entries[session->len - 1].first_kept_entry_id = kept_copy;
+		session->entries[session->len - 1].tokens_before = tokens_before;
+		summary_copy = NULL;
+		kept_copy = NULL;
+	}
+	yyjson_mut_doc_free(doc);
+	free(summary_copy);
+	free(kept_copy);
 	free(id);
 	free(timestamp);
 	return rc;

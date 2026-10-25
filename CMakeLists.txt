@@ -54,6 +54,7 @@ add_library(tau_core STATIC
 	src/agent/loop.c
 	src/agent/types.c
 	src/ai/anthropic.c
+	src/coding/compaction.c
 	src/coding/events.c
 	src/coding/resources.c
 	src/coding/session.c

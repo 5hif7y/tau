@@ -305,7 +305,8 @@ static void test_migration_v1(void) {
 
 	TAU_CHECK_INT_EQ(tau_session_active_messages(loaded, &active, &active_len, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(active_len, 3);
-	TAU_CHECK_STR_EQ(active[0].content[0].text, "hello");
+	TAU_CHECK_INT_EQ(active[0].role, TAU_AI_ROLE_USER);
+	TAU_CHECK(strstr(active[0].content[0].text, "<summary>\nsummary\n</summary>") != NULL);
 	TAU_CHECK_STR_EQ(active[1].content[0].text, "hi");
 	TAU_CHECK_STR_EQ(active[2].content[0].text, "hook");
 	tau_session_active_messages_free(active, active_len);
@@ -837,6 +838,101 @@ static void test_session_storage(void) {
 	tau_str_free(&dir);
 }
 
+static void test_compaction_entry(void) {
+	tau_str dir;
+	tau_str path;
+	tau_session *session = NULL;
+	tau_session *loaded = NULL;
+	tau_session_entry_view view;
+	tau_ai_message message;
+	tau_ai_message *active = NULL;
+	size_t active_len = 0;
+	tau_err err;
+	char *user1 = NULL;
+	char *assistant1 = NULL;
+	char *user2 = NULL;
+	char *assistant2 = NULL;
+	char *user3 = NULL;
+	char *assistant3 = NULL;
+
+	tau_str_init(&dir);
+	tau_str_init(&path);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&path, dir.data, "compact.jsonl", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_new(dir.data, path.data, &session, &err), TAU_OK);
+
+	init_text_message(&message, TAU_AI_ROLE_USER, 1, "first question");
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, &user1, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	init_text_message(&message, TAU_AI_ROLE_ASSISTANT, 2, "first answer");
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, &assistant1, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	init_text_message(&message, TAU_AI_ROLE_USER, 3, "second question");
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, &user2, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	init_text_message(&message, TAU_AI_ROLE_ASSISTANT, 4, "second answer");
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, &assistant2, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	TAU_CHECK_INT_EQ(tau_session_append_compaction(session, "checkpoint", user2, 123, NULL, NULL,
+											 &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 5);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(session, 4, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.type, "compaction");
+	TAU_CHECK_STR_EQ(view.summary, "checkpoint");
+	TAU_CHECK_STR_EQ(view.first_kept_entry_id, user2);
+	TAU_CHECK_INT_EQ(view.tokens_before, 123);
+
+	TAU_CHECK_INT_EQ(tau_session_active_messages(session, &active, &active_len, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(active_len, 3);
+	TAU_CHECK_INT_EQ(active[0].role, TAU_AI_ROLE_USER);
+	TAU_CHECK(strstr(active[0].content[0].text, "checkpoint") != NULL);
+	TAU_CHECK_STR_EQ(active[1].content[0].text, "second question");
+	TAU_CHECK_STR_EQ(active[2].content[0].text, "second answer");
+	tau_session_active_messages_free(active, active_len);
+	active = NULL;
+
+	init_text_message(&message, TAU_AI_ROLE_USER, 5, "third question");
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, &user3, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	init_text_message(&message, TAU_AI_ROLE_ASSISTANT, 6, "third answer");
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, &assistant3, &err), TAU_OK);
+	tau_ai_message_free(&message);
+	TAU_CHECK_INT_EQ(tau_session_active_messages(session, &active, &active_len, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(active_len, 5);
+	TAU_CHECK(strstr(active[0].content[0].text, "checkpoint") != NULL);
+	TAU_CHECK_STR_EQ(active[1].content[0].text, "second question");
+	TAU_CHECK_STR_EQ(active[2].content[0].text, "second answer");
+	TAU_CHECK_STR_EQ(active[3].content[0].text, "third question");
+	TAU_CHECK_STR_EQ(active[4].content[0].text, "third answer");
+	tau_session_active_messages_free(active, active_len);
+	active = NULL;
+
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(loaded), 7);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(loaded, 4, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.summary, "checkpoint");
+	TAU_CHECK_STR_EQ(view.first_kept_entry_id, user2);
+	TAU_CHECK_INT_EQ(view.tokens_before, 123);
+	TAU_CHECK_INT_EQ(tau_session_active_messages(loaded, &active, &active_len, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(active_len, 5);
+	TAU_CHECK(strstr(active[0].content[0].text, "checkpoint") != NULL);
+	tau_session_active_messages_free(active, active_len);
+
+	tau_session_free(loaded);
+	tau_session_free(session);
+	free(user1);
+	free(assistant1);
+	free(user2);
+	free(assistant2);
+	free(user3);
+	free(assistant3);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&path);
+	tau_str_free(&dir);
+}
+
 static void test_in_memory(void) {
 	tau_session *session = NULL;
 	tau_ai_message message;
@@ -869,5 +965,6 @@ int main(void) {
 	test_create_branched();
 	test_session_storage();
 	test_in_memory();
+	test_compaction_entry();
 	TAU_TEST_REPORT("test_session");
 }

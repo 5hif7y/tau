@@ -2,6 +2,7 @@
 #define TAU_CODING_SESSION_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "ai/types.h"
 #include "core/err.h"
@@ -27,6 +28,10 @@ typedef struct {
 	const char *timestamp;
 	/* Non-NULL only for type == "message". */
 	const tau_ai_message *message;
+	/* Set for type == "compaction" when present in the entry. */
+	const char *summary;
+	const char *first_kept_entry_id;
+	uint64_t tokens_before;
 } tau_session_entry_view;
 
 int tau_session_new(const char *cwd, const char *path, tau_session **out, tau_err *err);
@@ -55,9 +60,15 @@ size_t tau_session_entry_count(const tau_session *session);
 int tau_session_entry_at(const tau_session *session, size_t index,
 						 tau_session_entry_view *out);
 
+/* Indices of the root-to-leaf path, in chronological order. */
+int tau_session_branch_indices(const tau_session *session, size_t **out, size_t *out_len,
+						   tau_err *err);
+
 /*
  * Deep-copied messages on the active leaf-to-root path, in chronological
- * order. The returned array must be freed with
+ * order. If the path contains a compaction entry, the first message is a user
+ * message carrying the summary and only entries from firstKeptEntryId onward
+ * are projected. The returned array must be freed with
  * tau_session_active_messages_free(). It is empty when the leaf is NULL.
  */
 int tau_session_active_messages(const tau_session *session, tau_ai_message **out,
@@ -84,6 +95,9 @@ int tau_session_append_thinking_level_change(tau_session *session, const char *l
 int tau_session_append_usage(tau_session *session, const char *kind, const char *provider,
 							 const char *model, const tau_ai_usage *usage, const char *note,
 							 char **out_id, tau_err *err);
+int tau_session_append_compaction(tau_session *session, const char *summary,
+								  const char *first_kept_entry_id, uint64_t tokens_before,
+								  const tau_ai_usage *usage, char **out_id, tau_err *err);
 
 /*
  * Branching changes only the in-memory leaf; existing entries stay untouched.

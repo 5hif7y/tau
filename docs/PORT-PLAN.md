@@ -6,8 +6,8 @@ Estado: M2 y M3 completados (2026-10-23); M4 (coding core) en progreso con
 `read`, `write`, `edit`, `ls`, `find`, `grep`, `bash`, el núcleo de sesiones
 JSONL v3 (con branching/fork/clone, descubrimiento de directorio, flags de
 sesión y migración v1/v2), filtrado de tools, settings por capas, contexto
-`AGENTS.md`/`CLAUDE.md`, system prompt y `--print`/`--mode json` sobre el mismo
-agent loop.
+`AGENTS.md`/`CLAUDE.md`, system prompt, compactación automática y
+`--print`/`--mode json` sobre el mismo agent loop.
 M1 completado, adaptadores Anthropic/OpenAI, vtable/registro de proveedores,
 auth `0600`, `--print`, retries/backoff y fixtures de wire listos.
 M3 agrega `Agent`, loop, tools secuenciales/paralelas, colas steering/follow-up,
@@ -15,8 +15,8 @@ hooks y eventos. La única divergencia aceptada es que los callbacks C de tools
 son síncronos y no se solapan. M4 agrega header/entradas JSONL v3, árbol
 append-only, branching/fork/clone, descubrimiento de directorio, flags de
 sesión, migración v1/v2, filtrado de tools, settings, contexto de proyecto,
-system prompt y `--print` con tools/sesiones, round-trip de mensajes y eventos
-JSON; falta compactación.
+system prompt, compactación automática y `--print` con tools/sesiones,
+round-trip de mensajes y eventos JSON.
 
 Alcance inicial (decidido 2026-10-23): **non-interactive**. El primer
 entregable cubre `--print`, `--mode json`, RPC y la API C embebida (M0-M5). La
@@ -586,8 +586,8 @@ Estado: en progreso. Las siete tools integradas, el núcleo de sesiones JSONL v3
 (header, árbol append-only, mensajes, entradas de setup, branching, fork,
 clone, descubrimiento de directorio, flags de sesión, migración v1/v2,
 filtrado de tools, settings por capas, contexto `AGENTS.md`/`CLAUDE.md`,
-system prompt y `--print` sobre el agent loop) y `--mode json` están
-implementados; falta compactación.
+system prompt, compactación automática y `--print` sobre el agent loop) y
+`--mode json` están implementados.
 
 Entregables:
 
@@ -600,7 +600,7 @@ Entregables:
 - Tools `read` (hecho), `write` (hecho), `edit` (hecho), `ls` (hecho),
   `find` (hecho), `grep` (hecho), `bash` (hecho), con truncado, límites de
   bytes/líneas y diff unificado.
-- Compactación automática y manual, usage/costos, cache stats básicos.
+- Compactación automática (hecha), manual, usage/costos, cache stats básicos.
 - Modos `text`/`print` y `json` (ambos comparten el agent loop, con
   `--session`, `--no-session`, `-c`, `--session-id`, `--fork` y filtrado de
   tools).
@@ -615,6 +615,10 @@ Divergencias de M4:
   su lista por defecto de cuatro tools.
 - Un `settings.json` inválido hace fallar la CLI en vez de emitir un
   diagnóstico y continuar con los valores por defecto.
+- La compactación automática corta en el mensaje de usuario más cercano hacia
+  atrás; no parte un turno. Se ejecuta antes del prompt y no emite un evento
+  JSON propio. El modo non-interactive no tiene `/compact` manual.
+- Para modelos desconocidos o `faux` se asume una ventana de 128000 tokens.
 
 Aceptación: sesión completa contra el proveedor `faux`; el JSONL emitido es
 equivalente al de `pi` tras normalizar IDs y timestamps; `pi` puede abrir una

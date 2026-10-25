@@ -4,8 +4,8 @@ Fecha: 2026-10-25
 Estado: M2 y M3 completados. M4 (coding core) en progreso: las siete tools
 integradas (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el núcleo
 de sesiones JSONL v3 (con branching/fork, descubrimiento de directorio, flags
-de sesión, migración v1/v2 y extracción de ramas) y `--mode json` están
-implementados. M3 (agent core) queda
+de sesión, migración v1/v2 y extracción de ramas), compactación automática y
+`--mode json` están implementados. M3 (agent core) queda
 cerrado con una divergencia consciente: los callbacks C de tools son síncronos
 y no se solapan, aunque el scheduling paralelo y el orden de eventos siguen a
 `pi`. Este documento es el plan operativo para retomar el trabajo después de
@@ -32,6 +32,7 @@ Documentos relacionados:
 - `RESUMEN-14.md`: selección de tools en la CLI.
 - `RESUMEN-15.md`: `--print` sobre el agent loop y flags de sesión.
 - `RESUMEN-16.md`: settings, contexto `AGENTS.md`/`CLAUDE.md` y system prompt.
+- `RESUMEN-17.md`: compactación automática de contexto.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -95,6 +96,9 @@ proveedores.
   carga, escritura, flush, round-trip de mensajes, branching, fork, directorio
   por defecto, nombres generados, búsqueda por cwd/ID, historial de la rama
   activa, migración v1/v2 y extracción de ramas.
+- `src/coding/compaction.[ch]`: estimación de tokens, umbral de compactación,
+  selección del punto de corte en límites de turno de usuario, resumen con una
+  llamada one-shot al proveedor y append de la entrada `compaction`.
 - `src/coding/events.[ch]`: serialización JSON de eventos de agente, mensajes,
   streaming y tool execution.
 - `src/coding/settings.[ch]`: capas `$TAU_CODING_AGENT_DIR/settings.json` y
@@ -111,7 +115,7 @@ proveedores.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 49 tests CTest (34 unitarios + 15 CLI), verdes en Debug/Release GCC,
+- 51 tests CTest (35 unitarios + 16 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
@@ -124,8 +128,8 @@ proveedores.
 
 ### No implementado (M4+)
 
-- Migración de sesiones v1/v2, `createBranchedSession`/clone y compactación.
-- Settings/`AGENTS.md`/skills y flags de sesión en `--print`.
+- Compactación manual, usage/costos, cache stats, skills, prompt templates y
+  project trust.
 - RPC y API C estable.
 - TUI.
 
@@ -346,15 +350,17 @@ Criterios de cierre (cumplidos):
 Progreso: las siete tools integradas, el núcleo de sesiones JSONL v3 con
 branching/fork, descubrimiento de directorio, flags de sesión en la CLI,
 migración v1/v2, extracción de ramas, filtrado de tools, `--print` unificado,
-`--mode json`, settings por capas, contexto `AGENTS.md`/`CLAUDE.md` y system
-prompt están implementados y testeados. Siguiente: compactación.
+`--mode json`, settings por capas, contexto `AGENTS.md`/`CLAUDE.md`, system
+prompt y compactación automática están implementados y testeados. Siguiente:
+usage/costos, skills y prompt templates.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
 - System prompt, AGENTS/CLAUDE, skills, prompt templates, settings, trust.
   (AGENTS/CLAUDE, settings y system prompt hechos; skills, prompt templates y
   trust quedan pendientes)
 - Tools `read`, `write`, `edit`, `bash`, `ls`, `grep`, `find`.
-- Compactación, usage/costos, modos `text`/`print`/`json`.
+- Compactación automática (hecha), manual, usage/costos, modos
+  `text`/`print`/`json`.
 
 ### M5 - RPC y API C
 
@@ -429,6 +435,6 @@ prompt están implementados y testeados. Siguiente: compactación.
 29. [x] Integrar `--session-dir`, `-c`, `--session-id` y `--fork` en la CLI.
 30. [x] Implementar settings/`AGENTS.md`.
 31. [x] Implementar `createBranchedSession`/clone.
-32. [ ] Implementar compactación.
+32. [x] Implementar compactación automática.
 33. [x] Implementar `--tools`, `--exclude-tools` y `--no-tools`.
 34. [x] Unificar `--print` con el agent loop y soportar flags de sesión.
