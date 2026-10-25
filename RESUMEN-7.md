@@ -123,7 +123,7 @@ Las cuatro configuraciones pasan:
 - Debug Clang: **37/37** CTest; `test_agent` **373 checks**.
 - ASan/UBSan+LSan: **37/37** CTest; `test_agent` **373 checks**.
 
-`test_coding_tools` ejecuta **198 checks** y `test_ai_types` **128 checks**. Todos
+`test_coding_tools` ejecuta **217 checks** y `test_ai_types` **128 checks**. Todos
 los tests usan solo `127.0.0.1` y no acceden a red externa.
 
 ## 9. Estado de M3 y siguiente paso
@@ -133,14 +133,14 @@ relevantes de `packages/agent/test/agent-loop.test.ts` que no dependen de una
 API asíncrona están cubiertos; los que dependen de overlap real no son
 representables con la API C actual.
 
-Siguiente hito: **M4 (coding core)**, ya iniciado con `read`, `write`, `edit`,
-`ls`, `find` y `grep`.
+Siguiente hito: **M4 (coding core)**, ya iniciado con las siete tools
+integradas (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`).
 
 - `--mode json` y eventos de sesión.
 - Sesiones JSONL v3, ramas, fork/clone y migración.
 - System prompt, `AGENTS.md`/`CLAUDE.md`, skills, settings y trust.
 - Tools `read` (hecho), `write` (hecho), `edit` (hecho), `ls` (hecho),
-  `find` (hecho), `grep` (hecho), `bash`.
+  `find` (hecho), `grep` (hecho), `bash` (hecho).
 - Compactación, usage/costos y modos `text`/`print`/`json`.
 
 ## 10. Archivos
@@ -160,4 +160,4 @@ Nuevo:
 
 - `RESUMEN-7.md`.
 - `src/coding/tools.[ch]` y `test/test_coding_tools.c` (primer avance de M4:
-  `read`, `write`, `edit`, `ls`, `find` y `grep`).
+  `read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`).

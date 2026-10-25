@@ -2,9 +2,10 @@
 
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
-Status: M2 and M3 complete. M4 (coding core) is in progress: the `read`,
-`write`, `edit`, `ls`, `find`, and `grep` tools are implemented. The I/O runtime
-(reactor, streams, HTTP, SSE), core crypto/encoding helpers, the AI foundation
+Status: M2 and M3 complete. M4 (coding core) is in progress: all seven built-in
+coding tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, and `bash`) are
+implemented. The I/O runtime (reactor, streams, HTTP, SSE), core
+crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
 deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
 provider retries/backoff, the provider registry, auth-file storage, wire
@@ -92,10 +93,11 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
   offset/limit, binary rejection), `write` (parent directories and overwrite),
   `edit` (exact multi-block replacement, unique/non-overlapping matches, BOM
   and CRLF preservation), `ls` (sorted entries, limits), `find` (glob
-  patterns, recursive walk, `.git`/`node_modules` skipping), and `grep`
-  (POSIX regex/literal search, context lines, glob filters, limits).
+  patterns, recursive walk, `.git`/`node_modules` skipping), `grep` (POSIX
+  regex/literal search, context lines, glob filters, limits), and `bash`
+  (combined output, timeout, tail truncation).
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
-  paths, process queries, and random bytes.
+  paths, process queries/execution, and random bytes.
 - `src/cli/` — CLI entry point, `tau models list`, and `tau --print`.
 - `test/` — CTest suites, shared assertions, the local HTTP test server, and
   ported SSE fixtures with provenance.
@@ -106,5 +108,5 @@ then `~/.pi/agent/auth.json`, then the provider environment variable.
 
 37 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 Clang ASan/UBSan+LSan. `test_agent` runs 373 checks and `test_coding_tools`
-runs 198 checks. Tests use only local `127.0.0.1` servers and never contact
+runs 217 checks. Tests use only local `127.0.0.1` servers and never contact
 external networks.

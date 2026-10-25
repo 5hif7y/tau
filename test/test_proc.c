@@ -30,9 +30,30 @@ static void test_exe(void) {
 	tau_str_free(&exe);
 }
 
+static void test_run(void) {
+	tau_buf output;
+	tau_err err;
+	int exit_code = -1;
+
+	tau_buf_init(&output);
+	tau_err_clear(&err);
+	TAU_CHECK_INT_EQ(tau_proc_run("printf 'hello\\n'; printf 'oops' >&2", ".", 0, &output,
+								  &exit_code, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(exit_code, 0);
+	TAU_CHECK_MEM_EQ(output.data, "hello\noops", 10);
+	TAU_CHECK_INT_EQ(tau_proc_run("exit 3", ".", 0, &output, &exit_code, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(exit_code, 3);
+	TAU_CHECK_INT_EQ(tau_proc_run("sleep 5", ".", 50, &output, &exit_code, &err),
+					 TAU_ERR_TIMEOUT);
+	TAU_CHECK_INT_EQ(exit_code, 137);
+	tau_buf_free(&output);
+}
+
 int main(void) {
 	test_pid();
 	test_cwd();
 	test_exe();
+	test_run();
 	TAU_TEST_REPORT("test_proc");
 }

@@ -3,6 +3,7 @@
 #include "core/buf.h"
 #include "platform/fs.h"
 #include "platform/path.h"
+#include "platform/proc.h"
 
 #include "yyjson.h"
 
@@ -61,6 +62,12 @@ static const char *const GREP_SCHEMA =
 	"\"limit\":{\"type\":\"integer\",\"description\":\"Maximum number of matches (default: 100)\"}},"
 	"\"required\":[\"pattern\"]}";
 
+static const char *const BASH_SCHEMA =
+	"{\"type\":\"object\",\"properties\":{"
+	"\"command\":{\"type\":\"string\",\"description\":\"Shell command to execute\"},"
+	"\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in seconds (optional)\"}},"
+	"\"required\":[\"command\"]}";
+
 static const char *const READ_DESCRIPTION =
 	"Read the contents of a text file. Output is truncated to 2000 lines or 50KB, "
 	"whichever is hit first. Use offset/limit for large files.";
@@ -84,6 +91,10 @@ static const char *const FIND_DESCRIPTION =
 static const char *const GREP_DESCRIPTION =
 	"Search file contents for a pattern. Returns matching lines with file paths and line "
 	"numbers, skips .git and node_modules, and truncates to 100 matches or 50KB.";
+
+static const char *const BASH_DESCRIPTION =
+	"Execute a bash command in the current working directory. Returns combined stdout and "
+	"stderr. Output is truncated to the last 2000 lines or 50KB.";
 
 static int result_error(tau_agent_tool_result *result, const char *message, tau_err *err) {
 	return tau_agent_tool_result_set_error(result, message, strlen(message), err);
@@ -1130,6 +1141,158 @@ done:
 	return rc;
 }
 
+static size_t bash_tail_start(const tau_buf *output, size_t max_lines, size_t max_bytes) {
+	size_t start = 0;
+	size_t total_lines;
+	size_t skip;
+	size_t seen = 0;
+	size_t i;
+
+	if (max_bytes != 0 && output->len > max_bytes) {
+		start = output->len - max_bytes;
+	}
+	if (max_lines == 0) {
+		return start;
+	}
+	total_lines = count_lines(output->data, output->len);
+	if (total_lines <= max_lines) {
+		return start;
+	}
+	skip = total_lines - max_lines;
+	for (i = 0; i < output->len; i++) {
+		if (output->data[i] == '\n') {
+			seen++;
+			if (seen == skip) {
+				i++;
+				break;
+			}
+		}
+	}
+	if (i > start) {
+		start = i;
+	}
+	return start;
+}
+
+static int bash_execute(tau_agent *agent, const tau_agent_tool_call *call,
+						tau_agent_tool_result *result, void *userdata, tau_err *err) {
+	const tau_coding_tools *tools = (const tau_coding_tools *)userdata;
+	yyjson_doc *doc = NULL;
+	yyjson_val *root;
+	yyjson_val *timeout_value;
+	const char *command;
+	const char *cwd;
+	unsigned timeout_ms = 0;
+	unsigned timeout_seconds = 0;
+	tau_buf output;
+	tau_str text;
+	size_t start;
+	bool truncated;
+	int exit_code = -1;
+	bool timed_out = false;
+	int rc;
+
+	(void)agent;
+	tau_buf_init(&output);
+	tau_str_init(&text);
+	if (call->arguments_json == NULL) {
+		return result_error(result, "bash requires arguments", err);
+	}
+	doc = yyjson_read(call->arguments_json, strlen(call->arguments_json), YYJSON_READ_NOFLAG);
+	if (doc == NULL) {
+		return result_error(result, "invalid bash arguments", err);
+	}
+	root = yyjson_doc_get_root(doc);
+	if (root == NULL || !yyjson_is_obj(root)) {
+		yyjson_doc_free(doc);
+		return result_error(result, "bash arguments must be an object", err);
+	}
+	if (parse_string(root, "command", &command, NULL) != TAU_OK) {
+		yyjson_doc_free(doc);
+		return result_error(result, "bash requires a command", err);
+	}
+	timeout_value = yyjson_obj_get(root, "timeout");
+	if (timeout_value != NULL && yyjson_is_int(timeout_value)) {
+		int64_t requested = yyjson_get_sint(timeout_value);
+
+		if (requested <= 0) {
+			rc = tool_errorf(result, err, "Invalid timeout: must be a positive number of seconds");
+			goto done;
+		}
+		if (requested > 2147483) {
+			rc = tool_errorf(result, err, "Invalid timeout: maximum is 2147483 seconds");
+			goto done;
+		}
+		timeout_seconds = (unsigned)requested;
+		timeout_ms = timeout_seconds * 1000u;
+	}
+	cwd = tools->cwd.data != NULL ? tools->cwd.data : ".";
+	if (!tau_fs_is_dir(cwd)) {
+		rc = tool_errorf(result, err, "Working directory does not exist: %s", cwd);
+		goto done;
+	}
+	rc = tau_proc_run(command, cwd, timeout_ms, &output, &exit_code, err);
+	timed_out = rc == TAU_ERR_TIMEOUT;
+	if (rc != TAU_OK && !timed_out) {
+		rc = tool_errorf(result, err, "Failed to run command: %s", err->message);
+		goto done;
+	}
+	start = bash_tail_start(&output, tools->max_read_lines, tools->max_read_bytes);
+	truncated = start != 0;
+	if (start < output.len) {
+		rc = tau_str_append(&text, (const char *)output.data + start, output.len - start, err);
+		if (rc != TAU_OK) {
+			goto done;
+		}
+	}
+	if (text.len == 0) {
+		rc = tau_str_append_cstr(&text, "(no output)", err);
+		if (rc != TAU_OK) {
+			goto done;
+		}
+	}
+	if (truncated) {
+		char size_text[32];
+		char notice[160];
+
+		format_size(tools->max_read_bytes, size_text, sizeof(size_text));
+		(void)snprintf(notice, sizeof(notice),
+					   "\n\n[Output truncated to last %zu lines or %s]",
+					   tools->max_read_lines, size_text);
+		rc = tau_str_append_cstr(&text, notice, err);
+		if (rc != TAU_OK) {
+			goto done;
+		}
+	}
+	if (timed_out) {
+		char status[128];
+
+		(void)snprintf(status, sizeof(status), "\n\nCommand timed out after %u seconds",
+					   timeout_seconds);
+		rc = tau_str_append_cstr(&text, status, err);
+		if (rc == TAU_OK) {
+			rc = tau_agent_tool_result_set_error(result, text.data, text.len, err);
+		}
+		goto done;
+	}
+	if (exit_code != 0) {
+		char status[128];
+
+		(void)snprintf(status, sizeof(status), "\n\nCommand exited with code %d", exit_code);
+		rc = tau_str_append_cstr(&text, status, err);
+		if (rc == TAU_OK) {
+			rc = tau_agent_tool_result_set_error(result, text.data, text.len, err);
+		}
+		goto done;
+	}
+	rc = tau_agent_tool_result_set_text(result, text.data, text.len, err);
+done:
+	tau_str_free(&text);
+	tau_buf_free(&output);
+	yyjson_doc_free(doc);
+	return rc;
+}
+
 static int read_execute(tau_agent *agent, const tau_agent_tool_call *call,
 						tau_agent_tool_result *result, void *userdata, tau_err *err) {
 	const tau_coding_tools *tools = (const tau_coding_tools *)userdata;
@@ -1705,9 +1868,9 @@ int tau_coding_tools_make(tau_coding_tools *tools, tau_agent_tool *out, size_t c
 		tau_err_set(err, TAU_ERR_INVALID, "coding", "null toolset or output");
 		return TAU_ERR_INVALID;
 	}
-	if (cap < 6) {
+	if (cap < 7) {
 		tau_err_set(err, TAU_ERR_INVALID, "coding",
-					"need room for read, write, edit, ls, find, and grep tools");
+					"need room for read, write, edit, ls, find, grep, and bash tools");
 		return TAU_ERR_INVALID;
 	}
 	out[0] = (tau_agent_tool){
@@ -1764,6 +1927,15 @@ int tau_coding_tools_make(tau_coding_tools *tools, tau_agent_tool *out, size_t c
 		.userdata = tools,
 		.prepare_arguments = NULL,
 	};
-	*out_len = 6;
+	out[6] = (tau_agent_tool){
+		.name = "bash",
+		.description = BASH_DESCRIPTION,
+		.parameters_json = BASH_SCHEMA,
+		.execution_mode = TAU_AGENT_TOOL_EXEC_INHERIT,
+		.execute = bash_execute,
+		.userdata = tools,
+		.prepare_arguments = NULL,
+	};
+	*out_len = 7;
 	return TAU_OK;
 }
