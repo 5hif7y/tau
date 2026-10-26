@@ -2,6 +2,8 @@
 
 #include "platform/time.h"
 
+#include "yyjson.h"
+
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -674,4 +676,181 @@ int tau_compaction_apply(tau_session *session, const tau_compaction_plan *plan,
 	}
 	return tau_session_append_compaction(session, summary, plan->first_kept_entry_id,
 										 plan->tokens_before, usage, out_id, err);
+}
+
+void tau_compaction_result_init(tau_compaction_result *result) {
+	if (result != NULL) {
+		memset(result, 0, sizeof(*result));
+	}
+}
+
+void tau_compaction_result_free(tau_compaction_result *result) {
+	if (result == NULL) {
+		return;
+	}
+	free(result->summary);
+	free(result->first_kept_entry_id);
+	free(result->entry_id);
+	memset(result, 0, sizeof(*result));
+}
+
+static bool result_add_str(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key,
+						   const char *value) {
+	return yyjson_mut_obj_add_strcpy(doc, obj, key, value != NULL ? value : "");
+}
+
+static int result_add_usage(yyjson_mut_doc *doc, yyjson_mut_val *obj,
+							const tau_ai_usage *usage) {
+	yyjson_mut_val *usage_obj = yyjson_mut_obj(doc);
+	yyjson_mut_val *cost;
+
+	if (usage_obj == NULL) {
+		return TAU_ERR_NOMEM;
+	}
+	cost = yyjson_mut_obj(doc);
+	if (cost == NULL) {
+		return TAU_ERR_NOMEM;
+	}
+	if (!yyjson_mut_obj_add_uint(doc, usage_obj, "input", usage->input) ||
+		!yyjson_mut_obj_add_uint(doc, usage_obj, "output", usage->output) ||
+		!yyjson_mut_obj_add_uint(doc, usage_obj, "cacheRead", usage->cache_read) ||
+		!yyjson_mut_obj_add_uint(doc, usage_obj, "cacheWrite", usage->cache_write) ||
+		!yyjson_mut_obj_add_uint(doc, usage_obj, "totalTokens",
+								 usage->input + usage->output) ||
+		!yyjson_mut_obj_add_real(doc, cost, "input", usage->cost_input) ||
+		!yyjson_mut_obj_add_real(doc, cost, "output", usage->cost_output) ||
+		!yyjson_mut_obj_add_real(doc, cost, "cacheRead", usage->cost_cache_read) ||
+		!yyjson_mut_obj_add_real(doc, cost, "cacheWrite", usage->cost_cache_write) ||
+		!yyjson_mut_obj_add_real(doc, cost, "total", usage->cost_total) ||
+		!yyjson_mut_obj_add_val(doc, usage_obj, "cost", cost) ||
+		!yyjson_mut_obj_add_val(doc, obj, "usage", usage_obj)) {
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+int tau_compaction_result_to_json(const tau_compaction_result *result, tau_str *out,
+								  tau_err *err) {
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	char *json;
+	int rc;
+
+	if (result == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "compaction", "null compaction result");
+		return TAU_ERR_INVALID;
+	}
+	tau_str_clear(out);
+	doc = yyjson_mut_doc_new(NULL);
+	if (doc == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "compaction", "out of memory building JSON");
+		return TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_obj(doc);
+	if (root == NULL) {
+		yyjson_mut_doc_free(doc);
+		tau_err_set(err, TAU_ERR_NOMEM, "compaction", "out of memory building JSON");
+		return TAU_ERR_NOMEM;
+	}
+	yyjson_mut_doc_set_root(doc, root);
+	rc = TAU_OK;
+	if (!result_add_str(doc, root, "summary", result->summary) ||
+		!result_add_str(doc, root, "firstKeptEntryId", result->first_kept_entry_id) ||
+		!yyjson_mut_obj_add_uint(doc, root, "tokensBefore", result->tokens_before) ||
+		!yyjson_mut_obj_add_uint(doc, root, "estimatedTokensAfter",
+								 (uint64_t)result->estimated_tokens_after)) {
+		rc = TAU_ERR_NOMEM;
+	} else {
+		rc = result_add_usage(doc, root, &result->usage);
+	}
+	if (rc == TAU_OK) {
+		json = yyjson_mut_write(doc, 0, NULL);
+		if (json == NULL) {
+			rc = TAU_ERR_NOMEM;
+		} else {
+			rc = tau_str_set(out, json, strlen(json), err);
+			free(json);
+		}
+	}
+	yyjson_mut_doc_free(doc);
+	if (rc == TAU_ERR_NOMEM) {
+		tau_err_set(err, rc, "compaction", "out of memory building JSON");
+	}
+	return rc;
+}
+
+static size_t session_active_tokens(const tau_session *session) {
+	tau_ai_message *messages = NULL;
+	size_t message_len = 0;
+	tau_err err;
+	size_t tokens = 0;
+
+	tau_err_clear(&err);
+	if (tau_session_active_messages(session, &messages, &message_len, &err) == TAU_OK) {
+		tokens = tau_compaction_estimate_tokens(messages, message_len);
+	}
+	tau_session_active_messages_free(messages, message_len);
+	return tokens;
+}
+
+int tau_compaction_run(tau_session *session, const tau_compaction_options *options,
+					   tau_compaction_result *result, tau_err *err) {
+	tau_compaction_plan plan;
+	tau_str summary;
+	tau_ai_usage usage;
+	char *entry_id = NULL;
+	int rc;
+
+	if (session == NULL || options == NULL || options->provider == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "compaction", "invalid compaction run");
+		return TAU_ERR_INVALID;
+	}
+	if (result != NULL) {
+		tau_compaction_result_init(result);
+	}
+	tau_compaction_plan_init(&plan);
+	tau_str_init(&summary);
+	memset(&usage, 0, sizeof(usage));
+	rc = tau_compaction_plan_session(session, options->keep_recent_tokens, &plan, err);
+	if (rc != TAU_OK) {
+		goto done;
+	}
+	if (!plan.valid) {
+		if (options->require_plan) {
+			tau_err_set(err, TAU_ERR_STATE, "compaction",
+						"Nothing to compact (session too small or already compacted)");
+			rc = TAU_ERR_STATE;
+		}
+		goto done;
+	}
+	rc = tau_compaction_summarize(options->provider, options->base_url, options->api_key,
+								  options->provider_id, options->model_id, plan.messages,
+								  plan.message_count, options->thinking_level,
+								  plan.previous_summary, options->custom_instructions,
+								  &summary, &usage, err);
+	if (rc == TAU_OK) {
+		rc = tau_compaction_apply(session, &plan, summary.data, &usage, &entry_id, err);
+	}
+	if (rc == TAU_OK && result != NULL) {
+		result->applied = true;
+		result->summary = dup_cstr(summary.data, err);
+		result->first_kept_entry_id = dup_cstr(plan.first_kept_entry_id, err);
+		result->entry_id = entry_id;
+		entry_id = NULL;
+		result->tokens_before = (uint64_t)plan.tokens_before;
+		result->estimated_tokens_after = session_active_tokens(session);
+		result->usage = usage;
+		if (result->summary == NULL || result->first_kept_entry_id == NULL) {
+			if (err != NULL && err->code == TAU_OK) {
+				tau_err_set(err, TAU_ERR_NOMEM, "compaction",
+							"out of memory copying compaction result");
+			}
+			rc = err != NULL && err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+		}
+	}
+done:
+	free(entry_id);
+	tau_str_free(&summary);
+	tau_compaction_plan_free(&plan);
+	return rc;
 }

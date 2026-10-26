@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "ai/provider.h"
 #include "ai/types.h"
@@ -53,5 +54,51 @@ int tau_compaction_summarize(const tau_ai_provider *provider, const char *base_u
 int tau_compaction_apply(tau_session *session, const tau_compaction_plan *plan,
 						 const char *summary, const tau_ai_usage *usage, char **out_id,
 						 tau_err *err);
+
+typedef struct {
+	bool applied;
+	char *summary;
+	char *first_kept_entry_id;
+	char *entry_id;
+	uint64_t tokens_before;
+	size_t estimated_tokens_after;
+	tau_ai_usage usage;
+} tau_compaction_result;
+
+void tau_compaction_result_init(tau_compaction_result *result);
+void tau_compaction_result_free(tau_compaction_result *result);
+
+/*
+ * Serialize a compaction result as a JSON object with pi's CompactionResult
+ * field names (summary, firstKeptEntryId, tokensBefore, estimatedTokensAfter,
+ * usage).
+ */
+int tau_compaction_result_to_json(const tau_compaction_result *result, tau_str *out,
+								  tau_err *err);
+
+typedef struct {
+	const tau_ai_provider *provider;
+	const char *base_url;
+	const char *api_key;
+	const char *provider_id;
+	const char *model_id;
+	const char *thinking_level;
+	const char *custom_instructions;
+	size_t keep_recent_tokens;
+	/*
+	 * When true, an invalid plan is an error (manual compaction). When false,
+	 * the call is a no-op if there is nothing to summarize (auto compaction).
+	 */
+	bool require_plan;
+} tau_compaction_options;
+
+/*
+ * Plan, summarize, and append a compaction entry. `result` is optional; when
+ * non-NULL it receives the summary, first kept entry, new entry id, token
+ * counts, and usage. The caller owns the strings and frees them with
+ * tau_compaction_result_free().
+ */
+int tau_compaction_run(tau_session *session, const tau_compaction_options *options,
+					   tau_compaction_result *result, tau_err *err);
 
 #endif

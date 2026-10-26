@@ -23,6 +23,41 @@ static void init_text_message(tau_ai_message *message, tau_ai_role role, int64_t
 	}
 }
 
+static void append_text(tau_session *session, tau_ai_role role, int64_t timestamp,
+					   const char *text, char **out_id) {
+	tau_ai_message message;
+	tau_err err;
+
+	tau_err_clear(&err);
+	init_text_message(&message, role, timestamp, text);
+	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, out_id, &err), TAU_OK);
+	tau_ai_message_free(&message);
+}
+
+typedef struct {
+	const tau_ai_provider *inner;
+	bool saw_custom;
+} capture_state;
+
+static int capture_stream(void *state, const tau_ai_request *request, const char *base_url,
+						  tau_ai_event_cb on_event, void *ctx, tau_err *err) {
+	capture_state *capture = (capture_state *)state;
+	size_t i;
+	size_t j;
+
+	for (i = 0; i < request->message_len; i++) {
+		for (j = 0; j < request->messages[i].content_len; j++) {
+			const tau_ai_content *content = &request->messages[i].content[j];
+
+			if (content->type == TAU_AI_CONTENT_TEXT && content->text != NULL &&
+				strstr(content->text, "Additional focus: custom focus") != NULL) {
+				capture->saw_custom = true;
+			}
+		}
+	}
+	return tau_ai_provider_stream(capture->inner, request, base_url, on_event, ctx, err);
+}
+
 static void test_estimate_and_threshold(void) {
 	tau_ai_message message;
 	tau_settings settings;
@@ -153,8 +188,96 @@ static void test_plan_and_apply(void) {
 	free(assistant3);
 }
 
+static void test_run(void) {
+	tau_session *session = NULL;
+	tau_ai_faux faux;
+	tau_ai_provider faux_provider;
+	tau_ai_provider capture_provider;
+	capture_state capture;
+	tau_compaction_options options;
+	tau_compaction_result result;
+	tau_str json;
+	tau_err err;
+	char *user1 = NULL;
+	char *assistant1 = NULL;
+	char *user2 = NULL;
+	char *assistant2 = NULL;
+	int rc;
+
+	tau_err_clear(&err);
+	tau_ai_faux_init(&faux);
+	TAU_CHECK_INT_EQ(tau_ai_faux_set_text(&faux, "run summary", 11, &err), TAU_OK);
+	faux_provider = tau_ai_provider_faux(&faux);
+	memset(&capture, 0, sizeof(capture));
+	capture.inner = &faux_provider;
+	memset(&capture_provider, 0, sizeof(capture_provider));
+	capture_provider.api = "faux";
+	capture_provider.state = &capture;
+	capture_provider.stream = capture_stream;
+
+	TAU_CHECK_INT_EQ(tau_session_new("/tmp", NULL, &session, &err), TAU_OK);
+	append_text(session, TAU_AI_ROLE_USER, 1, "u1", &user1);
+	append_text(session, TAU_AI_ROLE_ASSISTANT, 2, "a1", &assistant1);
+	append_text(session, TAU_AI_ROLE_USER, 3, "u2", &user2);
+	append_text(session, TAU_AI_ROLE_ASSISTANT, 4, "a2", &assistant2);
+
+	memset(&options, 0, sizeof(options));
+	options.provider = &capture_provider;
+	options.provider_id = "faux";
+	options.model_id = "faux";
+	options.keep_recent_tokens = 1;
+	options.custom_instructions = "custom focus";
+	options.require_plan = true;
+
+	tau_compaction_result_init(&result);
+	rc = tau_compaction_run(session, &options, &result, &err);
+	TAU_CHECK_INT_EQ(rc, TAU_OK);
+	TAU_CHECK(result.applied);
+	TAU_CHECK_STR_EQ(result.summary, "run summary");
+	TAU_CHECK_STR_EQ(result.first_kept_entry_id, user2);
+	TAU_CHECK(result.entry_id != NULL);
+	TAU_CHECK(result.tokens_before > 0);
+	TAU_CHECK(result.estimated_tokens_after > 0);
+	TAU_CHECK(capture.saw_custom);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 5);
+
+	tau_str_init(&json);
+	TAU_CHECK_INT_EQ(tau_compaction_result_to_json(&result, &json, &err), TAU_OK);
+	TAU_CHECK(strstr(json.data, "\"summary\":\"run summary\"") != NULL);
+	TAU_CHECK(strstr(json.data, "\"firstKeptEntryId\"") != NULL);
+	TAU_CHECK(strstr(json.data, "\"tokensBefore\"") != NULL);
+	TAU_CHECK(strstr(json.data, "\"estimatedTokensAfter\"") != NULL);
+	TAU_CHECK(strstr(json.data, "\"usage\"") != NULL);
+	tau_str_free(&json);
+	tau_compaction_result_free(&result);
+
+	/* A manual run on an already compacted branch is an error. */
+	tau_compaction_result_init(&result);
+	rc = tau_compaction_run(session, &options, &result, &err);
+	TAU_CHECK_INT_EQ(rc, TAU_ERR_STATE);
+	TAU_CHECK(!result.applied);
+	TAU_CHECK(strstr(err.message, "Nothing to compact") != NULL);
+	tau_compaction_result_free(&result);
+
+	/* The same no-op is allowed for automatic compaction. */
+	options.require_plan = false;
+	tau_compaction_result_init(&result);
+	rc = tau_compaction_run(session, &options, &result, &err);
+	TAU_CHECK_INT_EQ(rc, TAU_OK);
+	TAU_CHECK(!result.applied);
+	tau_compaction_result_free(&result);
+
+	tau_ai_faux_free(&faux);
+	tau_session_free(session);
+	free(user1);
+	free(assistant1);
+	free(user2);
+	free(assistant2);
+}
+
 int main(void) {
 	test_estimate_and_threshold();
 	test_plan_and_apply();
+	test_run();
 	TAU_TEST_REPORT("test_compaction");
 }

@@ -39,6 +39,7 @@ static void print_usage(FILE *out) {
 			"  --help               Print this help and exit\n"
 			"  -p, --print <prompt> Run one prompt and print the assistant text\n"
 			"  --mode <mode>        Output mode: text (default) or json\n"
+			"  --compact [instructions]  Compact the selected session and exit\n"
 			"  --session <path>     JSONL session file to open or create\n"
 			"  -c, --continue       Continue most recent session for cwd\n"
 			"  --session-id <id>    Open or create an exact session id\n"
@@ -169,6 +170,91 @@ static void text_event_cb(const tau_agent_event *event, void *ctx) {
 			out->failed = true;
 		}
 	}
+}
+
+static int make_compaction_provider(const tau_ai_provider *provider, bool use_faux,
+								   tau_ai_faux *faux, bool *faux_ready,
+								   tau_ai_provider *out, tau_err *err) {
+	int rc;
+
+	if (provider == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "cli", "null compaction provider");
+		return TAU_ERR_INVALID;
+	}
+	if (use_faux) {
+		if (!*faux_ready) {
+			tau_ai_faux_init(faux);
+			*faux_ready = true;
+			rc = tau_ai_faux_set_text(faux, "Compaction summary.",
+									  strlen("Compaction summary."), err);
+			if (rc != TAU_OK) {
+				return rc;
+			}
+		}
+		*out = tau_ai_provider_faux(faux);
+	} else {
+		*out = *provider;
+	}
+	return TAU_OK;
+}
+
+static int write_stdout(const char *data, size_t len) {
+	if (len != 0 && fwrite(data, 1, len, stdout) != len) {
+		return TAU_ERR_IO;
+	}
+	return TAU_OK;
+}
+
+static int emit_compaction_start(bool json) {
+	const char *line = "{\"type\":\"compaction_start\",\"reason\":\"manual\"}\n";
+
+	if (!json) {
+		return TAU_OK;
+	}
+	if (write_stdout(line, strlen(line)) != TAU_OK) {
+		return TAU_ERR_IO;
+	}
+	(void)fflush(stdout);
+	return TAU_OK;
+}
+
+static int emit_compaction_end(bool json, const tau_compaction_result *result, tau_err *err) {
+	tau_str result_json;
+	tau_str event;
+	int rc = TAU_OK;
+
+	if (!json) {
+		return TAU_OK;
+	}
+	tau_str_init(&result_json);
+	tau_str_init(&event);
+	if (result != NULL && result->applied) {
+		rc = tau_compaction_result_to_json(result, &result_json, err);
+		if (rc == TAU_OK) {
+			rc = tau_str_appendf(&event, err,
+								 "{\"type\":\"compaction_end\",\"reason\":\"manual\","
+								 "\"result\":%s,\"aborted\":false,\"willRetry\":false}",
+								 result_json.data);
+		}
+	} else {
+		rc = tau_str_appendf(&event, err,
+							 "{\"type\":\"compaction_end\",\"reason\":\"manual\","
+							 "\"result\":null,\"aborted\":false,\"willRetry\":false}");
+	}
+	if (rc == TAU_OK) {
+		rc = write_stdout(event.data, event.len);
+		if (rc == TAU_OK && fputc('\n', stdout) == EOF) {
+			rc = TAU_ERR_IO;
+		}
+	}
+	if (rc == TAU_OK) {
+		(void)fflush(stdout);
+	} else if (err != NULL && err->code == TAU_OK) {
+		tau_err_set(err, TAU_ERR_IO, "cli", "failed to write stdout");
+	}
+	tau_str_free(&event);
+	tau_str_free(&result_json);
+	return rc;
 }
 
 static int prepare_session_dir(const char *cwd, const char *override, tau_str *out,
@@ -325,6 +411,7 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	bool compaction_faux_ready = false;
 	bool no_session = false;
 	bool continue_session = false;
+	bool compact = false;
 	bool no_tools = false;
 	bool no_context_files = false;
 	bool has_trust_override = false;
@@ -366,6 +453,10 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		}
 		if (strcmp(argv[i], "--mode") == 0 && i + 1 < argc) {
 			i++;
+			continue;
+		}
+		if (strcmp(argv[i], "--compact") == 0) {
+			compact = true;
 			continue;
 		}
 		if (strcmp(argv[i], "--session") == 0 && i + 1 < argc) {
@@ -515,7 +606,7 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		}
 		prompt = argv[i];
 	}
-	if (prompt == NULL) {
+	if (prompt == NULL && !compact) {
 		if (json) {
 			fprintf(stderr, "tau: --mode json requires a prompt\n");
 		} else {
@@ -735,22 +826,24 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
 	}
-	rc = tau_skill_expand(prompt, &skills, &expanded_skill, &skill_expanded, &err);
-	if (rc != TAU_OK) {
-		fprintf(stderr, "tau: %s\n", err.message);
-		goto cleanup;
-	}
-	if (skill_expanded) {
-		prompt = expanded_skill.data;
-	}
-	rc = tau_prompt_expand(prompt, &prompt_templates, &expanded_prompt, &prompt_expanded,
-						   &err);
-	if (rc != TAU_OK) {
-		fprintf(stderr, "tau: %s\n", err.message);
-		goto cleanup;
-	}
-	if (prompt_expanded) {
-		prompt = expanded_prompt.data;
+	if (!compact) {
+		rc = tau_skill_expand(prompt, &skills, &expanded_skill, &skill_expanded, &err);
+		if (rc != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			goto cleanup;
+		}
+		if (skill_expanded) {
+			prompt = expanded_skill.data;
+		}
+		rc = tau_prompt_expand(prompt, &prompt_templates, &expanded_prompt,
+							   &prompt_expanded, &err);
+		if (rc != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			goto cleanup;
+		}
+		if (prompt_expanded) {
+			prompt = expanded_prompt.data;
+		}
 	}
 
 	if (!no_session && session_path == NULL &&
@@ -830,6 +923,63 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		(void)fflush(stdout);
 	}
 
+	if (compact) {
+		tau_ai_provider summary_provider;
+		tau_compaction_options options;
+		tau_compaction_result result;
+
+		rc = make_compaction_provider(provider, use_faux, &compaction_faux,
+									  &compaction_faux_ready, &summary_provider, &err);
+		if (rc == TAU_OK) {
+			rc = emit_compaction_start(json);
+			if (rc != TAU_OK) {
+				tau_err_set(&err, rc, "cli", "failed to write stdout");
+			}
+		}
+		if (rc == TAU_OK) {
+			memset(&options, 0, sizeof(options));
+			options.provider = &summary_provider;
+			options.base_url = base_url;
+			options.api_key = api_key;
+			options.provider_id = spec.provider;
+			options.model_id = spec.id;
+			options.thinking_level = spec.has_thinking ? spec.thinking : NULL;
+			options.custom_instructions = prompt;
+			options.keep_recent_tokens = settings.compaction_keep_recent_tokens;
+			options.require_plan = true;
+			tau_compaction_result_init(&result);
+			rc = tau_compaction_run(session, &options, &result, &err);
+			{
+				int end_rc = emit_compaction_end(json, &result, &err);
+
+				if (end_rc != TAU_OK && rc == TAU_OK) {
+					rc = end_rc;
+				}
+			}
+			if (rc == TAU_OK && !json) {
+				rc = write_stdout(result.summary, strlen(result.summary));
+				if (rc == TAU_OK && fputc('\n', stdout) == EOF) {
+					rc = TAU_ERR_IO;
+				}
+			}
+			if (rc == TAU_OK) {
+				(void)fflush(stdout);
+				exit_code = 0;
+			} else {
+				if (err.code == TAU_OK) {
+					tau_err_set(&err, rc, "cli", "failed to write stdout");
+				}
+				fprintf(stderr, "tau: %s\n", err.message);
+				exit_code = (rc == TAU_ERR_STATE || rc == TAU_ERR_INVALID) ? 2 : 1;
+			}
+			tau_compaction_result_free(&result);
+		} else {
+			fprintf(stderr, "tau: %s\n", err.message);
+			exit_code = 1;
+		}
+		goto cleanup;
+	}
+
 	if (settings.compaction_enabled) {
 		tau_compaction_plan plan;
 		size_t context_window =
@@ -840,50 +990,31 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		tau_compaction_plan_init(&plan);
 		rc = tau_compaction_plan_session(session, settings.compaction_keep_recent_tokens,
 										 &plan, &err);
-		if (rc != TAU_OK) {
-			tau_compaction_plan_free(&plan);
-			fprintf(stderr, "tau: %s\n", err.message);
-			goto cleanup;
-		}
-		if (plan.valid &&
+		if (rc == TAU_OK && plan.valid &&
 			tau_compaction_should_compact(plan.tokens_before, context_window, &settings)) {
-			const tau_ai_provider *summary_provider = provider;
-			tau_ai_provider summary_faux_provider;
-			tau_str summary;
-			tau_ai_usage usage;
+			tau_ai_provider summary_provider;
+			tau_compaction_options options;
 
-			if (use_faux) {
-				if (!compaction_faux_ready) {
-					tau_ai_faux_init(&compaction_faux);
-					compaction_faux_ready = true;
-					rc = tau_ai_faux_set_text(&compaction_faux, "Compaction summary.",
-											  strlen("Compaction summary."), &err);
-					if (rc != TAU_OK) {
-						tau_compaction_plan_free(&plan);
-						fprintf(stderr, "tau: %s\n", err.message);
-						goto cleanup;
-					}
-				}
-				summary_faux_provider = tau_ai_provider_faux(&compaction_faux);
-				summary_provider = &summary_faux_provider;
-			}
-			tau_str_init(&summary);
-			memset(&usage, 0, sizeof(usage));
-			rc = tau_compaction_summarize(summary_provider, base_url, api_key, spec.provider,
-										  spec.id, plan.messages, plan.message_count,
-										  spec.has_thinking ? spec.thinking : NULL,
-										  plan.previous_summary, NULL, &summary, &usage, &err);
+			rc = make_compaction_provider(provider, use_faux, &compaction_faux,
+										  &compaction_faux_ready, &summary_provider, &err);
 			if (rc == TAU_OK) {
-				rc = tau_compaction_apply(session, &plan, summary.data, &usage, NULL, &err);
-			}
-			tau_str_free(&summary);
-			if (rc != TAU_OK) {
-				tau_compaction_plan_free(&plan);
-				fprintf(stderr, "tau: %s\n", err.message);
-				goto cleanup;
+				memset(&options, 0, sizeof(options));
+				options.provider = &summary_provider;
+				options.base_url = base_url;
+				options.api_key = api_key;
+				options.provider_id = spec.provider;
+				options.model_id = spec.id;
+				options.thinking_level = spec.has_thinking ? spec.thinking : NULL;
+				options.keep_recent_tokens = settings.compaction_keep_recent_tokens;
+				options.require_plan = false;
+				rc = tau_compaction_run(session, &options, NULL, &err);
 			}
 		}
 		tau_compaction_plan_free(&plan);
+		if (rc != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			goto cleanup;
+		}
 	}
 
 	memset(&config, 0, sizeof(config));
@@ -1044,7 +1175,8 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 	for (i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--print") == 0) {
+		if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--print") == 0 ||
+			strcmp(argv[i], "--compact") == 0) {
 			return cmd_agent(argc, argv, false);
 		}
 	}

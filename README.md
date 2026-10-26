@@ -5,8 +5,8 @@ Port of [pi](https://github.com/earendil-works/pi) to C99.
 Status: M2 and M3 complete. M4 (coding core) is in progress: all seven built-in
 coding tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, and `bash`) are
 implemented, along with the JSONL v3 session core (branch/fork/clone, storage
-discovery, session CLI flags, and v1/v2 migration), automatic context
-compaction, session usage/cost totals, project trust, skill discovery and
+discovery, session CLI flags, and v1/v2 migration), automatic and manual
+context compaction, session usage/cost totals, project trust, skill discovery and
 `/skill:name` expansion, prompt-template discovery and expansion, and
 `--mode json`. The I/O runtime (reactor, streams, HTTP, SSE), core
 crypto/encoding helpers, the AI foundation
@@ -35,9 +35,9 @@ loading/appending/saving, branching and forking, branch extraction, default
 session-directory discovery, `--session-dir`, `-c`, `--session-id`, `--fork`,
 active-branch history, v1/v2 migration, message and event serialization,
 layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
-composition, automatic context compaction, session usage/cost aggregation,
-project trust gating, skill discovery and expansion, prompt-template discovery
-and expansion, and `--mode json`. RPC remains in M5.
+composition, automatic and manual context compaction, session usage/cost
+aggregation, project trust gating, skill discovery and expansion,
+prompt-template discovery and expansion, and `--mode json`. RPC remains in M5.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -54,7 +54,7 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-15.md](RESUMEN-15.md), [RESUMEN-16.md](RESUMEN-16.md),
   [RESUMEN-17.md](RESUMEN-17.md), [RESUMEN-18.md](RESUMEN-18.md),
   [RESUMEN-19.md](RESUMEN-19.md), [RESUMEN-20.md](RESUMEN-20.md),
-  [RESUMEN-21.md](RESUMEN-21.md)
+  [RESUMEN-21.md](RESUMEN-21.md), [RESUMEN-22.md](RESUMEN-22.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -91,6 +91,8 @@ Requirements:
 ./build/tau --print "hello" --model anthropic/claude-sonnet-4-5
 ./build/tau --mode json --no-session --model faux/faux "hello"
 ./build/tau --mode json --session /tmp/session.jsonl --model faux/faux "hello"
+./build/tau --compact --session /tmp/session.jsonl --model faux/faux
+./build/tau --compact --session /tmp/session.jsonl --model faux/faux "focus on tests"
 ```
 
 `--print` accepts `--model provider/id[:thinking]`, `--system` /
@@ -116,6 +118,10 @@ session header followed by agent events. Settings are read from
 context exceeds the model window minus `compaction.reserveTokens`, `tau`
 summarizes older turns before the prompt, appends a `compaction` JSONL entry,
 and keeps approximately `compaction.keepRecentTokens` of recent history.
+`--compact [instructions]` runs the same summarization manually on the selected
+session and exits without sending a prompt; the optional positional text is
+used as custom instructions. In `--mode json` it emits
+`compaction_start`/`compaction_end` events.
 `AGENTS.md`/`CLAUDE.md` files are loaded from the agent directory and every
 ancestor of the cwd; `SYSTEM.md`/`APPEND_SYSTEM.md` are loaded from `.pi` or the
 agent directory. API-key precedence is explicit `--api-key`, then
@@ -144,16 +150,16 @@ overrides the deterministic faux response in tests.
   (combined output, timeout, tail truncation). Also JSONL v3 sessions
   (branching, fork, branch extraction, default-directory discovery, recent/ID
   lookup, session CLI flags, active-branch history, v1/v2 migration),
-  automatic context compaction, session usage/cost aggregation, project trust
-  gating, skill discovery and expansion, prompt-template discovery and
-  expansion, layered settings,
+  automatic and manual context compaction, session usage/cost aggregation,
+  project trust gating, skill discovery and expansion, prompt-template
+  discovery and expansion, layered settings,
   `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt composition, and
   agent-event JSON serialization.
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries/execution, and random bytes.
-- `src/cli/` — CLI entry point, `tau models list`, `tau --print`, and
-  `tau --mode json` with session selection, tool filtering, project-trust
-  overrides, and skill/prompt template flags.
+- `src/cli/` — CLI entry point, `tau models list`, `tau --print`,
+  `tau --mode json`, and `tau --compact` with session selection, tool
+  filtering, project-trust overrides, and skill/prompt template flags.
 - `test/` — CTest suites, shared assertions, the local HTTP test server, and
   ported SSE fixtures with provenance.
 - `third_party/` — pinned `yyjson` and `utf8proc`.
@@ -165,7 +171,7 @@ overrides the deterministic faux response in tests.
 ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
 248 checks, `test_session` runs 432 checks, `test_events` runs 36 checks,
 `test_settings` runs 87 checks, `test_resources` runs 100 checks,
-`test_compaction` runs 61 checks, `test_prompts` runs 154 checks,
+`test_compaction` runs 95 checks, `test_prompts` runs 154 checks,
 `test_skills` runs 205 checks, `test_trust` runs 134 checks, and `test_usage`
 runs 154 checks.
 Tests use only local `127.0.0.1` servers and never contact external networks.
