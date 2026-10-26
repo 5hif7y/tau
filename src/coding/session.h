@@ -65,6 +65,9 @@ const char *tau_session_leaf_id(const tau_session *session);
 size_t tau_session_entry_count(const tau_session *session);
 int tau_session_entry_at(const tau_session *session, size_t index,
 						 tau_session_entry_view *out);
+/* Copy one entry's stored JSONL object (without a newline) into out. */
+int tau_session_entry_json(const tau_session *session, size_t index, tau_str *out,
+						   tau_err *err);
 
 /* Indices of the root-to-leaf path, in chronological order. */
 int tau_session_branch_indices(const tau_session *session, size_t **out, size_t *out_len,

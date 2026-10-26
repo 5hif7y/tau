@@ -80,12 +80,23 @@ bool tau_ai_thinking_level_valid(const char *level) {
 	if (level == NULL) {
 		return false;
 	}
-	for (i = 0; i < sizeof(thinking_levels) / sizeof(thinking_levels[0]); i++) {
-		if (strcmp(level, thinking_levels[i]) == 0) {
+	for (i = 0; i < tau_ai_thinking_level_count(); i++) {
+		if (strcmp(level, tau_ai_thinking_level_at(i)) == 0) {
 			return true;
 		}
 	}
 	return false;
+}
+
+size_t tau_ai_thinking_level_count(void) {
+	return sizeof(thinking_levels) / sizeof(thinking_levels[0]);
+}
+
+const char *tau_ai_thinking_level_at(size_t index) {
+	if (index >= tau_ai_thinking_level_count()) {
+		return NULL;
+	}
+	return thinking_levels[index];
 }
 
 int tau_ai_model_parse(const char *text, tau_ai_model_spec *spec, tau_err *err) {

@@ -2,10 +2,13 @@
 
 Fecha: 2026-10-25
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
-Estado: M2 y M3 completados (2026-10-23); M4 (coding core) en progreso con
-`read`, `write`, `edit`, `ls`, `find`, `grep`, `bash`, el núcleo de sesiones
-JSONL v3 (con branching/fork/clone, descubrimiento de directorio, flags de
-sesión y migración v1/v2), filtrado de tools, settings por capas, contexto
+Estado: M2, M3 y M4 completados (2026-10-25); M5 (RPC y API C) en progreso con
+el bucle RPC JSONL, prompt/eventos, inspección de sesión, stats, compactación,
+thinking levels, modos de cola y descubrimiento de comandos. La API C estable
+sigue pendiente. M4 (coding core) está cerrado con `read`, `write`, `edit`,
+`ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
+branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
+v1/v2), filtrado de tools, settings por capas, contexto
 `AGENTS.md`/`CLAUDE.md`, system prompt, compactación automática y manual,
 skills, prompt templates y `--print`/`--mode json` sobre el mismo agent loop.
 M1 completado, adaptadores Anthropic/OpenAI, vtable/registro de proveedores,
@@ -586,13 +589,14 @@ abortos. La aceptación se cumple salvo el overlap real, documentado arriba.
 
 ### M4 - Coding core (5-7 semanas)
 
-Estado: en progreso. Las siete tools integradas, el núcleo de sesiones JSONL v3
-(header, árbol append-only, mensajes, entradas de setup, branching, fork,
-clone, descubrimiento de directorio, flags de sesión, migración v1/v2,
-filtrado de tools, settings por capas, contexto `AGENTS.md`/`CLAUDE.md`,
-system prompt, compactación automática y manual, totales de usage/costos,
-project trust, skills, prompt templates y `--print` sobre el agent loop) y
-`--mode json` están implementados.
+Estado: completado (2026-10-25), salvo las divergencias declaradas abajo. Las
+siete tools integradas, el núcleo de sesiones JSONL v3 (header, árbol
+append-only, mensajes, entradas de setup, branching, fork, clone,
+descubrimiento de directorio, flags de sesión, migración v1/v2, filtrado de
+tools, settings por capas, contexto `AGENTS.md`/`CLAUDE.md`, system prompt,
+compactación automática y manual, totales de usage/costos, project trust,
+skills, prompt templates y `--print` sobre el agent loop) y `--mode json` están
+implementados.
 
 Entregables:
 
@@ -632,9 +636,10 @@ Divergencias de M4:
   diagnóstico y continuar con los valores por defecto.
 - La compactación automática corta en el mensaje de usuario más cercano hacia
   atrás; no parte un turno. Se ejecuta antes del prompt y no emite un evento
-  JSON propio. La compactación manual se expone como
-  `--compact [instructions]` en la CLI, que es una extensión de `tau` (pi sólo
-  la ofrece en modo interactivo/RPC); emite `compaction_start` y
+  JSON propio en `--mode json`; en RPC emite `compaction_start` y
+  `compaction_end` con `reason:"threshold"`. La compactación manual se expone
+  como `--compact [instructions]` en la CLI, que es una extensión de `tau` (pi
+  sólo la ofrece en modo interactivo/RPC); emite `compaction_start` y
   `compaction_end`.
 - Para modelos desconocidos o `faux` se asume una ventana de 128000 tokens.
 - El frontmatter de prompt templates soporta `description` y `argument-hint`
@@ -662,15 +667,44 @@ decisión de trust.
 
 ### M5 - RPC y API C (3-4 semanas)
 
+Estado: primera rebanada implementada (2026-10-25). `--mode rpc` lee comandos
+JSONL por stdin y escribe respuestas/eventos por stdout. Comandos soportados:
+`prompt`, `abort`, `get_state`, `get_messages`, `get_last_assistant_text`,
+`get_session_stats`, `get_entries`, `get_tree`, `get_commands`,
+`get_available_models`, `get_available_thinking_levels`, `set_thinking_level`,
+`cycle_thinking_level`, `set_steering_mode`, `set_follow_up_mode`, `compact`,
+`set_auto_compaction`, `set_auto_retry`, `abort_retry`, `abort_bash` y
+`clear_queue`. También emite eventos de agente, `agent_settled`,
+`thinking_level_changed` y compactación manual/automática. `get_entries`
+acepta `since`; `compact` acepta `customInstructions`.
+
 Entregables:
 
-- `--mode rpc`: 33 comandos, respuestas, eventos, `extension_ui_*`.
-- Backpressure real en stdin/stdout.
-- API C estable (`include/tau/`) para SDK embebido.
-- Cliente de prueba en Python (provisto por `pi`) apuntando a `tau`.
+- `--mode rpc`: 33 comandos, respuestas, eventos, `extension_ui_*`. (parcial)
+- Backpressure real en stdin/stdout. (pendiente; se usa `fwrite` bloqueante)
+- API C estable (`include/tau/`) para SDK embebido. (pendiente)
+- Cliente de prueba en Python (provisto por `pi`) apuntando a `tau`. (pendiente)
+
+Divergencias de la primera rebanada:
+
+- El bucle es síncrono. No procesa `steer`, `follow_up` ni `abort` mientras un
+  prompt está en curso; `steer`/`follow_up` en idle devuelven error y `abort`
+  es un no-op.
+- La respuesta de `prompt` se envía después de completar el agente, no antes.
+- `set_model`, `cycle_model`, `new_session`, `switch_session`, `fork`, `clone`,
+  `bash`, `export_html`, `set_session_name` y `get_fork_messages` devuelven
+  "Command is not implemented yet".
+- `get_available_models` incluye el modelo actual, todo el catálogo y `faux`,
+  con costos en cero; no filtra por proveedores configurados.
+- `get_commands` usa `scope:"project"`/`origin:"top-level"` para todos los
+  recursos.
+- `set_auto_retry` sólo guarda el flag; el loop no configura retries.
+- `get_state` reporta `isStreaming:false`, `isCompacting:false` y
+  `pendingMessageCount:0` por el diseño síncrono.
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
-equivalente; cierre ordenado por EOF y señales.
+equivalente; cierre ordenado por EOF y señales. (aún no cumplida en su
+totalidad)
 
 ### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
 

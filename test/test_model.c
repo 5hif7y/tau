@@ -71,6 +71,10 @@ static void test_thinking(void) {
 	TAU_CHECK(!tau_ai_thinking_level_valid("none"));
 	TAU_CHECK(!tau_ai_thinking_level_valid(""));
 	TAU_CHECK(!tau_ai_thinking_level_valid(NULL));
+	TAU_CHECK_INT_EQ(tau_ai_thinking_level_count(), 7);
+	TAU_CHECK_STR_EQ(tau_ai_thinking_level_at(0), "off");
+	TAU_CHECK_STR_EQ(tau_ai_thinking_level_at(6), "max");
+	TAU_CHECK(tau_ai_thinking_level_at(7) == NULL);
 }
 
 static void test_catalog(void) {

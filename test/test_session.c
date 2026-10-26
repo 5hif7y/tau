@@ -937,8 +937,10 @@ static void test_in_memory(void) {
 	tau_session *session = NULL;
 	tau_ai_message message;
 	tau_ai_content *content;
+	tau_str entry_json;
 	tau_err err;
 
+	tau_str_init(&entry_json);
 	TAU_CHECK_INT_EQ(tau_session_new("/tmp", NULL, &session, &err), TAU_OK);
 	TAU_CHECK(tau_session_path(session) == NULL);
 	tau_ai_message_init(&message, TAU_AI_ROLE_USER, 1);
@@ -947,8 +949,15 @@ static void test_in_memory(void) {
 	TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, "memory", 6, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, NULL, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 1);
+	TAU_CHECK_INT_EQ(tau_session_entry_json(session, 0, &entry_json, &err), TAU_OK);
+	TAU_CHECK(strstr(entry_json.data, "\"type\":\"message\"") != NULL);
+	TAU_CHECK(strstr(entry_json.data, "\"role\":\"user\"") != NULL);
+	TAU_CHECK(strstr(entry_json.data, "\"memory\"") != NULL);
+	TAU_CHECK_INT_EQ(tau_session_entry_json(session, 1, &entry_json, &err), TAU_ERR_INVALID);
+	tau_err_clear(&err);
 	TAU_CHECK_INT_EQ(tau_session_flush(session, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(tau_session_write(session, &err), TAU_OK);
+	tau_str_free(&entry_json);
 	tau_ai_message_free(&message);
 	tau_session_free(session);
 }

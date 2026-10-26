@@ -29,6 +29,8 @@ typedef struct {
 
 int tau_ai_model_parse(const char *text, tau_ai_model_spec *spec, tau_err *err);
 bool tau_ai_thinking_level_valid(const char *level);
+size_t tau_ai_thinking_level_count(void);
+const char *tau_ai_thinking_level_at(size_t index);
 
 size_t tau_ai_catalog_count(void);
 const tau_ai_model *tau_ai_catalog_at(size_t index);

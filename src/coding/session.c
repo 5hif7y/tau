@@ -2377,6 +2377,17 @@ int tau_session_entry_at(const tau_session *session, size_t index,
 	return TAU_OK;
 }
 
+int tau_session_entry_json(const tau_session *session, size_t index, tau_str *out,
+						   tau_err *err) {
+	if (session == NULL || out == NULL || index >= session->len ||
+		session->entries[index].json == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "invalid entry index");
+		return TAU_ERR_INVALID;
+	}
+	return tau_str_set(out, session->entries[index].json,
+					   strlen(session->entries[index].json), err);
+}
+
 int tau_session_branch(tau_session *session, const char *entry_id, tau_err *err) {
 	size_t i;
 

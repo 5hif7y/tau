@@ -5,6 +5,7 @@
 
 #include "agent/agent.h"
 #include "ai/auth.h"
+#include "cli/rpc.h"
 #include "ai/faux.h"
 #include "ai/model.h"
 #include "ai/provider.h"
@@ -350,7 +351,7 @@ static bool push_path_arg(const char ***paths, size_t *count, size_t *cap,
 	return true;
 }
 
-static int cmd_agent(int argc, char **argv, bool json) {
+static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	const char *prompt = NULL;
 	const char *model_text = NULL;
 	const char *system_prompt = NULL;
@@ -606,7 +607,11 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		}
 		prompt = argv[i];
 	}
-	if (prompt == NULL && !compact) {
+	if (rpc && compact) {
+		fprintf(stderr, "tau: --compact cannot be combined with --mode rpc\n");
+		return 2;
+	}
+	if (prompt == NULL && !compact && !rpc) {
 		if (json) {
 			fprintf(stderr, "tau: --mode json requires a prompt\n");
 		} else {
@@ -826,7 +831,7 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
 	}
-	if (!compact) {
+	if (!compact && !rpc) {
 		rc = tau_skill_expand(prompt, &skills, &expanded_skill, &skill_expanded, &err);
 		if (rc != TAU_OK) {
 			fprintf(stderr, "tau: %s\n", err.message);
@@ -980,7 +985,7 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		goto cleanup;
 	}
 
-	if (settings.compaction_enabled) {
+	if (!rpc && settings.compaction_enabled) {
 		tau_compaction_plan plan;
 		size_t context_window =
 			model_info != NULL && model_info->context_window != 0
@@ -1015,6 +1020,39 @@ static int cmd_agent(int argc, char **argv, bool json) {
 			fprintf(stderr, "tau: %s\n", err.message);
 			goto cleanup;
 		}
+	}
+
+	if (rpc) {
+		tau_rpc_runtime rpc_runtime;
+
+		memset(&rpc_runtime, 0, sizeof(rpc_runtime));
+		rpc_runtime.session = session;
+		rpc_runtime.settings = &settings;
+		rpc_runtime.skills = &skills;
+		rpc_runtime.prompt_templates = &prompt_templates;
+		rpc_runtime.tool_list = tool_list;
+		rpc_runtime.tool_count = tool_count;
+		rpc_runtime.system_prompt = built_prompt.data;
+		rpc_runtime.provider = provider;
+		rpc_runtime.base_url = base_url;
+		rpc_runtime.api_key = api_key;
+		rpc_runtime.spec = spec;
+		rpc_runtime.model_info = model_info;
+		rpc_runtime.max_tokens = max_tokens;
+		rpc_runtime.use_faux = use_faux;
+		rpc_runtime.compaction_faux = &compaction_faux;
+		rpc_runtime.compaction_faux_ready = &compaction_faux_ready;
+		rc = tau_rpc_loop(&rpc_runtime, &err);
+		if (rc == TAU_OK) {
+			exit_code = 0;
+		} else {
+			if (err.code == TAU_OK) {
+				tau_err_set(&err, rc, "cli", "RPC loop failed");
+			}
+			fprintf(stderr, "tau: %s\n", err.message);
+			exit_code = 1;
+		}
+		goto cleanup;
 	}
 
 	memset(&config, 0, sizeof(config));
@@ -1168,16 +1206,15 @@ int main(int argc, char **argv) {
 		}
 	}
 	if (strcmp(mode, "json") == 0) {
-		return cmd_agent(argc, argv, true);
+		return cmd_agent(argc, argv, true, false);
 	}
 	if (strcmp(mode, "rpc") == 0) {
-		fprintf(stderr, "tau: rpc mode is not implemented yet\n");
-		return 2;
+		return cmd_agent(argc, argv, false, true);
 	}
 	for (i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--print") == 0 ||
 			strcmp(argv[i], "--compact") == 0) {
-			return cmd_agent(argc, argv, false);
+			return cmd_agent(argc, argv, false, false);
 		}
 	}
 	print_usage(stderr);

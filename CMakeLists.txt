@@ -97,7 +97,7 @@ target_include_directories(tau_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(tau_core PUBLIC tau_yyjson tau_utf8proc CURL::libcurl)
 target_link_libraries(tau_core PRIVATE tau_warnings)
 
-add_executable(tau src/cli/main.c)
+add_executable(tau src/cli/main.c src/cli/rpc.c)
 target_link_libraries(tau PRIVATE tau_core tau_warnings)
 target_compile_definitions(tau PRIVATE TAU_VERSION="${PROJECT_VERSION}")
 

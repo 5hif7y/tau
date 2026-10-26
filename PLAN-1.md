@@ -1,16 +1,19 @@
 # PLAN-1 - Plan de acción inmediato
 
 Fecha: 2026-10-25
-Estado: M2 y M3 completados. M4 (coding core) en progreso: las siete tools
-integradas (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el núcleo
-de sesiones JSONL v3 (con branching/fork, descubrimiento de directorio, flags
-de sesión, migración v1/v2 y extracción de ramas), compactación automática y
-manual, totales de usage/costos por sesión, project trust, skills, prompt
-templates y `--mode json` están implementados. M3 (agent core) queda
-cerrado con una divergencia consciente: los callbacks C de tools son síncronos
-y no se solapan, aunque el scheduling paralelo y el orden de eventos siguen a
-`pi`. Este documento es el plan operativo para retomar el trabajo después de
-una compactación de contexto.
+Estado: M2, M3 y M4 completados. M5 (RPC y API C) en progreso: `--mode rpc`
+implementa el bucle JSONL, prompt/eventos, inspección de sesión, stats,
+compactación manual/automática, thinking levels, modos de cola y descubrimiento
+de comandos. La API C estable sigue pendiente. M4 (coding core) está cerrado
+con las siete tools (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el
+núcleo de sesiones JSONL v3 (branching/fork, descubrimiento de directorio,
+flags de sesión, migración v1/v2 y extracción de ramas), compactación
+automática y manual, totales de usage/costos por sesión, project trust, skills,
+prompt templates y `--mode json`. M3 (agent core) queda cerrado con una
+divergencia consciente: los callbacks C de tools son síncronos y no se
+solapan, aunque el scheduling paralelo y el orden de eventos siguen a `pi`.
+Este documento es el plan operativo para retomar el trabajo después de una
+compactación de contexto.
 
 Documentos relacionados:
 
@@ -39,6 +42,7 @@ Documentos relacionados:
 - `RESUMEN-20.md`: totales de usage/costos y estadísticas de sesión.
 - `RESUMEN-21.md`: project trust, overrides de CLI y store de decisiones.
 - `RESUMEN-22.md`: compactación manual y eventos JSON.
+- `RESUMEN-23.md`: primera rebanada de RPC JSONL.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -55,7 +59,7 @@ La compatibilidad objetivo es el comportamiento observable de `pi`: sesiones
 JSONL v3, eventos de sesión, comandos RPC, CLI, configuración `.pi/` y wire de
 proveedores.
 
-## 2. Estado actual (M2 y M3 completados)
+## 2. Estado actual (M2-M4 completados; M5 en progreso)
 
 ### Implementado y verificado
 
@@ -115,6 +119,10 @@ proveedores.
   con comillas y sustitución `$1`/`$@`/`$ARGUMENTS`/defaults/slices.
 - `src/coding/events.[ch]`: serialización JSON de eventos de agente, mensajes,
   streaming y tool execution.
+- `src/cli/rpc.[ch]`: bucle RPC JSONL síncrono; comandos de prompt, abort,
+  estado, mensajes, entradas/árbol, stats, comandos disponibles, modelos,
+  thinking levels, modos de cola, compactación y auto-retry; respuestas
+  `success:false` y eventos de agente.
 - `src/coding/settings.[ch]`: capas `$TAU_CODING_AGENT_DIR/settings.json` y
   `<cwd>/.pi/settings.json`; `defaultProvider`, `defaultModel`,
   `defaultThinkingLevel`, `defaultTools` (resueltos contra las siete tools),
@@ -129,8 +137,8 @@ proveedores.
   `--mode json` con `--session`, `--session-dir`, `-c`, `--session-id`,
   `--fork`, `--no-session`, `--system-prompt`, `--append-system-prompt`,
   `--no-context-files`, `--approve`/`-a`, `--no-approve`/`-na`, `--skill`,
-  `--no-skills`/`-ns`, `--prompt-template`, `--no-prompt-templates`/`-np` y
-  `--compact [instructions]`.
+  `--no-skills`/`-ns`, `--prompt-template`, `--no-prompt-templates`/`-np`,
+  `--compact [instructions]` y `--mode rpc`.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
@@ -149,9 +157,11 @@ proveedores.
 
 - La compactación no parte turnos: elige el mensaje de usuario más cercano
   hacia atrás como `firstKeptEntryId`. La automática corre antes del prompt y
-  no emite un evento JSON propio; la manual se expone como
-  `--compact [instructions]` y emite `compaction_start`/`compaction_end`. El
-  comando interactivo `/compact` sigue diferido.
+  no emite un evento JSON propio en `--mode json`; en RPC sí emite
+  `compaction_start`/`compaction_end` con `reason:"threshold"`. La manual se
+  expone como `--compact [instructions]` y emite
+  `compaction_start`/`compaction_end`. El comando interactivo `/compact` sigue
+  diferido.
 - El frontmatter de prompt templates soporta `description` y `argument-hint`
   como pares `clave: valor`; no se implementa YAML completo. Los templates
   sólo se expanden desde la CLI (`/name args`), no se anuncian como comandos
@@ -177,9 +187,34 @@ proveedores.
   trust-requiring (incluidas `mcp.json`, `extensions` y `themes`), pero no
   implementa `.agents/skills` en ancestros.
 
-### No implementado (M4+)
+### Divergencias de M5 (primera rebanada)
 
-- RPC y API C estable.
+- El bucle RPC es síncrono: lee un comando, lo ejecuta hasta terminar y recién
+  entonces lee el siguiente. No hay procesamiento concurrente de `steer`,
+  `follow_up` ni `abort` mientras un prompt está en curso; esos comandos se
+  rechazan o son no-ops según el caso.
+- La respuesta del comando `prompt` se emite después de que el agente termina,
+  precedida por los eventos. `pi` responde `started` antes de completar.
+- `set_model`, `cycle_model`, `new_session`, `switch_session`, `fork`, `clone`,
+  `bash`, `export_html`, `set_session_name` y `get_fork_messages` devuelven
+  `success:false` con "Command is not implemented yet".
+- `get_available_models` incluye el modelo actual, todo el catálogo embebido y
+  `faux`; los costos se serializan en cero porque el catálogo C no almacena
+  precios. No filtra por proveedores configurados.
+- `get_commands` marca todos los recursos como `scope:"project"` y
+  `origin:"top-level"` porque el runtime no conserva la procedencia detallada.
+- `set_auto_retry` guarda el flag, pero el agente no configura reintentos
+  automáticos a nivel de loop en esta rebanada.
+- `get_state` siempre reporta `isStreaming:false`, `isCompacting:false` y
+  `pendingMessageCount:0`, coherente con el bucle síncrono.
+- La API C embebida (`include/tau/`) todavía no existe; `rpc.h` es una interfaz
+  interna de la CLI, no un ABI público.
+
+### No implementado (M5+)
+
+- API C estable (`include/tau/`).
+- Comandos RPC restantes y concurrencia real de steering/abort.
+- Backpressure explícito de stdin/stdout más allá del bloqueo de `fwrite`.
 - TUI.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)

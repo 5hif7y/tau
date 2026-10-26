@@ -2,13 +2,16 @@
 
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
-Status: M2 and M3 complete. M4 (coding core) is in progress: all seven built-in
-coding tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, and `bash`) are
-implemented, along with the JSONL v3 session core (branch/fork/clone, storage
-discovery, session CLI flags, and v1/v2 migration), automatic and manual
-context compaction, session usage/cost totals, project trust, skill discovery and
-`/skill:name` expansion, prompt-template discovery and expansion, and
-`--mode json`. The I/O runtime (reactor, streams, HTTP, SSE), core
+Status: M2, M3, and M4 complete. M5 (RPC and embedded C API) is in progress:
+`--mode rpc` now provides a JSONL command/event loop for prompts, sessions,
+entries/tree inspection, stats, compaction, thinking levels, queue modes, and
+command discovery. The stable embedded C API remains pending. All seven
+built-in coding tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, and
+`bash`) are implemented, along with the JSONL v3 session core
+(branch/fork/clone, storage discovery, session CLI flags, and v1/v2 migration),
+automatic and manual context compaction, session usage/cost totals, project
+trust, skill discovery and `/skill:name` expansion, prompt-template discovery
+and expansion, and `--mode json`. The I/O runtime (reactor, streams, HTTP, SSE), core
 crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
 deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
@@ -37,7 +40,8 @@ active-branch history, v1/v2 migration, message and event serialization,
 layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
 composition, automatic and manual context compaction, session usage/cost
 aggregation, project trust gating, skill discovery and expansion,
-prompt-template discovery and expansion, and `--mode json`. RPC remains in M5.
+prompt-template discovery and expansion, and `--mode json`. RPC is partially
+implemented in M5; the stable embedded C API remains pending.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -54,7 +58,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-15.md](RESUMEN-15.md), [RESUMEN-16.md](RESUMEN-16.md),
   [RESUMEN-17.md](RESUMEN-17.md), [RESUMEN-18.md](RESUMEN-18.md),
   [RESUMEN-19.md](RESUMEN-19.md), [RESUMEN-20.md](RESUMEN-20.md),
-  [RESUMEN-21.md](RESUMEN-21.md), [RESUMEN-22.md](RESUMEN-22.md)
+  [RESUMEN-21.md](RESUMEN-21.md), [RESUMEN-22.md](RESUMEN-22.md),
+  [RESUMEN-23.md](RESUMEN-23.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -93,6 +98,9 @@ Requirements:
 ./build/tau --mode json --session /tmp/session.jsonl --model faux/faux "hello"
 ./build/tau --compact --session /tmp/session.jsonl --model faux/faux
 ./build/tau --compact --session /tmp/session.jsonl --model faux/faux "focus on tests"
+printf '%s\n' '{"id":"1","type":"get_state"}' \
+  '{"id":"2","type":"prompt","message":"hello"}' |
+  ./build/tau --mode rpc --session /tmp/rpc-session.jsonl --model faux/faux
 ```
 
 `--print` accepts `--model provider/id[:thinking]`, `--system` /
@@ -122,6 +130,16 @@ and keeps approximately `compaction.keepRecentTokens` of recent history.
 session and exits without sending a prompt; the optional positional text is
 used as custom instructions. In `--mode json` it emits
 `compaction_start`/`compaction_end` events.
+`--mode rpc` reads one JSON command per line from stdin and writes JSONL
+responses and agent events to stdout. It accepts the same model, auth, session,
+tool, skill, prompt-template, and trust flags as `--mode json`. Implemented
+commands include `prompt`, `abort`, `get_state`, `get_messages`,
+`get_last_assistant_text`, `get_session_stats`, `get_entries`, `get_tree`,
+`get_commands`, `get_available_models`, thinking-level get/set/cycle,
+steering/follow-up modes, `clear_queue`, `compact`, `set_auto_compaction`,
+`set_auto_retry`, `abort_retry`, and `abort_bash`. The loop exits cleanly on
+EOF. The prompt response is currently sent after the prompt completes, and
+steering/abort commands are not processed concurrently with a running prompt.
 `AGENTS.md`/`CLAUDE.md` files are loaded from the agent directory and every
 ancestor of the cwd; `SYSTEM.md`/`APPEND_SYSTEM.md` are loaded from `.pi` or the
 agent directory. API-key precedence is explicit `--api-key`, then
@@ -158,8 +176,9 @@ overrides the deterministic faux response in tests.
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries/execution, and random bytes.
 - `src/cli/` — CLI entry point, `tau models list`, `tau --print`,
-  `tau --mode json`, and `tau --compact` with session selection, tool
-  filtering, project-trust overrides, and skill/prompt template flags.
+  `tau --mode json`, `tau --mode rpc`, and `tau --compact` with session
+  selection, tool filtering, project-trust overrides, and skill/prompt
+  template flags. The RPC loop lives in `rpc.c`.
 - `test/` — CTest suites, shared assertions, the local HTTP test server, and
   ported SSE fixtures with provenance.
 - `third_party/` — pinned `yyjson` and `utf8proc`.
@@ -169,9 +188,11 @@ overrides the deterministic faux response in tests.
 
 58 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
 ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
-248 checks, `test_session` runs 432 checks, `test_events` runs 36 checks,
-`test_settings` runs 87 checks, `test_resources` runs 100 checks,
-`test_compaction` runs 95 checks, `test_prompts` runs 154 checks,
-`test_skills` runs 205 checks, `test_trust` runs 134 checks, and `test_usage`
-runs 154 checks.
+248 checks, `test_session` runs 437 checks, `test_model` runs 62 checks,
+`test_events` runs 36 checks, `test_settings` runs 87 checks,
+`test_resources` runs 100 checks, `test_compaction` runs 95 checks,
+`test_prompts` runs 154 checks, `test_skills` runs 205 checks,
+`test_trust` runs 134 checks, and `test_usage` runs 154 checks. The
+`cli_rpc` shell test covers the RPC command loop, events, compaction,
+thinking levels, command discovery, error responses, and EOF shutdown.
 Tests use only local `127.0.0.1` servers and never contact external networks.
