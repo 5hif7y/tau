@@ -57,6 +57,14 @@ expect_line_not() {
 	fi
 }
 
+expect_order() {
+	first=$(printf '%s\n' "$out" | grep -nF -- "$1" | head -1 | cut -d: -f1)
+	second=$(printf '%s\n' "$out" | grep -nF -- "$2" | head -1 | cut -d: -f1)
+	if [ -z "$first" ] || [ -z "$second" ] || [ "$first" -ge "$second" ]; then
+		fail "expected '$1' before '$2'"
+	fi
+}
+
 write_settings false
 
 basic_session=$tmp/basic.jsonl
@@ -92,6 +100,8 @@ expect '"type":"agent_start"'
 expect '"type":"agent_end"'
 expect '"type":"agent_settled","aborted":false'
 expect '"id":"prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}'
+expect_order '"id":"prompt","type":"response"' '"type":"agent_start"'
+expect_order '"id":"prompt","type":"response"' '"type":"agent_settled"'
 expect '"command":"get_messages","success":true,"data":{"messages":['
 expect '"role":"user"'
 expect '"role":"assistant"'
@@ -546,5 +556,35 @@ if (cd "$project" && TAU_CODING_AGENT_DIR="$agent" "$tau" --mode rpc --compact \
 	--no-session --faux-text ok) >/dev/null 2>&1; then
 	fail "--compact was accepted with --mode rpc"
 fi
+
+# SIGTERM stops an idle RPC loop cleanly.
+sig_in=$tmp/sig.in
+sig_out=$tmp/sig.out
+sig_err=$tmp/sig.err
+mkfifo "$sig_in"
+exec 3<>"$sig_in"
+(cd "$project" && TAU_CODING_AGENT_DIR="$agent" exec "$tau" --mode rpc --no-session \
+	--faux-text ok) <"$sig_in" >"$sig_out" 2>"$sig_err" &
+sig_pid=$!
+printf '{"id":"sigstate","type":"get_state"}\n' >&3
+i=0
+while [ "$i" -lt 50 ]; do
+	if grep -Fq '"id":"sigstate"' "$sig_out" 2>/dev/null; then
+		break
+	fi
+	sleep 0.1
+	i=$((i + 1))
+done
+if ! grep -Fq '"id":"sigstate"' "$sig_out"; then
+	kill "$sig_pid" 2>/dev/null || true
+	wait "$sig_pid" 2>/dev/null || true
+	exec 3>&-
+	fail "signal test RPC did not start"
+fi
+kill -TERM "$sig_pid"
+sig_status=0
+wait "$sig_pid" || sig_status=$?
+exec 3>&-
+[ "$sig_status" -eq 0 ] || fail "SIGTERM exit status $sig_status"
 
 echo "cli_rpc: ok"

@@ -10,14 +10,18 @@
 #include "core/uuid.h"
 #include "platform/fs.h"
 #include "platform/path.h"
+#include "platform/signal.h"
 
 #include "yyjson.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 typedef struct {
 	tau_rpc_runtime *runtime;
@@ -25,6 +29,16 @@ typedef struct {
 	tau_agent_queue_mode follow_up_mode;
 	bool auto_retry;
 } rpc_state;
+
+/*
+ * Async-signal-safe shutdown flag. This is the only mutable global in the RPC
+ * layer; it is set by rpc_signal_handler() and polled by tau_rpc_loop().
+ */
+static volatile sig_atomic_t rpc_stop_signal = 0;
+
+static void rpc_signal_handler(int signo) {
+	rpc_stop_signal = signo;
+}
 
 typedef struct {
 	tau_session *session;
@@ -106,7 +120,10 @@ static int write_line(const char *data, size_t len, tau_err *err) {
 		tau_err_set(err, TAU_ERR_IO, "rpc", "failed to write stdout");
 		return TAU_ERR_IO;
 	}
-	(void)fflush(stdout);
+	if (fflush(stdout) != 0) {
+		tau_err_set(err, TAU_ERR_IO, "rpc", "failed to flush stdout");
+		return TAU_ERR_IO;
+	}
 	return TAU_OK;
 }
 
@@ -766,6 +783,33 @@ static int compact_before_prompt(rpc_state *state, tau_err *err) {
 	return rc;
 }
 
+static int send_prompt_started(const char *id, tau_err *err) {
+	yyjson_mut_doc *doc = response_new(id, "prompt", true, err);
+	yyjson_mut_val *root;
+	yyjson_mut_val *data;
+	int rc;
+
+	if (doc == NULL) {
+		return err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_doc_get_root(doc);
+	data = yyjson_mut_obj(doc);
+	if (data == NULL) {
+		yyjson_mut_doc_free(doc);
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building response");
+		return TAU_ERR_NOMEM;
+	}
+	rc = add_str(doc, data, "disposition", "started", err);
+	if (rc == TAU_OK) {
+		rc = add_val(doc, root, "data", data, err);
+	}
+	if (rc == TAU_OK) {
+		rc = send_doc(doc, err);
+	}
+	yyjson_mut_doc_free(doc);
+	return rc;
+}
+
 static int rpc_prompt(rpc_state *state, const char *id, const char *message, tau_err *err) {
 	tau_ai_message *history = NULL;
 	size_t history_len = 0;
@@ -775,6 +819,8 @@ static int rpc_prompt(rpc_state *state, const char *id, const char *message, tau
 	tau_str expanded_prompt;
 	bool skill_expanded = false;
 	bool prompt_expanded = false;
+	bool responded = false;
+	bool aborted = false;
 	const char *text = message;
 	rpc_event_output out;
 	int rc;
@@ -838,53 +884,42 @@ static int rpc_prompt(rpc_state *state, const char *id, const char *message, tau
 	}
 	tau_session_active_messages_free(history, history_len);
 	if (rc == TAU_OK) {
+		rc = send_prompt_started(id, err);
+		responded = rc == TAU_OK;
+	}
+	if (rc == TAU_OK) {
 		rc = tau_agent_prompt(agent, text, err);
 	}
+	aborted = tau_agent_aborted(agent);
 	tau_agent_free(agent);
 	tau_str_free(&expanded_skill);
 	tau_str_free(&expanded_prompt);
-	if (rc == TAU_OK && !out.failed) {
-		rc = send_agent_settled(false, err);
-	}
 	if (out.failed) {
 		if (out.error.code != TAU_OK) {
 			*err = out.error;
 		} else if (err->code == TAU_OK) {
 			tau_err_set(err, TAU_ERR_STATE, "rpc", "failed to append prompt output");
 		}
-		return out.error.code == TAU_ERR_IO
-				   ? TAU_ERR_IO
-				   : send_error(id, "prompt", error_text(err, "prompt output failed"), err);
+		return TAU_ERR_IO;
 	}
-	if (rc != TAU_OK) {
-		return send_error(id, "prompt", error_text(err, "prompt failed"), err);
+	if (!responded) {
+		return send_error(id, "prompt", error_text(err, "prompt output failed"), err);
 	}
 	{
-		yyjson_mut_doc *doc = response_new(id, "prompt", true, err);
-		yyjson_mut_val *root;
-		yyjson_mut_val *data;
-		int send_rc;
+		int settled_rc = send_agent_settled(aborted, err);
 
-		if (doc == NULL) {
-			return err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+		if (settled_rc != TAU_OK) {
+			/* The prompt response was already sent; do not emit a second
+			 * response for the same id. */
+			return TAU_ERR_IO;
 		}
-		root = yyjson_mut_doc_get_root(doc);
-		data = yyjson_mut_obj(doc);
-		if (data == NULL) {
-			yyjson_mut_doc_free(doc);
-			tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building response");
-			return TAU_ERR_NOMEM;
-		}
-		send_rc = add_str(doc, data, "disposition", "started", err);
-		if (send_rc == TAU_OK) {
-			send_rc = add_val(doc, root, "data", data, err);
-		}
-		if (send_rc == TAU_OK) {
-			send_rc = send_doc(doc, err);
-		}
-		yyjson_mut_doc_free(doc);
-		return send_rc;
 	}
+	if (rc != TAU_OK) {
+		/* The prompt response already reported acceptance. The agent events carry
+		 * the run failure; keep the command loop alive. */
+		tau_err_clear(err);
+	}
+	return TAU_OK;
 }
 
 static int rpc_compact(rpc_state *state, const char *id, const char *custom_instructions,
@@ -2661,6 +2696,7 @@ static int rpc_handle(rpc_state *state, const tau_json *json, const char *id,
 
 int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 	rpc_state state;
+	tau_signal_guard signals;
 	char *line = NULL;
 	size_t capacity = 0;
 	ssize_t line_len;
@@ -2676,13 +2712,33 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 	state.steering_mode = TAU_AGENT_QUEUE_ONE_AT_A_TIME;
 	state.follow_up_mode = TAU_AGENT_QUEUE_ONE_AT_A_TIME;
 	state.auto_retry = true;
+	rpc_stop_signal = 0;
+	rc = tau_signal_guard_install(&signals, rpc_signal_handler, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
 
-	while ((line_len = getline(&line, &capacity, stdin)) != -1) {
+	for (;;) {
 		tau_json json;
 		tau_err parse_err;
 		const char *type;
 		const char *id;
 
+		if (rpc_stop_signal != 0) {
+			break;
+		}
+		errno = 0;
+		line_len = getline(&line, &capacity, stdin);
+		if (line_len == -1) {
+			if (errno == EINTR) {
+				if (rpc_stop_signal != 0) {
+					break;
+				}
+				clearerr(stdin);
+				continue;
+			}
+			break;
+		}
 		while (line_len > 0 && (line[line_len - 1] == '\n' || line[line_len - 1] == '\r')) {
 			line[--line_len] = '\0';
 		}
@@ -2725,7 +2781,8 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 			break;
 		}
 	}
-	if (rc == TAU_OK && ferror(stdin)) {
+	tau_signal_guard_restore(&signals);
+	if (rc == TAU_OK && rpc_stop_signal == 0 && ferror(stdin)) {
 		tau_err_set(err, TAU_ERR_IO, "rpc", "failed to read stdin");
 		rc = TAU_ERR_IO;
 	}

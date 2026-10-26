@@ -98,6 +98,7 @@ add_library(tau_core STATIC
 	src/platform/posix/path.c
 	src/platform/posix/proc.c
 	src/platform/posix/random.c
+	src/platform/posix/signal.c
 	src/platform/posix/time.c
 )
 target_include_directories(tau_core PUBLIC
