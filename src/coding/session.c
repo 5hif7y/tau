@@ -29,6 +29,7 @@ typedef struct {
 	bool has_usage;
 	char *summary;
 	char *first_kept_entry_id;
+	char *name;
 	uint64_t tokens_before;
 } session_entry;
 
@@ -37,6 +38,7 @@ struct tau_session {
 	char *timestamp;
 	char *cwd;
 	char *parent_session;
+	char *name;
 	char *path;
 	int version;
 	session_entry *entries;
@@ -61,6 +63,71 @@ static char *dup_cstr(const char *text, tau_err *err) {
 		return NULL;
 	}
 	memcpy(copy, text, len + 1);
+	return copy;
+}
+
+static char *dup_trimmed(const char *text, tau_err *err) {
+	const char *start;
+	const char *end;
+	size_t len;
+	char *copy;
+
+	if (text == NULL) {
+		return NULL;
+	}
+	start = text;
+	end = text + strlen(text);
+	while (start < end && isspace((unsigned char)*start)) {
+		start++;
+	}
+	while (end > start && isspace((unsigned char)end[-1])) {
+		end--;
+	}
+	len = (size_t)(end - start);
+	if (len == 0) {
+		return NULL;
+	}
+	copy = (char *)malloc(len + 1);
+	if (copy == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory copying name");
+		return NULL;
+	}
+	memcpy(copy, start, len);
+	copy[len] = '\0';
+	return copy;
+}
+
+static char *sanitize_session_name(const char *name, tau_err *err) {
+	tau_str sanitized;
+	char *copy;
+	bool in_break = false;
+	size_t i;
+	int rc;
+
+	if (name == NULL) {
+		return NULL;
+	}
+	tau_str_init(&sanitized);
+	for (i = 0; name[i] != '\0'; i++) {
+		char ch = name[i];
+
+		if (ch == '\r' || ch == '\n') {
+			if (in_break) {
+				continue;
+			}
+			ch = ' ';
+			in_break = true;
+		} else {
+			in_break = false;
+		}
+		rc = tau_str_append(&sanitized, &ch, 1, err);
+		if (rc != TAU_OK) {
+			tau_str_free(&sanitized);
+			return NULL;
+		}
+	}
+	copy = dup_trimmed(sanitized.data, err);
+	tau_str_free(&sanitized);
 	return copy;
 }
 
@@ -389,6 +456,7 @@ static void entry_free(session_entry *entry) {
 	free(entry->json);
 	free(entry->summary);
 	free(entry->first_kept_entry_id);
+	free(entry->name);
 	if (entry->has_message) {
 		tau_ai_message_free(&entry->message);
 	}
@@ -406,13 +474,15 @@ static int entry_copy(session_entry *dst, const session_entry *src, tau_err *err
 	dst->json = dup_cstr(src->json, err);
 	dst->summary = dup_cstr(src->summary, err);
 	dst->first_kept_entry_id = dup_cstr(src->first_kept_entry_id, err);
+	dst->name = dup_cstr(src->name, err);
 	dst->tokens_before = src->tokens_before;
 	dst->usage = src->usage;
 	dst->has_usage = src->has_usage;
 	if (dst->type == NULL || dst->id == NULL || dst->timestamp == NULL ||
 		dst->json == NULL || (src->parent_id != NULL && dst->parent_id == NULL) ||
 		(src->summary != NULL && dst->summary == NULL) ||
-		(src->first_kept_entry_id != NULL && dst->first_kept_entry_id == NULL)) {
+		(src->first_kept_entry_id != NULL && dst->first_kept_entry_id == NULL) ||
+		(src->name != NULL && dst->name == NULL)) {
 		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
 	}
 	if (rc == TAU_OK && src->has_message) {
@@ -1626,6 +1696,16 @@ static int parse_entry(tau_session *session, yyjson_val *root, const char *line,
 			entry_free(&entry);
 			return err != NULL ? err->code : TAU_ERR_NOMEM;
 		}
+	} else if (strcmp(type, "session_info") == 0) {
+		const char *name = val_str(root, "name");
+		tau_err name_err;
+
+		tau_err_clear(&name_err);
+		entry.name = dup_trimmed(name, &name_err);
+		if (name != NULL && entry.name == NULL && name_err.code != TAU_OK) {
+			entry_free(&entry);
+			return name_err.code;
+		}
 	} else if (strcmp(type, "usage") == 0 || strcmp(type, "branch_summary") == 0) {
 		yyjson_val *usage = yyjson_obj_get(root, "usage");
 
@@ -1641,6 +1721,12 @@ static int parse_entry(tau_session *session, yyjson_val *root, const char *line,
 	}
 	session->entries[session->len] = entry;
 	session->len++;
+	if (strcmp(type, "session_info") == 0) {
+		rc = set_string(&session->name, session->entries[session->len - 1].name, err);
+		if (rc != TAU_OK) {
+			return rc;
+		}
+	}
 	if (set_string(&session->leaf_id, id, err) != TAU_OK) {
 		return err != NULL ? err->code : TAU_ERR_NOMEM;
 	}
@@ -2110,6 +2196,7 @@ void tau_session_free(tau_session *session) {
 	free(session->timestamp);
 	free(session->cwd);
 	free(session->parent_session);
+	free(session->name);
 	free(session->path);
 	free(session->leaf_id);
 	free(session);
@@ -2125,6 +2212,10 @@ const char *tau_session_path(const tau_session *session) {
 
 const char *tau_session_cwd(const tau_session *session) {
 	return session != NULL ? session->cwd : NULL;
+}
+
+const char *tau_session_name(const tau_session *session) {
+	return session != NULL ? session->name : NULL;
 }
 
 const char *tau_session_leaf_id(const tau_session *session) {
@@ -2412,14 +2503,26 @@ void tau_session_reset_leaf(tau_session *session) {
 	session->leaf_id = NULL;
 }
 
+static int refresh_name_from_entries(tau_session *session, tau_err *err) {
+	const char *latest = NULL;
+	size_t i;
+
+	for (i = 0; i < session->len; i++) {
+		if (strcmp(session->entries[i].type, "session_info") == 0) {
+			latest = session->entries[i].name;
+		}
+	}
+	return set_string(&session->name, latest, err);
+}
+
 int tau_session_fork(const tau_session *source, const char *cwd, const char *path,
 					 tau_session **out, tau_err *err) {
 	tau_session *forked = NULL;
 	size_t i;
 	int rc;
 
-	if (source == NULL || path == NULL || out == NULL) {
-		tau_err_set(err, TAU_ERR_INVALID, "session", "null source, path, or output");
+	if (source == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null source or output");
 		return TAU_ERR_INVALID;
 	}
 	*out = NULL;
@@ -2452,7 +2555,10 @@ int tau_session_fork(const tau_session *source, const char *cwd, const char *pat
 			goto fail;
 		}
 	}
-	rc = persist_all(forked, true, err);
+	rc = refresh_name_from_entries(forked, err);
+	if (rc == TAU_OK) {
+		rc = persist_all(forked, true, err);
+	}
 	if (rc != TAU_OK) {
 		goto fail;
 	}
@@ -2474,8 +2580,8 @@ int tau_session_create_branched(const tau_session *source, const char *leaf_id,
 	const char *use_cwd;
 	int rc;
 
-	if (source == NULL || path == NULL || out == NULL) {
-		tau_err_set(err, TAU_ERR_INVALID, "session", "null source, path, or output");
+	if (source == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null source or output");
 		return TAU_ERR_INVALID;
 	}
 	*out = NULL;
@@ -2513,10 +2619,12 @@ int tau_session_create_branched(const tau_session *source, const char *leaf_id,
 		clone->entries[clone->len++] = copy;
 	}
 	rc = set_string(&clone->leaf_id, clone->entries[clone->len - 1].id, err);
-	if (rc != TAU_OK) {
-		goto done;
+	if (rc == TAU_OK) {
+		rc = refresh_name_from_entries(clone, err);
 	}
-	rc = persist_all(clone, true, err);
+	if (rc == TAU_OK) {
+		rc = persist_all(clone, true, err);
+	}
 	if (rc != TAU_OK) {
 		goto done;
 	}
@@ -2691,6 +2799,68 @@ int tau_session_append_thinking_level_change(tau_session *session, const char *l
 	free(id);
 	free(timestamp);
 	return rc;
+}
+
+int tau_session_append_session_info(tau_session *session, const char *name, char **out_id,
+									   tau_err *err) {
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	char *id = NULL;
+	char *timestamp = NULL;
+	char *clean = NULL;
+	tau_err name_err;
+	int rc;
+
+	if (session == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "invalid session info");
+		return TAU_ERR_INVALID;
+	}
+	if (out_id != NULL) {
+		*out_id = NULL;
+	}
+	tau_err_clear(&name_err);
+	clean = sanitize_session_name(name, &name_err);
+	if (name != NULL && clean == NULL && name_err.code != TAU_OK) {
+		if (err != NULL) {
+			*err = name_err;
+		}
+		return name_err.code;
+	}
+	rc = build_entry(session, "session_info", &doc, &root, &id, &timestamp, err);
+	if (rc != TAU_OK) {
+		free(clean);
+		return rc;
+	}
+	if (add_str(doc, root, "name", clean != NULL ? clean : "", err) != TAU_OK) {
+		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+	} else {
+		rc = add_entry(session, "session_info", doc, root, id, timestamp, NULL, out_id, err);
+	}
+	if (rc == TAU_OK && session->len != 0 && id != NULL &&
+		session->entries[session->len - 1].id != NULL &&
+		strcmp(session->entries[session->len - 1].id, id) == 0) {
+		session->entries[session->len - 1].name = clean;
+		clean = NULL;
+		rc = set_string(&session->name, session->entries[session->len - 1].name, err);
+	}
+	yyjson_mut_doc_free(doc);
+	free(clean);
+	free(id);
+	free(timestamp);
+	return rc;
+}
+
+int tau_session_set_parent_session(tau_session *session, const char *parent, tau_err *err) {
+	if (session == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null session");
+		return TAU_ERR_INVALID;
+	}
+	if (session->flushed) {
+		tau_err_set(err, TAU_ERR_STATE, "session",
+					"cannot change parentSession after the session was written");
+		return TAU_ERR_STATE;
+	}
+	return set_string(&session->parent_session, parent, err);
 }
 
 int tau_session_append_usage(tau_session *session, const char *kind, const char *provider,

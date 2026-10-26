@@ -23,6 +23,10 @@
  */
 typedef struct {
 	tau_session *session;
+	tau_session **session_slot;
+	const char *cwd;
+	tau_str *session_dir;
+	bool no_session;
 	tau_settings *settings;
 	tau_skills *skills;
 	tau_prompt_templates *prompt_templates;

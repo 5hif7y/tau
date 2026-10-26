@@ -26,6 +26,12 @@ run_rpc() {
 	(cd "$project" && TAU_CODING_AGENT_DIR="$agent" "$tau" --mode rpc "$@")
 }
 
+run_rpc_in() {
+	dir=$1
+	shift
+	(cd "$dir" && TAU_CODING_AGENT_DIR="$agent" "$tau" --mode rpc "$@")
+}
+
 fail() {
 	echo "cli_rpc: $*" >&2
 	exit 1
@@ -38,6 +44,16 @@ expect() {
 expect_not() {
 	if printf '%s\n' "$out" | grep -Fq -- "$1"; then
 		fail "unexpected output: $1"
+	fi
+}
+
+expect_line() {
+	printf '%s\n' "$out" | grep -F -- "$1" | grep -Fq -- "$2" || fail "missing on $1: $2"
+}
+
+expect_line_not() {
+	if printf '%s\n' "$out" | grep -F -- "$1" | grep -Fq -- "$2"; then
+		fail "unexpected on $1: $2"
 	fi
 }
 
@@ -280,6 +296,168 @@ EOF
 fi
 expect '"id":"steer","type":"response","command":"steer","success":false'
 expect '"id":"follow","type":"response","command":"follow_up","success":false'
+
+# Session creation, naming, parentSession, and fork-message discovery.
+session_a=$tmp/session-a.jsonl
+if ! out=$(run_rpc --session "$session_a" --faux-text ok <<EOF
+{"id":"p1","type":"prompt","message":"alpha"}
+{"id":"name","type":"set_session_name","name":"  Alpha  "}
+{"id":"state","type":"get_state"}
+{"id":"new","type":"new_session","parentSession":"$session_a"}
+{"id":"state2","type":"get_state"}
+{"id":"name2","type":"set_session_name","name":"Beta"}
+{"id":"empty","type":"set_session_name","name":"   "}
+{"id":"p2","type":"prompt","message":"beta"}
+{"id":"state3","type":"get_state"}
+{"id":"fm","type":"get_fork_messages"}
+EOF
+); then
+	fail "session creation RPC failed"
+fi
+expect '"type":"session_info_changed","name":"Alpha"'
+expect '"id":"name","type":"response","command":"set_session_name","success":true'
+expect '"sessionName":"Alpha"'
+expect '"id":"new","type":"response","command":"new_session","success":true,"data":{"cancelled":false}'
+expect '"id":"empty","type":"response","command":"set_session_name","success":false'
+expect 'Session name cannot be empty'
+expect '"sessionName":"Beta"'
+expect_line '"id":"fm"' '"text":"beta"'
+expect_line_not '"id":"fm"' '"text":"alpha"'
+old_file=$(printf '%s\n' "$out" | grep -F '"id":"state"' | sed -n 's/.*"sessionFile":"\([^"]*\)".*/\1/p')
+new_file=$(printf '%s\n' "$out" | grep -F '"id":"state3"' | sed -n 's/.*"sessionFile":"\([^"]*\)".*/\1/p')
+old_id=$(printf '%s\n' "$out" | grep -F '"id":"state"' | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p')
+new_id=$(printf '%s\n' "$out" | grep -F '"id":"state3"' | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p')
+[ -n "$new_file" ] || fail "new_session did not return a sessionFile"
+[ "$new_file" != "$session_a" ] || fail "new_session kept the old sessionFile"
+[ "$new_id" != "$old_id" ] || fail "new_session kept the old sessionId"
+grep -q '"parentSession":"'"$session_a"'"' "$new_file" || fail "new session missing parentSession"
+grep -q '"name":"Beta"' "$new_file" || fail "new session missing session_info name"
+grep -q '"text":"beta"' "$new_file" || fail "new session missing beta message"
+if grep -q '"text":"alpha"' "$new_file"; then
+	fail "new session contains the old message"
+fi
+grep -q '"name":"Alpha"' "$session_a" || fail "old session missing session_info name"
+
+# Session switching, including same-cwd, missing files, and cross-cwd rejection.
+switch_a=$tmp/switch-a.jsonl
+switch_b=$tmp/switch-b.jsonl
+if ! out=$(run_rpc --session "$switch_a" --faux-text ok <<'EOF'
+{"id":"p","type":"prompt","message":"switch alpha"}
+EOF
+); then
+	fail "switch source session failed"
+fi
+if ! out=$(run_rpc --session "$switch_b" --faux-text ok <<'EOF'
+{"id":"p","type":"prompt","message":"switch beta"}
+{"id":"name","type":"set_session_name","name":"Beta Session"}
+EOF
+); then
+	fail "switch target session failed"
+fi
+if ! out=$(run_rpc --session "$switch_a" --faux-text ok <<EOF
+{"id":"switch","type":"switch_session","sessionPath":"$switch_b"}
+{"id":"state","type":"get_state"}
+{"id":"messages","type":"get_messages"}
+{"id":"missing","type":"switch_session","sessionPath":"$tmp/missing-session.jsonl"}
+EOF
+); then
+	fail "session switch RPC failed"
+fi
+expect '"id":"switch","type":"response","command":"switch_session","success":true,"data":{"cancelled":false}'
+expect '"sessionFile":"'"$switch_b"'"'
+expect '"sessionName":"Beta Session"'
+expect_line '"id":"messages"' '"text":"switch beta"'
+expect_line_not '"id":"messages"' '"text":"switch alpha"'
+expect '"id":"missing","type":"response","command":"switch_session","success":false'
+expect 'No such file or directory'
+
+other_project=$tmp/other-project
+mkdir -p "$other_project"
+other_session=$tmp/other-session.jsonl
+if ! out=$(run_rpc_in "$other_project" --session "$other_session" --faux-text ok <<'EOF'
+{"id":"p","type":"prompt","message":"other cwd"}
+EOF
+); then
+	fail "other-cwd session failed"
+fi
+if ! out=$(run_rpc --session "$switch_a" --faux-text ok <<EOF
+{"id":"other","type":"switch_session","sessionPath":"$other_session"}
+EOF
+); then
+	fail "cross-cwd switch RPC failed"
+fi
+expect '"id":"other","type":"response","command":"switch_session","success":false'
+expect 'different working directory'
+
+# Fork, clone, get_fork_messages, and invalid entry ids.
+fork_session=$tmp/fork.jsonl
+if ! out=$(run_rpc --session "$fork_session" --faux-text ok <<'EOF'
+{"id":"p1","type":"prompt","message":"fork one"}
+{"id":"p2","type":"prompt","message":"fork two"}
+EOF
+); then
+	fail "fork source session failed"
+fi
+fork_id=$(grep '"role":"user"' "$fork_session" | grep '"text":"fork two"' |
+	sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | tail -n 1)
+[ -n "$fork_id" ] || fail "could not find fork entry id"
+if ! out=$(run_rpc --session "$fork_session" --faux-text ok <<EOF
+{"id":"fm","type":"get_fork_messages"}
+{"id":"fork","type":"fork","entryId":"$fork_id"}
+{"id":"state","type":"get_state"}
+{"id":"messages","type":"get_messages"}
+{"id":"clone","type":"clone"}
+{"id":"state2","type":"get_state"}
+{"id":"bad","type":"fork","entryId":"missing"}
+EOF
+); then
+	fail "fork/clone RPC failed"
+fi
+expect_line '"id":"fm"' '"text":"fork one"'
+expect_line '"id":"fm"' '"text":"fork two"'
+expect '"id":"fork","type":"response","command":"fork","success":true,"data":{"text":"fork two","cancelled":false}'
+expect_line '"id":"messages"' '"text":"fork one"'
+expect_line_not '"id":"messages"' '"text":"fork two"'
+expect '"id":"clone","type":"response","command":"clone","success":true,"data":{"cancelled":false}'
+expect '"id":"bad","type":"response","command":"fork","success":false'
+expect 'Invalid entry ID for forking'
+fork_file=$(printf '%s\n' "$out" | grep -F '"id":"state"' | sed -n 's/.*"sessionFile":"\([^"]*\)".*/\1/p')
+clone_file=$(printf '%s\n' "$out" | grep -F '"id":"state2"' | sed -n 's/.*"sessionFile":"\([^"]*\)".*/\1/p')
+[ -n "$fork_file" ] && [ "$fork_file" != "$fork_session" ] || fail "fork did not switch sessions"
+[ -n "$clone_file" ] && [ "$clone_file" != "$fork_file" ] || fail "clone did not switch sessions"
+grep -q '"parentSession":"'"$fork_session"'"' "$fork_file" || fail "fork missing parentSession"
+grep -q '"parentSession":"'"$fork_file"'"' "$clone_file" || fail "clone missing parentSession"
+
+# Clone requires a selected entry.
+if ! out=$(run_rpc --session "$tmp/empty-clone.jsonl" --faux-text ok <<'EOF'
+{"id":"clone","type":"clone"}
+EOF
+); then
+	fail "empty clone RPC failed"
+fi
+expect '"id":"clone","type":"response","command":"clone","success":false'
+expect 'Cannot clone session: no current entry selected'
+
+# --no-session keeps new sessions in memory and rejects switching to a file.
+if ! out=$(run_rpc --no-session --faux-text ok <<'EOF'
+{"id":"state","type":"get_state"}
+{"id":"new","type":"new_session"}
+{"id":"state2","type":"get_state"}
+{"id":"p","type":"prompt","message":"memory clone"}
+{"id":"clone","type":"clone"}
+{"id":"state3","type":"get_state"}
+{"id":"messages","type":"get_messages"}
+{"id":"switch","type":"switch_session","sessionPath":"/tmp/unused.jsonl"}
+EOF
+); then
+	fail "no-session RPC failed"
+fi
+expect '"sessionFile":null'
+expect '"id":"new","type":"response","command":"new_session","success":true'
+expect '"id":"clone","type":"response","command":"clone","success":true,"data":{"cancelled":false}'
+expect_line '"id":"messages"' '"text":"memory clone"'
+expect '"id":"switch","type":"response","command":"switch_session","success":false'
+expect 'disabled by --no-session'
 
 # EOF with no commands exits cleanly.
 if ! out=$(printf '' | run_rpc --no-session --faux-text ok); then

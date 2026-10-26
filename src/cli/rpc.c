@@ -5,9 +5,13 @@
 #include "coding/events.h"
 #include "coding/usage.h"
 #include "core/json.h"
+#include "core/uuid.h"
+#include "platform/fs.h"
+#include "platform/path.h"
 
 #include "yyjson.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -413,6 +417,24 @@ static bool available_model_at(rpc_state *state, size_t index, tau_ai_model_spec
 	return false;
 }
 
+static int message_text(const tau_ai_message *message, tau_str *out, tau_err *err) {
+	size_t i;
+
+	for (i = 0; message != NULL && i < message->content_len; i++) {
+		const tau_ai_content *content = &message->content[i];
+		int rc;
+
+		if (content->type != TAU_AI_CONTENT_TEXT || content->text == NULL) {
+			continue;
+		}
+		rc = tau_str_append(out, content->text, content->text_len, err);
+		if (rc != TAU_OK) {
+			return rc;
+		}
+	}
+	return TAU_OK;
+}
+
 static const char *effective_thinking(const rpc_state *state) {
 	return state->runtime->spec.has_thinking ? state->runtime->spec.thinking : "off";
 }
@@ -568,6 +590,37 @@ static int send_agent_settled(bool aborted, tau_err *err) {
 	rc = add_str(doc, root, "type", "agent_settled", err);
 	if (rc == TAU_OK) {
 		rc = add_bool(doc, root, "aborted", aborted, err);
+	}
+	if (rc != TAU_OK) {
+		yyjson_mut_doc_free(doc);
+		return rc;
+	}
+	return send_event_doc(doc, err);
+}
+
+static int send_session_info_changed(const char *name, tau_err *err) {
+	yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+	yyjson_mut_val *root;
+	int rc;
+
+	if (doc == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building event");
+		return TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_obj(doc);
+	if (root == NULL) {
+		yyjson_mut_doc_free(doc);
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building event");
+		return TAU_ERR_NOMEM;
+	}
+	yyjson_mut_doc_set_root(doc, root);
+	rc = add_str(doc, root, "type", "session_info_changed", err);
+	if (rc == TAU_OK) {
+		if (name != NULL) {
+			rc = add_str(doc, root, "name", name, err);
+		} else {
+			rc = add_null(doc, root, "name", err);
+		}
 	}
 	if (rc != TAU_OK) {
 		yyjson_mut_doc_free(doc);
@@ -912,7 +965,13 @@ static int rpc_get_state(rpc_state *state, const char *id, tau_err *err) {
 		rc = add_str(doc, data, "sessionId", tau_session_id(state->runtime->session), err);
 	}
 	if (rc == TAU_OK) {
-		rc = add_null(doc, data, "sessionName", err);
+		const char *session_name = tau_session_name(state->runtime->session);
+
+		if (session_name != NULL) {
+			rc = add_str(doc, data, "sessionName", session_name, err);
+		} else {
+			rc = add_null(doc, data, "sessionName", err);
+		}
 	}
 	if (rc == TAU_OK) {
 		rc = add_bool(doc, data, "autoCompactionEnabled",
@@ -1914,6 +1973,380 @@ static int rpc_cycle_model(rpc_state *state, const char *id, tau_err *err) {
 	return rc;
 }
 
+static void replace_session(rpc_state *state, tau_session *new_session) {
+	tau_rpc_runtime *runtime = state->runtime;
+	tau_session *old = runtime->session;
+
+	if (runtime->session_slot != NULL) {
+		*runtime->session_slot = new_session;
+	}
+	runtime->session = new_session;
+	if (old != NULL && old != new_session) {
+		tau_session_free(old);
+	}
+}
+
+static int update_session_dir(rpc_state *state, const tau_session *session, tau_err *err) {
+	const char *path = tau_session_path(session);
+
+	if (path == NULL || state->runtime->session_dir == NULL) {
+		return TAU_OK;
+	}
+	return tau_path_dirname(path, state->runtime->session_dir, err);
+}
+
+static int create_rpc_session(rpc_state *state, const char *parent, tau_session **out,
+							  tau_err *err) {
+	tau_rpc_runtime *runtime = state->runtime;
+	tau_session *session = NULL;
+	bool persisted = tau_session_path(runtime->session) != NULL;
+	int rc;
+
+	*out = NULL;
+	if (!persisted) {
+		rc = tau_session_new(runtime->cwd, NULL, &session, err);
+	} else {
+		char id[37];
+		tau_str path;
+
+		tau_str_init(&path);
+		if (runtime->session_dir == NULL || runtime->session_dir->data == NULL ||
+			runtime->session_dir->data[0] == '\0') {
+			tau_err_set(err, TAU_ERR_STATE, "rpc", "missing session directory");
+			return TAU_ERR_STATE;
+		}
+		rc = tau_uuid_v4_string(id, err);
+		if (rc == TAU_OK) {
+			rc = tau_session_default_path(runtime->session_dir->data, id, &path, err);
+		}
+		if (rc == TAU_OK) {
+			rc = tau_session_new_with_id(runtime->cwd, path.data, id, &session, err);
+		}
+		tau_str_free(&path);
+	}
+	if (rc == TAU_OK && parent != NULL && parent[0] != '\0') {
+		rc = tau_session_set_parent_session(session, parent, err);
+	}
+	if (rc != TAU_OK) {
+		tau_session_free(session);
+		return rc;
+	}
+	*out = session;
+	return TAU_OK;
+}
+
+static int create_branched_rpc_session(rpc_state *state, const tau_session *source,
+									   const char *leaf_id, tau_session **out, tau_err *err) {
+	tau_rpc_runtime *runtime = state->runtime;
+	const char *source_path = tau_session_path(source);
+	char id[37];
+	tau_str path;
+	int rc;
+
+	*out = NULL;
+	if (source_path == NULL) {
+		return tau_session_create_branched(source, leaf_id, runtime->cwd, NULL, out, err);
+	}
+	if (!tau_fs_exists(source_path)) {
+		tau_err_set(err, TAU_ERR_STATE, "rpc",
+					"This session has not been saved yet. Send a message before cloning or "
+					"forking it.");
+		return TAU_ERR_STATE;
+	}
+	if (runtime->session_dir == NULL || runtime->session_dir->data == NULL ||
+		runtime->session_dir->data[0] == '\0') {
+		tau_err_set(err, TAU_ERR_STATE, "rpc", "missing session directory");
+		return TAU_ERR_STATE;
+	}
+	tau_str_init(&path);
+	rc = tau_uuid_v4_string(id, err);
+	if (rc == TAU_OK) {
+		rc = tau_session_default_path(runtime->session_dir->data, id, &path, err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_session_create_branched(source, leaf_id, runtime->cwd, path.data, out, err);
+	}
+	tau_str_free(&path);
+	return rc;
+}
+
+static int send_cancelled_data(const char *id, const char *command, tau_err *err) {
+	yyjson_mut_doc *doc = response_new(id, command, true, err);
+	yyjson_mut_val *root;
+	yyjson_mut_val *data;
+	int rc;
+
+	if (doc == NULL) {
+		return err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_doc_get_root(doc);
+	data = yyjson_mut_obj(doc);
+	if (data == NULL) {
+		yyjson_mut_doc_free(doc);
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building response");
+		return TAU_ERR_NOMEM;
+	}
+	rc = add_bool(doc, data, "cancelled", false, err);
+	if (rc == TAU_OK) {
+		rc = add_val(doc, root, "data", data, err);
+	}
+	if (rc == TAU_OK) {
+		rc = send_doc(doc, err);
+	}
+	yyjson_mut_doc_free(doc);
+	return rc;
+}
+
+static int rpc_new_session(rpc_state *state, const char *id, const char *parent,
+						   tau_err *err) {
+	tau_session *new_session = NULL;
+	int rc = create_rpc_session(state, parent, &new_session, err);
+
+	if (rc != TAU_OK) {
+		return send_error(id, "new_session", error_text(err, "failed to create session"), err);
+	}
+	rc = update_session_dir(state, new_session, err);
+	if (rc != TAU_OK) {
+		tau_session_free(new_session);
+		return send_error(id, "new_session", error_text(err, "failed to update session dir"),
+						  err);
+	}
+	replace_session(state, new_session);
+	return send_cancelled_data(id, "new_session", err);
+}
+
+static int rpc_switch_session(rpc_state *state, const char *id, const char *session_path,
+							  tau_err *err) {
+	tau_session *new_session = NULL;
+	const char *new_cwd;
+	int rc;
+
+	if (state->runtime->no_session) {
+		return send_error(id, "switch_session",
+						  "Session switching is disabled by --no-session", err);
+	}
+	if (session_path == NULL || session_path[0] == '\0') {
+		return send_error(id, "switch_session", "Missing sessionPath", err);
+	}
+	rc = tau_session_open(session_path, &new_session, err);
+	if (rc != TAU_OK) {
+		return send_error(id, "switch_session", error_text(err, "failed to open session"),
+						  err);
+	}
+	new_cwd = tau_session_cwd(new_session);
+	if (new_cwd != NULL && new_cwd[0] != '\0' && state->runtime->cwd != NULL &&
+		strcmp(new_cwd, state->runtime->cwd) != 0) {
+		tau_session_free(new_session);
+		return send_error(id, "switch_session",
+						  "Cannot switch to a session with a different working directory", err);
+	}
+	rc = update_session_dir(state, new_session, err);
+	if (rc != TAU_OK) {
+		tau_session_free(new_session);
+		return send_error(id, "switch_session", error_text(err, "failed to update session dir"),
+						  err);
+	}
+	replace_session(state, new_session);
+	return send_cancelled_data(id, "switch_session", err);
+}
+
+static int rpc_get_fork_messages(rpc_state *state, const char *id, tau_err *err) {
+	yyjson_mut_doc *doc = response_new(id, "get_fork_messages", true, err);
+	yyjson_mut_val *root;
+	yyjson_mut_val *data;
+	yyjson_mut_val *messages;
+	size_t count = tau_session_entry_count(state->runtime->session);
+	size_t i;
+	int rc;
+
+	if (doc == NULL) {
+		return err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_doc_get_root(doc);
+	data = yyjson_mut_obj(doc);
+	messages = yyjson_mut_arr(doc);
+	if (data == NULL || messages == NULL) {
+		yyjson_mut_doc_free(doc);
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building fork messages");
+		return TAU_ERR_NOMEM;
+	}
+	rc = TAU_OK;
+	for (i = 0; rc == TAU_OK && i < count; i++) {
+		tau_session_entry_view view;
+		tau_str text;
+		yyjson_mut_val *item;
+
+		if (tau_session_entry_at(state->runtime->session, i, &view) != TAU_OK) {
+			continue;
+		}
+		if (view.type == NULL || strcmp(view.type, "message") != 0 || view.message == NULL ||
+			view.message->role != TAU_AI_ROLE_USER) {
+			continue;
+		}
+		tau_str_init(&text);
+		rc = message_text(view.message, &text, err);
+		if (rc == TAU_OK && text.len != 0) {
+			item = yyjson_mut_obj(doc);
+			if (item == NULL) {
+				tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building fork message");
+				rc = TAU_ERR_NOMEM;
+			} else {
+				rc = add_str(doc, item, "entryId", view.id, err);
+				if (rc == TAU_OK) {
+					rc = add_str(doc, item, "text", tau_str_cstr(&text), err);
+				}
+				if (rc == TAU_OK && !yyjson_mut_arr_append(messages, item)) {
+					tau_err_set(err, TAU_ERR_NOMEM, "rpc",
+								"out of memory building fork messages");
+					rc = TAU_ERR_NOMEM;
+				}
+			}
+		}
+		tau_str_free(&text);
+	}
+	if (rc == TAU_OK) {
+		rc = add_val(doc, data, "messages", messages, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_val(doc, root, "data", data, err);
+	}
+	if (rc == TAU_OK) {
+		rc = send_doc(doc, err);
+	}
+	yyjson_mut_doc_free(doc);
+	return rc;
+}
+
+static int rpc_fork_or_clone(rpc_state *state, const char *id, const char *entry_id,
+							 bool clone, tau_err *err) {
+	tau_session *source = state->runtime->session;
+	tau_session *new_session = NULL;
+	const char *target_leaf = NULL;
+	tau_str selected;
+	bool found = false;
+	size_t i;
+	int rc;
+
+	tau_str_init(&selected);
+	if (clone) {
+		target_leaf = tau_session_leaf_id(source);
+		if (target_leaf == NULL) {
+			return send_error(id, "clone", "Cannot clone session: no current entry selected",
+							  err);
+		}
+	} else {
+		tau_session_entry_view view;
+
+		if (entry_id == NULL || entry_id[0] == '\0') {
+			return send_error(id, "fork", "Invalid entry ID for forking", err);
+		}
+		for (i = 0; i < tau_session_entry_count(source); i++) {
+			if (tau_session_entry_at(source, i, &view) == TAU_OK && view.id != NULL &&
+				strcmp(view.id, entry_id) == 0) {
+				found = true;
+				break;
+			}
+		}
+		if (!found) {
+			return send_error(id, "fork", "Invalid entry ID for forking", err);
+		}
+		if (view.type == NULL || strcmp(view.type, "message") != 0 ||
+			view.message == NULL || view.message->role != TAU_AI_ROLE_USER) {
+			return send_error(id, "fork", "Invalid entry ID for forking", err);
+		}
+		target_leaf = view.parent_id;
+		rc = message_text(view.message, &selected, err);
+		if (rc != TAU_OK) {
+			tau_str_free(&selected);
+			return send_error(id, "fork", error_text(err, "failed to read message"), err);
+		}
+	}
+
+	if (target_leaf == NULL) {
+		const char *parent = tau_session_path(source);
+
+		rc = create_rpc_session(state, parent, &new_session, err);
+	} else {
+		rc = create_branched_rpc_session(state, source, target_leaf, &new_session, err);
+	}
+	if (rc != TAU_OK) {
+		tau_str_free(&selected);
+		return send_error(id, clone ? "clone" : "fork",
+						  error_text(err, "failed to fork session"), err);
+	}
+	rc = update_session_dir(state, new_session, err);
+	if (rc != TAU_OK) {
+		tau_session_free(new_session);
+		tau_str_free(&selected);
+		return send_error(id, clone ? "clone" : "fork",
+						  error_text(err, "failed to update session dir"), err);
+	}
+	replace_session(state, new_session);
+	if (clone) {
+		tau_str_free(&selected);
+		return send_cancelled_data(id, "clone", err);
+	}
+	{
+		yyjson_mut_doc *doc = response_new(id, "fork", true, err);
+		yyjson_mut_val *root;
+		yyjson_mut_val *data;
+		int send_rc;
+
+		if (doc == NULL) {
+			tau_str_free(&selected);
+			return err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+		}
+		root = yyjson_mut_doc_get_root(doc);
+		data = yyjson_mut_obj(doc);
+		if (data == NULL) {
+			yyjson_mut_doc_free(doc);
+			tau_str_free(&selected);
+			tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building response");
+			return TAU_ERR_NOMEM;
+		}
+		send_rc = add_str(doc, data, "text", tau_str_cstr(&selected), err);
+		if (send_rc == TAU_OK) {
+			send_rc = add_bool(doc, data, "cancelled", false, err);
+		}
+		if (send_rc == TAU_OK) {
+			send_rc = add_val(doc, root, "data", data, err);
+		}
+		if (send_rc == TAU_OK) {
+			send_rc = send_doc(doc, err);
+		}
+		yyjson_mut_doc_free(doc);
+		tau_str_free(&selected);
+		return send_rc;
+	}
+}
+
+static int rpc_set_session_name(rpc_state *state, const char *id, const char *name,
+								tau_err *err) {
+	const char *cursor;
+	int rc;
+
+	if (name == NULL) {
+		return send_error(id, "set_session_name", "Missing name", err);
+	}
+	cursor = name;
+	while (isspace((unsigned char)*cursor)) {
+		cursor++;
+	}
+	if (*cursor == '\0') {
+		return send_error(id, "set_session_name", "Session name cannot be empty", err);
+	}
+	rc = tau_session_append_session_info(state->runtime->session, name, NULL, err);
+	if (rc != TAU_OK) {
+		return send_error(id, "set_session_name",
+						  error_text(err, "failed to set session name"), err);
+	}
+	rc = send_session_info_changed(tau_session_name(state->runtime->session), err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	return send_ok(id, "set_session_name", err);
+}
+
 static int rpc_set_queue_mode(rpc_state *state, const char *id, const char *command,
 							  const char *mode, bool steering, tau_err *err) {
 	tau_agent_queue_mode parsed;
@@ -2060,10 +2493,25 @@ static int rpc_dispatch(rpc_state *state, const tau_json *json, const char *id,
 	if (strcmp(type, "clear_queue") == 0) {
 		return rpc_clear_queue(id, err);
 	}
-	if (strcmp(type, "new_session") == 0 || strcmp(type, "switch_session") == 0 ||
-		strcmp(type, "fork") == 0 || strcmp(type, "clone") == 0 ||
-		strcmp(type, "get_fork_messages") == 0 || strcmp(type, "set_session_name") == 0 ||
-		strcmp(type, "export_html") == 0 || strcmp(type, "bash") == 0) {
+	if (strcmp(type, "new_session") == 0) {
+		return rpc_new_session(state, id, tau_json_get_str(json, "parentSession"), err);
+	}
+	if (strcmp(type, "switch_session") == 0) {
+		return rpc_switch_session(state, id, tau_json_get_str(json, "sessionPath"), err);
+	}
+	if (strcmp(type, "get_fork_messages") == 0) {
+		return rpc_get_fork_messages(state, id, err);
+	}
+	if (strcmp(type, "fork") == 0) {
+		return rpc_fork_or_clone(state, id, tau_json_get_str(json, "entryId"), false, err);
+	}
+	if (strcmp(type, "clone") == 0) {
+		return rpc_fork_or_clone(state, id, NULL, true, err);
+	}
+	if (strcmp(type, "set_session_name") == 0) {
+		return rpc_set_session_name(state, id, tau_json_get_str(json, "name"), err);
+	}
+	if (strcmp(type, "export_html") == 0 || strcmp(type, "bash") == 0) {
 		return send_error(id, type, "Command is not implemented yet", err);
 	}
 	{

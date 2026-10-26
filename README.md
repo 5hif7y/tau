@@ -3,9 +3,10 @@
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
 Status: M2, M3, and M4 complete. M5 (RPC and embedded C API) is in progress:
-`--mode rpc` now provides a JSONL command/event loop for prompts, sessions,
-entries/tree inspection, stats, compaction, thinking levels, queue modes, and
-command discovery. The stable embedded C API remains pending. All seven
+`--mode rpc` now provides a JSONL command/event loop for prompts, session
+creation/switching/forking/cloning, naming, entries/tree inspection, stats,
+compaction, model and thinking-level switching, queue modes, and command
+discovery. The stable embedded C API remains pending. All seven
 built-in coding tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, and
 `bash`) are implemented, along with the JSONL v3 session core
 (branch/fork/clone, storage discovery, session CLI flags, and v1/v2 migration),
@@ -59,7 +60,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-17.md](RESUMEN-17.md), [RESUMEN-18.md](RESUMEN-18.md),
   [RESUMEN-19.md](RESUMEN-19.md), [RESUMEN-20.md](RESUMEN-20.md),
   [RESUMEN-21.md](RESUMEN-21.md), [RESUMEN-22.md](RESUMEN-22.md),
-  [RESUMEN-23.md](RESUMEN-23.md), [RESUMEN-24.md](RESUMEN-24.md)
+  [RESUMEN-23.md](RESUMEN-23.md), [RESUMEN-24.md](RESUMEN-24.md),
+  [RESUMEN-25.md](RESUMEN-25.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -136,11 +138,16 @@ tool, skill, prompt-template, and trust flags as `--mode json`. Implemented
 commands include `prompt`, `abort`, `get_state`, `get_messages`,
 `get_last_assistant_text`, `get_session_stats`, `get_entries`, `get_tree`,
 `get_commands`, `get_available_models`, `set_model`, `cycle_model`,
-thinking-level get/set/cycle, steering/follow-up modes, `clear_queue`, `compact`,
-`set_auto_compaction`, `set_auto_retry`, `abort_retry`, and `abort_bash`.
-`get_available_models` lists catalog models whose provider has credentials, plus
-the current model and `faux`; model switches validate credentials, persist a
-`model_change` entry, and carry or clamp the thinking level. The loop exits
+`new_session`, `switch_session`, `fork`, `clone`, `get_fork_messages`,
+`set_session_name`, thinking-level get/set/cycle, steering/follow-up modes,
+`clear_queue`, `compact`, `set_auto_compaction`, `set_auto_retry`, `abort_retry`,
+and `abort_bash`. `get_available_models` lists catalog models whose provider has
+credentials, plus the current model and `faux`; model switches validate
+credentials, persist a `model_change` entry, and carry or clamp the thinking
+level. Session commands create in-memory sessions when the current session is
+in-memory, persist file-backed sessions in the current session directory, and
+store display names as `session_info` entries. `switch_session` currently
+rejects sessions whose stored cwd differs from the process cwd. The loop exits
 cleanly on EOF. The prompt response is currently sent after the prompt
 completes, and steering/abort commands are not processed concurrently with a
 running prompt.
@@ -192,12 +199,12 @@ overrides the deterministic faux response in tests.
 
 58 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
 ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
-248 checks, `test_session` runs 437 checks, `test_model` runs 62 checks,
+248 checks, `test_session` runs 488 checks, `test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,
 `test_trust` runs 134 checks, and `test_usage` runs 154 checks. The
 `cli_rpc` shell test covers the RPC command loop, events, compaction, model
-switching, thinking levels, command discovery, error responses, and EOF
-shutdown.
+switching, thinking levels, session creation/switching/forking/cloning, session
+names and parent links, command discovery, error responses, and EOF shutdown.
 Tests use only local `127.0.0.1` servers and never contact external networks.

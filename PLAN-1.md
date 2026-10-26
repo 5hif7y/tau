@@ -4,11 +4,12 @@ Fecha: 2026-10-25
 Estado: M2, M3 y M4 completados. M5 (RPC y API C) en progreso: `--mode rpc`
 implementa el bucle JSONL, prompt/eventos, inspección de sesión, stats,
 compactación manual/automática, model switching (`set_model`/`cycle_model`),
-thinking levels, modos de cola y descubrimiento de comandos. La API C estable
-sigue pendiente. M4 (coding core) está cerrado
-con las siete tools (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el
-núcleo de sesiones JSONL v3 (branching/fork, descubrimiento de directorio,
-flags de sesión, migración v1/v2 y extracción de ramas), compactación
+creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels, modos
+de cola y descubrimiento de comandos. La API C estable sigue pendiente. M4
+(coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
+`find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
+descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
+ramas), compactación
 automática y manual, totales de usage/costos por sesión, project trust, skills,
 prompt templates y `--mode json`. M3 (agent core) queda cerrado con una
 divergencia consciente: los callbacks C de tools son síncronos y no se
@@ -45,6 +46,7 @@ Documentos relacionados:
 - `RESUMEN-22.md`: compactación manual y eventos JSON.
 - `RESUMEN-23.md`: primera rebanada de RPC JSONL.
 - `RESUMEN-24.md`: model switching en RPC.
+- `RESUMEN-25.md`: creación, cambio, fork/clone y nombres de sesión en RPC.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -104,10 +106,11 @@ proveedores.
   `.git`/`node_modules`), `grep` (regex POSIX/literal, contexto, filtros glob,
   límites) y `bash` (stdout/stderr combinados, timeout y truncado por cola).
 - `src/coding/session.[ch]`: sesiones JSONL v3 append-only con header,
-  `id`/`parentId`, mensajes, `model_change`, `thinking_level_change` y `usage`;
-  carga, escritura, flush, round-trip de mensajes, branching, fork, directorio
-  por defecto, nombres generados, búsqueda por cwd/ID, historial de la rama
-  activa, migración v1/v2 y extracción de ramas.
+  `id`/`parentId`, mensajes, `model_change`, `thinking_level_change`,
+  `session_info` y `usage`; carga, escritura, flush, round-trip de mensajes,
+  branching, fork (incluido en memoria), directorio por defecto, nombres
+  generados, nombres de display, `parentSession`, búsqueda por cwd/ID,
+  historial de la rama activa, migración v1/v2 y extracción de ramas.
 - `src/coding/compaction.[ch]`: estimación de tokens, umbral de compactación,
   selección del punto de corte en límites de turno de usuario, resumen con una
   llamada one-shot al proveedor, append de la entrada `compaction`, ejecución
@@ -123,8 +126,9 @@ proveedores.
   streaming y tool execution.
 - `src/cli/rpc.[ch]`: bucle RPC JSONL síncrono; comandos de prompt, abort,
   estado, mensajes, entradas/árbol, stats, comandos disponibles, modelos,
-  thinking levels, modos de cola, compactación y auto-retry; respuestas
-  `success:false` y eventos de agente.
+  creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels,
+  modos de cola, compactación y auto-retry; respuestas `success:false` y eventos
+  de agente.
 - `src/coding/settings.[ch]`: capas `$TAU_CODING_AGENT_DIR/settings.json` y
   `<cwd>/.pi/settings.json`; `defaultProvider`, `defaultModel`,
   `defaultThinkingLevel`, `defaultTools` (resueltos contra las siete tools),
@@ -189,7 +193,7 @@ proveedores.
   trust-requiring (incluidas `mcp.json`, `extensions` y `themes`), pero no
   implementa `.agents/skills` en ancestros.
 
-### Divergencias de M5 (primera rebanada)
+### Divergencias de M5
 
 - El bucle RPC es síncrono: lee un comando, lo ejecuta hasta terminar y recién
   entonces lee el siguiente. No hay procesamiento concurrente de `steer`,
@@ -197,9 +201,16 @@ proveedores.
   rechazan o son no-ops según el caso.
 - La respuesta del comando `prompt` se emite después de que el agente termina,
   precedida por los eventos. `pi` responde `started` antes de completar.
-- `new_session`, `switch_session`, `fork`, `clone`, `bash`, `export_html`,
-  `set_session_name` y `get_fork_messages` devuelven `success:false` con
-  "Command is not implemented yet".
+- `bash` y `export_html` siguen devolviendo `success:false` con "Command is not
+  implemented yet".
+- `switch_session` rechaza sesiones cuyo cwd guardado difiere del cwd del
+  proceso, porque el runtime C no rebindea tools ni system prompt a otro cwd.
+  `pi` sí permite el cambio y reconstruye el runtime.
+- `new_session`, `switch_session`, `fork` y `clone` conservan el modelo y el
+  thinking level actuales; no restauran el último `model_change` /
+  `thinking_level_change` de la rama, a diferencia de `pi`.
+- Los reemplazos de sesión no emiten `session_start`/`session_shutdown` en RPC;
+  sólo `set_session_name` emite `session_info_changed`.
 - `get_available_models` incluye el modelo actual, los modelos del catálogo cuyo
   proveedor tiene credenciales resolubles y `faux`; los costos se serializan en
   cero porque el catálogo C no almacena precios. `set_model` valida esa misma

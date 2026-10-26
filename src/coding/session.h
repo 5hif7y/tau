@@ -61,6 +61,7 @@ void tau_session_free(tau_session *session);
 const char *tau_session_id(const tau_session *session);
 const char *tau_session_path(const tau_session *session);
 const char *tau_session_cwd(const tau_session *session);
+const char *tau_session_name(const tau_session *session);
 const char *tau_session_leaf_id(const tau_session *session);
 size_t tau_session_entry_count(const tau_session *session);
 int tau_session_entry_at(const tau_session *session, size_t index,
@@ -101,6 +102,11 @@ int tau_session_append_model_change(tau_session *session, const char *provider,
 									const char *model_id, char **out_id, tau_err *err);
 int tau_session_append_thinking_level_change(tau_session *session, const char *level,
 											 char **out_id, tau_err *err);
+/* Append a session_info display name; CR/LF runs collapse to one space. */
+int tau_session_append_session_info(tau_session *session, const char *name, char **out_id,
+									tau_err *err);
+/* Set parentSession before the header is written; TAU_ERR_STATE afterwards. */
+int tau_session_set_parent_session(tau_session *session, const char *parent, tau_err *err);
 int tau_session_append_usage(tau_session *session, const char *kind, const char *provider,
 							 const char *model, const tau_ai_usage *usage, const char *note,
 							 char **out_id, tau_err *err);
@@ -118,6 +124,7 @@ void tau_session_reset_leaf(tau_session *session);
 /*
  * Fork a session into a new file: a fresh header (new id/timestamp/cwd and
  * parentSession=source path) plus copies of every entry from the source.
+ * A NULL path creates an in-memory fork.
  */
 int tau_session_fork(const tau_session *source, const char *cwd, const char *path,
 					 tau_session **out, tau_err *err);
@@ -126,6 +133,7 @@ int tau_session_fork(const tau_session *source, const char *cwd, const char *pat
  * Write a new session containing only the root-to-leaf path selected by
  * leaf_id (or the source leaf when NULL). Entries keep their IDs and parent
  * links; the header gets a new ID, timestamp, cwd, and parentSession.
+ * A NULL path creates an in-memory branch.
  */
 int tau_session_create_branched(const tau_session *source, const char *leaf_id,
 								 const char *cwd, const char *path,

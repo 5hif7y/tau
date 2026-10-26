@@ -4,8 +4,9 @@ Fecha: 2026-10-25
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2, M3 y M4 completados (2026-10-25); M5 (RPC y API C) en progreso con
 el bucle RPC JSONL, prompt/eventos, inspección de sesión, stats, compactación,
-thinking levels, modos de cola y descubrimiento de comandos. La API C estable
-sigue pendiente. M4 (coding core) está cerrado con `read`, `write`, `edit`,
+model switching, creación/cambio/fork/clone y nombres de sesión, thinking
+levels, modos de cola y descubrimiento de comandos. La API C estable sigue
+pendiente. M4 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
 v1/v2), filtrado de tools, settings por capas, contexto
@@ -591,8 +592,9 @@ abortos. La aceptación se cumple salvo el overlap real, documentado arriba.
 
 Estado: completado (2026-10-25), salvo las divergencias declaradas abajo. Las
 siete tools integradas, el núcleo de sesiones JSONL v3 (header, árbol
-append-only, mensajes, entradas de setup, branching, fork, clone,
-descubrimiento de directorio, flags de sesión, migración v1/v2, filtrado de
+append-only, mensajes, entradas de setup, `session_info`/nombres,
+branching, fork/clone (incluido en memoria), descubrimiento de directorio,
+flags de sesión, migración v1/v2, filtrado de
 tools, settings por capas, contexto `AGENTS.md`/`CLAUDE.md`, system prompt,
 compactación automática y manual, totales de usage/costos, project trust,
 skills, prompt templates y `--print` sobre el agent loop) y `--mode json` están
@@ -667,11 +669,12 @@ decisión de trust.
 
 ### M5 - RPC y API C (3-4 semanas)
 
-Estado: primera rebanada implementada (2026-10-25). `--mode rpc` lee comandos
-JSONL por stdin y escribe respuestas/eventos por stdout. Comandos soportados:
+Estado: en progreso (2026-10-26). `--mode rpc` lee comandos JSONL por stdin y
+escribe respuestas/eventos por stdout. Comandos soportados:
 `prompt`, `abort`, `get_state`, `get_messages`, `get_last_assistant_text`,
 `get_session_stats`, `get_entries`, `get_tree`, `get_commands`,
-`get_available_models`, `set_model`, `cycle_model`,
+`get_available_models`, `set_model`, `cycle_model`, `new_session`,
+`switch_session`, `fork`, `clone`, `get_fork_messages`, `set_session_name`,
 `get_available_thinking_levels`, `set_thinking_level`, `cycle_thinking_level`,
 `set_steering_mode`, `set_follow_up_mode`, `compact`, `set_auto_compaction`,
 `set_auto_retry`, `abort_retry`, `abort_bash` y `clear_queue`. También emite
@@ -687,15 +690,21 @@ Entregables:
 - API C estable (`include/tau/`) para SDK embebido. (pendiente)
 - Cliente de prueba en Python (provisto por `pi`) apuntando a `tau`. (pendiente)
 
-Divergencias de la primera rebanada:
+Divergencias de M5:
 
 - El bucle es síncrono. No procesa `steer`, `follow_up` ni `abort` mientras un
   prompt está en curso; `steer`/`follow_up` en idle devuelven error y `abort`
   es un no-op.
 - La respuesta de `prompt` se envía después de completar el agente, no antes.
-- `new_session`, `switch_session`, `fork`, `clone`, `bash`, `export_html`,
-  `set_session_name` y `get_fork_messages` devuelven "Command is not implemented
-  yet".
+- `bash` y `export_html` siguen devolviendo "Command is not implemented yet".
+- `switch_session` rechaza sesiones cuyo cwd guardado difiere del cwd del
+  proceso porque el runtime C no rebindea tools ni system prompt; `pi` sí
+  reconstruye el runtime para el nuevo cwd.
+- Los reemplazos de sesión conservan el modelo y thinking level actuales; no
+  restauran el último `model_change`/`thinking_level_change` de la rama.
+- No se emiten `session_start`/`session_shutdown` en RPC para
+  `new_session`/`switch_session`/`fork`/`clone`; `set_session_name` sí emite
+  `session_info_changed`.
 - `get_available_models` incluye el modelo actual, los modelos del catálogo con
   credenciales resolubles y `faux`, con costos en cero. `cycle_model` recorre
   ese orden estable; no hay scopes de modelos, así que `isScoped` es `false`.

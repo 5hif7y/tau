@@ -1024,11 +1024,29 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		}
 	}
 
+	if (rpc && !no_session) {
+		const char *current_path = tau_session_path(session);
+
+		if (current_path != NULL) {
+			rc = tau_path_dirname(current_path, &session_dir, &err);
+		} else if (session_dir.len == 0) {
+			rc = prepare_session_dir(cwd.data, session_dir_opt, &session_dir, &err);
+		}
+		if (rc != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			goto cleanup;
+		}
+	}
+
 	if (rpc) {
 		tau_rpc_runtime rpc_runtime;
 
 		memset(&rpc_runtime, 0, sizeof(rpc_runtime));
 		rpc_runtime.session = session;
+		rpc_runtime.session_slot = &session;
+		rpc_runtime.cwd = cwd.data;
+		rpc_runtime.session_dir = &session_dir;
+		rpc_runtime.no_session = no_session;
 		rpc_runtime.settings = &settings;
 		rpc_runtime.skills = &skills;
 		rpc_runtime.prompt_templates = &prompt_templates;
