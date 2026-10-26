@@ -7,7 +7,8 @@ Status: M2, M3, and M4 complete. M5 (RPC and embedded C API) is in progress:
 creation/switching/forking/cloning, naming, entries/tree inspection, stats,
 compaction, model and thinking-level switching, queue modes, command
 discovery, `bash` execution, and HTML session export. The stable embedded C API
-remains pending. All seven built-in coding tools (`read`, `write`, `edit`, `ls`,
+is available in `include/tau/` as an opaque `tau_client` with install/export
+support. All seven built-in coding tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep`, and `bash`) are implemented, along with the JSONL v3 session core
 (branch/fork/clone, storage discovery, session CLI flags, and v1/v2 migration),
 automatic and manual context compaction, session usage/cost totals, project
@@ -42,20 +43,19 @@ layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
 composition, automatic and manual context compaction, session usage/cost
 aggregation, project trust gating, skill discovery and expansion,
 prompt-template discovery and expansion, and `--mode json`. RPC now covers the
-initial command surface, including `bash` and `export_html`; see
-[RESUMEN-27.md](RESUMEN-27.md) and [RESUMEN-28.md](RESUMEN-28.md). The stable
-embedded C API, RPC concurrency/backpressure, and macOS verification remain
-pending.
+initial command surface, including `bash` and `export_html`; the embedded C API
+is available in `include/tau/`. See [RESUMEN-27.md](RESUMEN-27.md),
+[RESUMEN-28.md](RESUMEN-28.md), and [RESUMEN-29.md](RESUMEN-29.md). RPC
+concurrency/backpressure and macOS verification remain pending.
 
 Remaining M5 work, in proposed order:
 
-1. Stable embedded C API in `include/tau/`.
-2. RPC concurrency, explicit stdin/stdout backpressure, and signal shutdown.
-3. The Python RPC test client from `pi`.
-4. macOS compilation and test-suite verification.
-5. Optional parity: record `bashExecution` in sessions, stream
+1. RPC concurrency, explicit stdin/stdout backpressure, and signal shutdown.
+2. The Python RPC test client from `pi`.
+3. macOS compilation and test-suite verification.
+4. Optional parity: record `bashExecution` in sessions, stream
    `bash_execution_update`, and implement real `abort_bash`.
-6. Optional parity: full HTML export template, themes, Markdown, and tool
+5. Optional parity: full HTML export template, themes, Markdown, and tool
    renderers.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
@@ -76,7 +76,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-21.md](RESUMEN-21.md), [RESUMEN-22.md](RESUMEN-22.md),
   [RESUMEN-23.md](RESUMEN-23.md), [RESUMEN-24.md](RESUMEN-24.md),
   [RESUMEN-25.md](RESUMEN-25.md), [RESUMEN-26.md](RESUMEN-26.md),
-  [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md)
+  [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
+  [RESUMEN-29.md](RESUMEN-29.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -96,6 +97,12 @@ Sanitizers:
 cmake -S . -B build-san -DTAU_SANITIZE=ON -DCMAKE_C_COMPILER=clang
 cmake --build build-san -j
 ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
+```
+
+Install the library, headers, and CMake package:
+
+```sh
+cmake --install build --prefix "$HOME/.local"
 ```
 
 Requirements:
@@ -182,6 +189,53 @@ agent directory. API-key precedence is explicit `--api-key`, then
 `~/.pi/agent/auth.json`, then the provider environment variable. `--faux-text`
 overrides the deterministic faux response in tests.
 
+## Embedded C API
+
+The installed package exposes `<tau/tau.h>` and the `tau::tau_core` CMake target.
+`tau_client` owns the agent, session, built-in tools, and provider state. Config
+strings are copied, `tau_error` is caller-owned, and event JSON strings are
+borrowed for the duration of the callback.
+
+```c
+#include <tau/tau.h>
+
+#include <stdio.h>
+
+static void on_event(const tau_client_event *event, void *ctx) {
+	(void)ctx;
+	printf("%s %s\n", event->type, event->json);
+}
+
+int main(void) {
+	tau_client_config config = {0};
+	tau_client *client;
+	tau_error error;
+
+	config.model = "anthropic/claude-sonnet-4-5";
+	config.session_path = "/tmp/tau-session.jsonl";
+	config.on_event = on_event;
+	client = tau_client_new(&config, &error);
+	if (client == NULL) {
+		fprintf(stderr, "%s\n", error.message);
+		return 1;
+	}
+	if (tau_client_prompt(client, "hello", &error) == TAU_STATUS_OK) {
+		puts(tau_client_last_text(client));
+	} else {
+		fprintf(stderr, "%s\n", error.message);
+	}
+	tau_client_free(client);
+	return 0;
+}
+```
+
+A consumer build uses `find_package(tau CONFIG REQUIRED)` and links
+`tau::tau_core`. Use `faux/faux` plus `faux_text` for offline tests. The API
+runs one prompt at a time, returns the final assistant text, and streams
+pi-compatible events as JSON. Steering/follow-up, typed message access, and
+custom providers are not part of this first slice. An existing session must
+have the same cwd as the client.
+
 ## Layout
 
 - `src/core/` — errors, strings, buffers, vectors, maps, arenas, JSON, UTF-8,
@@ -213,10 +267,15 @@ overrides the deterministic faux response in tests.
   agent-event JSON serialization.
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries/execution, and random bytes.
+- `include/tau/` — stable public API: opaque `tau_client`, `tau_status`,
+  caller-owned `tau_error`, config, event callback, and version macros.
+- `src/api/` — embedded client facade over the agent, session, tools, auth, and
+  providers; persists `message_end` messages and serializes events.
 - `src/cli/` — CLI entry point, `tau models list`, `tau --print`,
   `tau --mode json`, `tau --mode rpc`, and `tau --compact` with session
   selection, tool filtering, project-trust overrides, and skill/prompt
   template flags. The RPC loop lives in `rpc.c`.
+- `cmake/` — installed `tauConfig.cmake` package with `find_dependency(CURL)`.
 - `test/` — CTest suites, shared assertions, the local HTTP test server, and
   ported SSE fixtures with provenance.
 - `third_party/` — pinned `yyjson` and `utf8proc`.
@@ -224,14 +283,17 @@ overrides the deterministic faux response in tests.
 
 ## Current verification
 
-60 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
+61 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
 ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
 248 checks, `test_session` runs 488 checks, `test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,
 `test_trust` runs 134 checks, `test_usage` runs 154 checks,
-`test_bash_exec` runs 44 checks, and `test_export_html` runs 43 checks. The
+`test_bash_exec` runs 44 checks, `test_export_html` runs 43 checks, and
+`test_embedded` runs 32 checks against the public headers only. A staged
+install was consumed by an external `find_package(tau)` project and ran a faux
+prompt successfully. The
 `cli_rpc` shell test covers the RPC command loop, events, compaction, model
 switching, thinking levels, session creation/switching/forking/cloning, session
 names and parent links, command discovery, `bash`, `export_html`, error

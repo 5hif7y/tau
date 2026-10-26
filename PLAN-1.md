@@ -6,9 +6,11 @@ implementa el bucle JSONL, prompt/eventos, inspección de sesión, stats,
 compactación manual/automática, model switching (`set_model`/`cycle_model`),
 creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels, modos
 de cola, descubrimiento de comandos, `bash` y `export_html`. La API C estable
-sigue pendiente. La superficie inicial de comandos RPC está cubierta; quedan
+está disponible en `include/tau/` con `tau_client`, instalación/export y un test
+de consumidor. La superficie inicial de comandos RPC está cubierta; quedan
 concurrencia/backpressure, el cliente Python de `pi`, macOS y paridad opcional
-de `bashExecution`/HTML. Ver `RESUMEN-27.md` y `RESUMEN-28.md`. M4
+de `bashExecution`/HTML. Ver `RESUMEN-27.md`, `RESUMEN-28.md` y
+`RESUMEN-29.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -54,6 +56,8 @@ Documentos relacionados:
   pausa.
 - `RESUMEN-27.md`: RPC `bash` (sanitización, truncado y archivo completo).
 - `RESUMEN-28.md`: RPC `export_html` (transcript estático de la rama activa).
+- `RESUMEN-29.md`: API C embebida (`tau_client`), instalación/export y
+  consumidor de prueba.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -137,6 +141,11 @@ proveedores.
   con comillas y sustitución `$1`/`$@`/`$ARGUMENTS`/defaults/slices.
 - `src/coding/events.[ch]`: serialización JSON de eventos de agente, mensajes,
   streaming y tool execution.
+- `include/tau/` y `src/api/client.[ch]`: API C estable con `tau_client` opaco,
+  `tau_status`/`tau_error`, configuración de modelo/auth/cwd/system prompt/
+  sesión/tools, callback de eventos JSON, prompt síncrono, abort, último texto
+  y acceso a la sesión. Crea el agente, las siete tools y el provider (faux o
+  wire) internamente; persiste cada `message_end` en la sesión.
 - `src/cli/rpc.[ch]`: bucle RPC JSONL síncrono; comandos de prompt, abort,
   estado, mensajes, entradas/árbol, stats, comandos disponibles, modelos,
   creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels,
@@ -161,8 +170,9 @@ proveedores.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 60 tests CTest (41 unitarios + 19 CLI), verdes en Debug/Release GCC,
-  Debug Clang y ASan/UBSan+LSan.
+- 61 tests CTest (42 unitarios + 19 CLI), verdes en Debug/Release GCC,
+  Debug Clang y ASan/UBSan+LSan. `test_embedded` compila solo con headers
+  públicos y cubre 32 checks.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
 ### Divergencia aceptada de M3
@@ -242,26 +252,28 @@ proveedores.
   automáticos a nivel de loop en esta rebanada.
 - `get_state` siempre reporta `isStreaming:false`, `isCompacting:false` y
   `pendingMessageCount:0`, coherente con el bucle síncrono.
-- La API C embebida (`include/tau/`) todavía no existe; `rpc.h` es una interfaz
-  interna de la CLI, no un ABI público.
+- La API C embebida (`include/tau/`) expone un `tau_client` opaco con prompt
+  síncrono, eventos JSON y sesión opcional. No expone steering/follow-up,
+  acceso tipado a mensajes, streaming incremental propio ni providers
+  personalizados; solo se permite un prompt a la vez. Una sesión existente debe
+  tener el mismo cwd que el cliente.
+- `rpc.h` sigue siendo una interfaz interna de la CLI, no un ABI público.
 
 ### Pendientes (M5+)
 
 Orden propuesto para retomar:
 
-1. API C estable (`include/tau/`): headers públicos, tipos opacos, ownership
-   documentado, instalación/export y un test de consumidor embebido.
-2. Concurrencia y backpressure RPC: procesar `steer`, `follow_up`, `abort` y
+1. Concurrencia y backpressure RPC: procesar `steer`, `follow_up`, `abort` y
    `abort_bash` durante un prompt; responder `prompt` al inicio; backpressure
    explícito de stdin/stdout y cierre ordenado por señales.
-3. Cliente de prueba en Python (el provisto por `pi`) apuntando a `tau`.
-4. Verificación de compilación y suite en macOS con Clang.
-5. Paridad opcional de `bash`: registrar `bashExecution` en la sesión y el
+2. Cliente de prueba en Python (el provisto por `pi`) apuntando a `tau`.
+3. Verificación de compilación y suite en macOS con Clang.
+4. Paridad opcional de `bash`: registrar `bashExecution` en la sesión y el
    contexto, emitir `bash_execution_update`, implementar abort real y usar un
    buffer rodante durante la ejecución.
-6. Paridad opcional de HTML: template/JS, temas, Markdown, metadatos de
+5. Paridad opcional de HTML: template/JS, temas, Markdown, metadatos de
    system prompt/tools y renderers personalizados.
-7. TUI (M6), diferida hasta cerrar M5 y validar paridad non-interactive.
+6. TUI (M6), diferida hasta cerrar M5 y validar paridad non-interactive.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
 
@@ -496,14 +508,16 @@ RPC y API C.
 ### M5 - RPC y API C
 
 Estado: en progreso. El bucle JSONL y la superficie inicial de comandos están
-implementados, incluidos `bash` y `export_html`. Faltan la API C estable, la
+implementados, incluidos `bash` y `export_html`. La API C estable está disponible
+en `include/tau/` y se instala/exporta con `find_package(tau)`. Faltan la
 concurrencia real, el backpressure explícito y el cliente de prueba de `pi`.
-Ver `RESUMEN-27.md` y `RESUMEN-28.md` para el estado y los pendientes ordenados.
+Ver `RESUMEN-27.md`, `RESUMEN-28.md` y `RESUMEN-29.md` para el estado y los
+pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
 - Backpressure stdin/stdout. (pendiente)
-- API C estable en `include/tau/`. (pendiente)
+- API C estable en `include/tau/`. (hecha)
 - Cliente de prueba de `pi` apuntando a `tau`. (pendiente)
 
 ## 5. Decisiones y supuestos
@@ -589,7 +603,8 @@ Ver `RESUMEN-27.md` y `RESUMEN-28.md` para el estado y los pendientes ordenados.
 44. [x] Implementar RPC `bash` y decidir el tratamiento de `bashExecution`
     (implementado sin registro; ver `RESUMEN-27.md`).
 45. [x] Implementar RPC `export_html` (transcript estático; ver `RESUMEN-28.md`).
-46. [ ] Extraer la API C estable en `include/tau/` y un consumidor de prueba.
+46. [x] Extraer la API C estable en `include/tau/` y un consumidor de prueba
+    (ver `RESUMEN-29.md`).
 47. [ ] Añadir concurrencia real, backpressure y cierre ordenado por señales.
 48. [ ] Correr el cliente de prueba de `pi` y verificar macOS.
 49. [ ] Paridad opcional de `bashExecution`/`bash_execution_update`/abort.

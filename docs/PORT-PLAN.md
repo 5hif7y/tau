@@ -6,8 +6,9 @@ Estado: M2, M3 y M4 completados (2026-10-25); M5 (RPC y API C) en progreso con
 el bucle RPC JSONL, prompt/eventos, inspección de sesión, stats, compactación,
 model switching, creación/cambio/fork/clone y nombres de sesión, thinking
 levels, modos de cola, descubrimiento de comandos, `bash` y `export_html`. La
-superficie inicial de comandos RPC está cubierta; la API C estable, la
-concurrencia/backpressure y la verificación macOS siguen pendientes. M4
+superficie inicial de comandos RPC está cubierta y la API C estable está
+disponible en `include/tau/` con instalación/export; la concurrencia/backpressure
+y la verificación macOS siguen pendientes. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
@@ -162,7 +163,7 @@ tau/
   Makefile                  # wrapper opcional
   cmake/
   docs/PORT-PLAN.md
-  include/tau/              # API pública (opcional en M5)
+  include/tau/              # API pública estable (tau_client)
   src/
     core/
       err.c err.h
@@ -686,11 +687,10 @@ escribe respuestas/eventos por stdout. Comandos soportados:
 resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
 
-Estado actual (2026-10-26): `HEAD` es
-`a8068f3 feat: add RPC HTML export`; los 60 tests CTest pasan en Debug GCC,
-Release GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan. La superficie inicial
-de comandos RPC está cubierta. Ver `RESUMEN-27.md` (bash) y `RESUMEN-28.md`
-(export HTML).
+Estado actual (2026-10-26): los 61 tests CTest pasan en Debug GCC, Release GCC,
+Debug Clang y GCC/Clang con ASan/UBSan+LSan. La superficie inicial de comandos
+RPC está cubierta y la API C está instalada/exportada. Ver `RESUMEN-27.md`
+(bash), `RESUMEN-28.md` (export HTML) y `RESUMEN-29.md` (API C embebida).
 
 Entregables:
 
@@ -698,9 +698,25 @@ Entregables:
   `bash` y `export_html` hechos, `extension_ui_*` pendiente)
 - Comandos RPC `bash` y `export_html`. (hechos)
 - Backpressure real en stdin/stdout. (pendiente; se usa `fwrite` bloqueante)
-- API C estable (`include/tau/`) para SDK embebido. (pendiente)
+- API C estable (`include/tau/`) para SDK embebido. (hecha)
 - Cliente de prueba en Python (provisto por `pi`) apuntando a `tau`. (pendiente)
 - Verificación de compilación y suite en macOS. (pendiente)
+
+API C embebida:
+
+- `include/tau/client.h` y `include/tau/tau.h`: `tau_client` opaco,
+  `tau_status`, `tau_error` propiedad del caller, `tau_client_config`,
+  `tau_client_event` y callback de eventos JSON.
+- `src/api/client.c`: resuelve modelo/auth/base URL, crea el provider (faux o
+  wire), las siete tools, el system prompt y la sesión; carga el historial de la
+  rama activa, ejecuta un prompt síncrono, persiste cada `message_end`, expone
+  el último texto y permite abort.
+- CMake instala `libtau_core.a`, `libtau_yyjson.a`, `libtau_utf8proc.a`,
+  `include/tau/` y `tauConfig.cmake`/`tauTargets.cmake`; un consumidor externo
+  con `find_package(tau)` compila y ejecuta un prompt faux.
+- `test_embedded` usa solo headers públicos y cubre 32 checks: sesión en
+  memoria, sesión en archivo, reapertura, eventos JSON, texto final, conteo de
+  mensajes, ids/rutas y errores de configuración.
 
 Divergencias de M5:
 
@@ -733,16 +749,29 @@ Divergencias de M5:
 - `set_auto_retry` sólo guarda el flag; el loop no configura retries.
 - `get_state` reporta `isStreaming:false`, `isCompacting:false` y
   `pendingMessageCount:0` por el diseño síncrono.
+- La API C ejecuta un prompt a la vez y sólo devuelve el texto final del
+  assistant; no expone steering/follow-up, acceso tipado a mensajes ni
+  providers personalizados. Los eventos se entregan como JSON con los nombres
+  de `pi`.
+- `tau_client_new` exige `model`; no hay modelo por defecto. Una sesión
+  existente debe tener el mismo cwd que el cliente.
+- La API C no carga settings, trust, `AGENTS.md`/`CLAUDE.md`, skills ni prompt
+  templates; el consumidor puede pasar `system_prompt`, `tools` y `cwd`. No
+  persiste entradas `model_change`/`thinking_level_change`, aunque sí los
+  mensajes y su usage.
+- `tau_client_prompt` trata `stop_reason` `error`, `aborted` y `pending` como
+  fallo; `length` se considera una respuesta válida truncada.
 
 Pendientes ordenados para retomar:
 
-1. API C estable en `include/tau/` con un consumidor de prueba.
-2. Concurrencia real de steering/abort, backpressure y cierre por señales.
-3. Cliente de prueba de `pi` en Python.
-4. Verificación en macOS.
-5. Paridad opcional de `bash`: registrar `bashExecution`, emitir
+1. Concurrencia real de steering/abort, backpressure y cierre por señales.
+2. Cliente de prueba de `pi` en Python.
+3. Verificación en macOS.
+4. Paridad opcional de `bash`: registrar `bashExecution`, emitir
    `bash_execution_update`, abort real y buffer rodante.
-6. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
+5. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
+6. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
+   personalizados y carga opcional de recursos de proyecto.
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
 equivalente; cierre ordenado por EOF y señales. (aún no cumplida en su
