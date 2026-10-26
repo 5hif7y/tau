@@ -8,8 +8,9 @@ model switching, creación/cambio/fork/clone y nombres de sesión, thinking
 levels, modos de cola, descubrimiento de comandos, `bash` y `export_html`. La
 superficie inicial de comandos RPC está cubierta, la API C estable está
 disponible en `include/tau/` con instalación/export, la respuesta de `prompt` se
-emite en preflight y el cierre por señales está implementado; la
-concurrencia/backpressure y la verificación macOS siguen pendientes. M4
+emite en preflight, el cierre por señales está implementado y hay un cliente RPC
+externo en Python; la concurrencia/backpressure y la verificación macOS siguen
+pendientes. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
@@ -392,6 +393,7 @@ Política: mínimo de dependencias de sistema; lo demás vendorizado y fijado.
 | Diff | Myers propio (port de `edit-diff.ts`) | Propio |
 | Threads/red/terminal | POSIX | Sistema |
 | Tests | `test.h` propio + CTest | Propio |
+| Cliente RPC externo (opcional) | Python 3 | Sistema (sólo test) |
 
 No se usa `libuv`, `glib`, `json-c` ni C++ en runtime. `libcurl` es la única
 dependencia dinámica obligatoria.
@@ -688,12 +690,14 @@ escribe respuestas/eventos por stdout. Comandos soportados:
 resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
 
-Estado actual (2026-10-26): los 62 tests CTest pasan en Debug GCC, Release GCC,
-Debug Clang y GCC/Clang con ASan/UBSan+LSan. La superficie inicial de comandos
-RPC está cubierta, la respuesta de `prompt` se emite en preflight y el cierre
-por señales está implementado; la API C está instalada/exportada. Ver
-`RESUMEN-27.md` (bash), `RESUMEN-28.md` (export HTML), `RESUMEN-29.md` (API C
-embebida) y `RESUMEN-30.md` (prompt preflight y señales).
+Estado actual (2026-10-26): los 62 tests CTest base pasan en Debug GCC, Release
+GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agrega
+`cli_rpc_python` como test 63. La superficie inicial de comandos RPC está
+cubierta, la respuesta de `prompt` se emite en preflight, el cierre por señales
+está implementado y la API C está instalada/exportada. Ver `RESUMEN-27.md`
+(bash), `RESUMEN-28.md` (export HTML), `RESUMEN-29.md` (API C embebida),
+`RESUMEN-30.md` (prompt preflight y señales) y `RESUMEN-31.md` (cliente RPC
+externo en Python).
 
 Entregables:
 
@@ -705,8 +709,10 @@ Entregables:
 - Cierre ordenado por SIGINT/SIGTERM/SIGHUP y respuesta de `prompt` en
   preflight. (hecho)
 - API C estable (`include/tau/`) para SDK embebido. (hecha)
-- Cliente RPC externo de interoperabilidad. (pendiente; no hay cliente Python en
-  la revisión fijada de `pi`)
+- Cliente RPC externo de interoperabilidad. (hecho: `test/rpc_client.py` y test
+  opcional `cli_rpc_python` cuando hay Python 3)
+- Python 3 es una dependencia opcional sólo de test; no se enlaza con `tau` ni
+  se instala con la biblioteca.
 - Verificación de compilación y suite en macOS. (pendiente)
 
 API C embebida:
@@ -778,18 +784,17 @@ Pendientes ordenados para retomar:
 
 1. Concurrencia real de steering/abort y backpressure RPC; el cierre por señales
    ya está implementado.
-2. Cliente RPC externo de interoperabilidad; no hay cliente Python en la
-   revisión fijada de `pi`.
-3. Verificación en macOS.
-4. Paridad opcional de `bash`: registrar `bashExecution`, emitir
+2. Verificación en macOS.
+3. Paridad opcional de `bash`: registrar `bashExecution`, emitir
    `bash_execution_update`, abort real y buffer rodante.
-5. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
-6. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
+4. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
+5. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
    personalizados y carga opcional de recursos de proyecto.
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
-equivalente; cierre ordenado por EOF y señales (hecho). El cliente y la suite
-equivalente siguen pendientes.
+equivalente; cierre ordenado por EOF y señales (hecho). El cliente Python propio
+funciona como prueba de interoperabilidad, pero el cliente TypeScript de `pi` y
+la suite equivalente siguen pendientes.
 
 ### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
 

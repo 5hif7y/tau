@@ -45,21 +45,21 @@ aggregation, project trust gating, skill discovery and expansion,
 prompt-template discovery and expansion, and `--mode json`. RPC now covers the
 initial command surface, including `bash` and `export_html`; prompt responses
 use pi's preflight timing and `SIGINT`/`SIGTERM`/`SIGHUP` shut the loop down
-cleanly. The embedded C API is available in `include/tau/`. See
+cleanly. The embedded C API is available in `include/tau/`. An optional external
+Python RPC client exercises the protocol end-to-end. See
 [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
-[RESUMEN-29.md](RESUMEN-29.md), and [RESUMEN-30.md](RESUMEN-30.md). RPC
-concurrency/backpressure and macOS verification remain pending.
+[RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md), and
+[RESUMEN-31.md](RESUMEN-31.md). RPC concurrency/backpressure and macOS
+verification remain pending.
 
 Remaining M5 work, in proposed order:
 
 1. RPC concurrency and an explicit stdin/stdout backpressure policy
    (`steer`/`follow_up`/`abort` during a prompt); signal shutdown is done.
-2. An external RPC interoperability test; the pinned `pi` revision has no
-   Python client.
-3. macOS compilation and test-suite verification.
-4. Optional parity: record `bashExecution` in sessions, stream
+2. macOS compilation and test-suite verification.
+3. Optional parity: record `bashExecution` in sessions, stream
    `bash_execution_update`, and implement real `abort_bash`.
-5. Optional parity: full HTML export template, themes, Markdown, and tool
+4. Optional parity: full HTML export template, themes, Markdown, and tool
    renderers.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
@@ -81,7 +81,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-23.md](RESUMEN-23.md), [RESUMEN-24.md](RESUMEN-24.md),
   [RESUMEN-25.md](RESUMEN-25.md), [RESUMEN-26.md](RESUMEN-26.md),
   [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
-  [RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md)
+  [RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
+  [RESUMEN-31.md](RESUMEN-31.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -115,6 +116,8 @@ Requirements:
 - `libcurl` development headers (M1+). On Debian/Ubuntu:
   `libcurl4-openssl-dev`. On macOS, use the Homebrew `curl` formula if the
   system SDK headers are unavailable.
+- Python 3 is optional; when found, CMake registers the `cli_rpc_python`
+  external-client test.
 
 ## Usage
 
@@ -280,15 +283,16 @@ have the same cwd as the client.
   selection, tool filtering, project-trust overrides, and skill/prompt
   template flags. The RPC loop lives in `rpc.c`.
 - `cmake/` — installed `tauConfig.cmake` package with `find_dependency(CURL)`.
-- `test/` — CTest suites, shared assertions, the local HTTP test server, and
-  ported SSE fixtures with provenance.
+- `test/` — CTest suites, shared assertions, the local HTTP test server, ported
+  SSE fixtures with provenance, and the optional Python RPC client.
 - `third_party/` — pinned `yyjson` and `utf8proc`.
 - `docs/` — port plan.
 
 ## Current verification
 
 62 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
-ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
+ASan/UBSan+LSan. When Python 3 is available, CMake adds `cli_rpc_python` as a
+63rd test. `test_agent` runs 389 checks, `test_coding_tools` runs
 248 checks, `test_session` runs 488 checks, `test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
@@ -302,5 +306,7 @@ shell test covers the RPC command loop, events, prompt preflight ordering,
 compaction, model switching, thinking levels, session
 creation/switching/forking/cloning, session names and parent links, command
 discovery, `bash`, `export_html`, error responses, EOF shutdown, and clean
-SIGTERM shutdown. Tests use only local `127.0.0.1` servers and never contact
-external networks.
+SIGTERM shutdown. `test/rpc_client.py` spawns `tau --mode rpc` with the faux
+provider and checks `get_state`, prompt response ordering, messages, last text,
+`bash`, and clean EOF exit through a separate Python process. Tests use only
+local `127.0.0.1` servers and never contact external networks.

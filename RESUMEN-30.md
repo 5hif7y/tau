@@ -56,7 +56,8 @@ concurrencia real sigue pendiente.
 - El backpressure es bloqueante (`fwrite` + `fflush`); no hay cola no bloqueante
   ni política explícita de límites para stdin/stdout.
 - No se encontró un cliente RPC en Python en la revisión fijada de `pi`; el
-  cliente de interoperabilidad externo queda como pendiente separado.
+  cliente de interoperabilidad externo queda como pendiente separado. Se agregó
+  un cliente Python propio en `RESUMEN-31.md`.
 
 ## Próximos pasos
 

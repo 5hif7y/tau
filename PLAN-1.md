@@ -7,11 +7,11 @@ compactación manual/automática, model switching (`set_model`/`cycle_model`),
 creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels, modos
 de cola, descubrimiento de comandos, `bash` y `export_html`. La API C estable
 está disponible en `include/tau/` con `tau_client`, instalación/export y un test
-de consumidor. La respuesta de `prompt` se emite en preflight y el cierre por
-señales está implementado; quedan concurrencia real/backpressure, un cliente RPC
-externo (no hay cliente Python en la revisión fijada de `pi`), macOS y paridad
-opcional de `bashExecution`/HTML. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
-`RESUMEN-29.md` y `RESUMEN-30.md`. M4
+de consumidor. La respuesta de `prompt` se emite en preflight, el cierre por
+señales está implementado y hay un cliente RPC externo en Python; quedan
+concurrencia real/backpressure, macOS y paridad opcional de
+`bashExecution`/HTML. Ver `RESUMEN-27.md`, `RESUMEN-28.md`, `RESUMEN-29.md`,
+`RESUMEN-30.md` y `RESUMEN-31.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -60,6 +60,7 @@ Documentos relacionados:
 - `RESUMEN-29.md`: API C embebida (`tau_client`), instalación/export y
   consumidor de prueba.
 - `RESUMEN-30.md`: RPC prompt preflight, `agent_settled` y cierre por señales.
+- `RESUMEN-31.md`: cliente RPC externo en Python y test opcional.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -173,11 +174,12 @@ proveedores.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 62 tests CTest (43 unitarios + 19 CLI), verdes en Debug/Release GCC,
-  Debug Clang y ASan/UBSan+LSan. `test_embedded` compila solo con headers
-  públicos y cubre 32 checks. `test_signal` cubre instalación/restauración de
-  handlers y `cli_rpc` verifica el orden del prompt en preflight y el cierre por
-  SIGTERM.
+- 62 tests CTest base (43 unitarios + 19 CLI), verdes en Debug/Release GCC,
+  Debug Clang y ASan/UBSan+LSan; con Python 3 se agrega `cli_rpc_python` como
+  test 63. `test_embedded` compila solo con headers públicos y cubre 32 checks.
+  `test_signal` cubre instalación/restauración de handlers y `cli_rpc` verifica
+  el orden del prompt en preflight y el cierre por SIGTERM. `rpc_client.py` es
+  un cliente externo que habla el protocolo JSONL de punta a punta.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
 ### Divergencia aceptada de M3
@@ -277,15 +279,13 @@ Orden propuesto para retomar:
 1. Concurrencia y backpressure RPC: procesar `steer`, `follow_up`, `abort` y
    `abort_bash` durante un prompt; backpressure explícito de stdin/stdout. El
    cierre ordenado por señales ya está implementado.
-2. Cliente RPC externo de interoperabilidad; no hay cliente Python en la
-   revisión fijada de `pi`.
-3. Verificación de compilación y suite en macOS con Clang.
-4. Paridad opcional de `bash`: registrar `bashExecution` en la sesión y el
+2. Verificación de compilación y suite en macOS con Clang.
+3. Paridad opcional de `bash`: registrar `bashExecution` en la sesión y el
    contexto, emitir `bash_execution_update`, implementar abort real y usar un
    buffer rodante durante la ejecución.
-5. Paridad opcional de HTML: template/JS, temas, Markdown, metadatos de
+4. Paridad opcional de HTML: template/JS, temas, Markdown, metadatos de
    system prompt/tools y renderers personalizados.
-6. TUI (M6), diferida hasta cerrar M5 y validar paridad non-interactive.
+5. TUI (M6), diferida hasta cerrar M5 y validar paridad non-interactive.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
 
@@ -521,11 +521,11 @@ RPC y API C.
 
 Estado: en progreso. El bucle JSONL y la superficie inicial de comandos están
 implementados, incluidos `bash`, `export_html`, la respuesta de `prompt` en
-preflight y el cierre por señales. La API C estable está disponible en
-`include/tau/` y se instala/exporta con `find_package(tau)`. Faltan la
-concurrencia real, el backpressure explícito y un cliente RPC externo.
-Ver `RESUMEN-27.md`, `RESUMEN-28.md`, `RESUMEN-29.md` y `RESUMEN-30.md` para el
-estado y los pendientes ordenados.
+preflight, el cierre por señales y un cliente RPC externo en Python. La API C
+estable está disponible en `include/tau/` y se instala/exporta con
+`find_package(tau)`. Faltan la concurrencia real y el backpressure explícito.
+Ver `RESUMEN-27.md`, `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md` y
+`RESUMEN-31.md` para el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
@@ -621,7 +621,9 @@ estado y los pendientes ordenados.
 47. [x] Emitir la respuesta de `prompt` en preflight y cerrar el bucle RPC
     ordenadamente ante SIGINT/SIGTERM/SIGHUP (ver `RESUMEN-30.md`).
 48. [ ] Añadir concurrencia real y backpressure RPC.
-49. [ ] Correr un cliente RPC externo y verificar macOS.
-50. [ ] Paridad opcional de `bashExecution`/`bash_execution_update`/abort.
-51. [ ] Paridad opcional de HTML (template, temas, Markdown, renderers).
-52. [ ] Retomar M6 (TUI) después de cerrar M5.
+49. [x] Añadir un cliente RPC externo (`test/rpc_client.py`) y registrarlo como
+    test opcional `cli_rpc_python` (ver `RESUMEN-31.md`).
+50. [ ] Verificar macOS.
+51. [ ] Paridad opcional de `bashExecution`/`bash_execution_update`/abort.
+52. [ ] Paridad opcional de HTML (template, temas, Markdown, renderers).
+53. [ ] Retomar M6 (TUI) después de cerrar M5.
