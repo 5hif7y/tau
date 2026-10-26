@@ -7,10 +7,11 @@ compactación manual/automática, model switching (`set_model`/`cycle_model`),
 creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels, modos
 de cola, descubrimiento de comandos, `bash` y `export_html`. La API C estable
 está disponible en `include/tau/` con `tau_client`, instalación/export y un test
-de consumidor. La superficie inicial de comandos RPC está cubierta; quedan
-concurrencia/backpressure, el cliente Python de `pi`, macOS y paridad opcional
-de `bashExecution`/HTML. Ver `RESUMEN-27.md`, `RESUMEN-28.md` y
-`RESUMEN-29.md`. M4
+de consumidor. La respuesta de `prompt` se emite en preflight y el cierre por
+señales está implementado; quedan concurrencia real/backpressure, un cliente RPC
+externo (no hay cliente Python en la revisión fijada de `pi`), macOS y paridad
+opcional de `bashExecution`/HTML. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
+`RESUMEN-29.md` y `RESUMEN-30.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -58,6 +59,7 @@ Documentos relacionados:
 - `RESUMEN-28.md`: RPC `export_html` (transcript estático de la rama activa).
 - `RESUMEN-29.md`: API C embebida (`tau_client`), instalación/export y
   consumidor de prueba.
+- `RESUMEN-30.md`: RPC prompt preflight, `agent_settled` y cierre por señales.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -81,7 +83,7 @@ proveedores.
 - CMake con C99 estricto (`-Wall -Wextra -Wpedantic -Werror`).
 - `src/core/`: `err`, `str`, `buf`, `vec`, `map`, `arena`, `log`, `json`,
   `utf8`, `sched`, `stream`, `http`, `sse`, `base64`, `sha256`, `uuid`.
-- `src/platform/posix/`: time, fs, path, proc, random.
+- `src/platform/posix/`: time, fs, path, proc, random, signal.
 - `src/ai/`: `types`, `model` (parser `provider/id[:thinking]` + catálogo),
   `auth` (clave explícita, `~/.pi/agent/auth.json` y env), `faux` (proveedor
   determinista), `provider` (vtable/registro por API), `anthropic` (streaming
@@ -150,7 +152,8 @@ proveedores.
   estado, mensajes, entradas/árbol, stats, comandos disponibles, modelos,
   creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels,
   modos de cola, compactación, auto-retry, `bash` y `export_html`; respuestas
-  `success:false` y eventos de agente.
+  `success:false`, respuesta de `prompt` en preflight, `agent_settled` y cierre
+  por SIGINT/SIGTERM/SIGHUP.
 - `src/coding/settings.[ch]`: capas `$TAU_CODING_AGENT_DIR/settings.json` y
   `<cwd>/.pi/settings.json`; `defaultProvider`, `defaultModel`,
   `defaultThinkingLevel`, `defaultTools` (resueltos contra las siete tools),
@@ -170,9 +173,11 @@ proveedores.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 61 tests CTest (42 unitarios + 19 CLI), verdes en Debug/Release GCC,
+- 62 tests CTest (43 unitarios + 19 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan. `test_embedded` compila solo con headers
-  públicos y cubre 32 checks.
+  públicos y cubre 32 checks. `test_signal` cubre instalación/restauración de
+  handlers y `cli_rpc` verifica el orden del prompt en preflight y el cierre por
+  SIGTERM.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
 ### Divergencia aceptada de M3
@@ -222,8 +227,14 @@ proveedores.
   entonces lee el siguiente. No hay procesamiento concurrente de `steer`,
   `follow_up` ni `abort` mientras un prompt está en curso; esos comandos se
   rechazan o son no-ops según el caso.
-- La respuesta del comando `prompt` se emite después de que el agente termina,
-  precedida por los eventos. `pi` responde `started` antes de completar.
+- La respuesta de `prompt` se emite en preflight, antes de `agent_start`, y
+  `agent_settled` se emite después del run (también si falla o se aborta). Si el
+  run falla después de aceptar el prompt, no se envía una segunda respuesta de
+  error; los eventos del agente llevan el fallo.
+- `SIGINT`, `SIGTERM` y `SIGHUP` se manejan con `sigaction` y un flag
+  `sig_atomic_t`; `SIGPIPE` se ignora para detectar stdout cerrado como error de
+  I/O. Una señal durante un prompt no aborta el agente de inmediato: se atiende
+  al volver al loop.
 - `bash` no agrega un mensaje `bashExecution` a la sesión ni al contexto del
   modelo; `get_messages` no lo incluye y `excludeFromContext` se acepta pero se
   ignora. Tampoco hay streaming `bash_execution_update` ni `abort_bash` real.
@@ -264,9 +275,10 @@ proveedores.
 Orden propuesto para retomar:
 
 1. Concurrencia y backpressure RPC: procesar `steer`, `follow_up`, `abort` y
-   `abort_bash` durante un prompt; responder `prompt` al inicio; backpressure
-   explícito de stdin/stdout y cierre ordenado por señales.
-2. Cliente de prueba en Python (el provisto por `pi`) apuntando a `tau`.
+   `abort_bash` durante un prompt; backpressure explícito de stdin/stdout. El
+   cierre ordenado por señales ya está implementado.
+2. Cliente RPC externo de interoperabilidad; no hay cliente Python en la
+   revisión fijada de `pi`.
 3. Verificación de compilación y suite en macOS con Clang.
 4. Paridad opcional de `bash`: registrar `bashExecution` en la sesión y el
    contexto, emitir `bash_execution_update`, implementar abort real y usar un
@@ -508,11 +520,12 @@ RPC y API C.
 ### M5 - RPC y API C
 
 Estado: en progreso. El bucle JSONL y la superficie inicial de comandos están
-implementados, incluidos `bash` y `export_html`. La API C estable está disponible
-en `include/tau/` y se instala/exporta con `find_package(tau)`. Faltan la
-concurrencia real, el backpressure explícito y el cliente de prueba de `pi`.
-Ver `RESUMEN-27.md`, `RESUMEN-28.md` y `RESUMEN-29.md` para el estado y los
-pendientes ordenados.
+implementados, incluidos `bash`, `export_html`, la respuesta de `prompt` en
+preflight y el cierre por señales. La API C estable está disponible en
+`include/tau/` y se instala/exporta con `find_package(tau)`. Faltan la
+concurrencia real, el backpressure explícito y un cliente RPC externo.
+Ver `RESUMEN-27.md`, `RESUMEN-28.md`, `RESUMEN-29.md` y `RESUMEN-30.md` para el
+estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
@@ -605,8 +618,10 @@ pendientes ordenados.
 45. [x] Implementar RPC `export_html` (transcript estático; ver `RESUMEN-28.md`).
 46. [x] Extraer la API C estable en `include/tau/` y un consumidor de prueba
     (ver `RESUMEN-29.md`).
-47. [ ] Añadir concurrencia real, backpressure y cierre ordenado por señales.
-48. [ ] Correr el cliente de prueba de `pi` y verificar macOS.
-49. [ ] Paridad opcional de `bashExecution`/`bash_execution_update`/abort.
-50. [ ] Paridad opcional de HTML (template, temas, Markdown, renderers).
-51. [ ] Retomar M6 (TUI) después de cerrar M5.
+47. [x] Emitir la respuesta de `prompt` en preflight y cerrar el bucle RPC
+    ordenadamente ante SIGINT/SIGTERM/SIGHUP (ver `RESUMEN-30.md`).
+48. [ ] Añadir concurrencia real y backpressure RPC.
+49. [ ] Correr un cliente RPC externo y verificar macOS.
+50. [ ] Paridad opcional de `bashExecution`/`bash_execution_update`/abort.
+51. [ ] Paridad opcional de HTML (template, temas, Markdown, renderers).
+52. [ ] Retomar M6 (TUI) después de cerrar M5.

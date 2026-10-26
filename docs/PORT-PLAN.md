@@ -6,9 +6,10 @@ Estado: M2, M3 y M4 completados (2026-10-25); M5 (RPC y API C) en progreso con
 el bucle RPC JSONL, prompt/eventos, inspección de sesión, stats, compactación,
 model switching, creación/cambio/fork/clone y nombres de sesión, thinking
 levels, modos de cola, descubrimiento de comandos, `bash` y `export_html`. La
-superficie inicial de comandos RPC está cubierta y la API C estable está
-disponible en `include/tau/` con instalación/export; la concurrencia/backpressure
-y la verificación macOS siguen pendientes. M4
+superficie inicial de comandos RPC está cubierta, la API C estable está
+disponible en `include/tau/` con instalación/export, la respuesta de `prompt` se
+emite en preflight y el cierre por señales está implementado; la
+concurrencia/backpressure y la verificación macOS siguen pendientes. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
@@ -687,19 +688,25 @@ escribe respuestas/eventos por stdout. Comandos soportados:
 resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
 
-Estado actual (2026-10-26): los 61 tests CTest pasan en Debug GCC, Release GCC,
+Estado actual (2026-10-26): los 62 tests CTest pasan en Debug GCC, Release GCC,
 Debug Clang y GCC/Clang con ASan/UBSan+LSan. La superficie inicial de comandos
-RPC está cubierta y la API C está instalada/exportada. Ver `RESUMEN-27.md`
-(bash), `RESUMEN-28.md` (export HTML) y `RESUMEN-29.md` (API C embebida).
+RPC está cubierta, la respuesta de `prompt` se emite en preflight y el cierre
+por señales está implementado; la API C está instalada/exportada. Ver
+`RESUMEN-27.md` (bash), `RESUMEN-28.md` (export HTML), `RESUMEN-29.md` (API C
+embebida) y `RESUMEN-30.md` (prompt preflight y señales).
 
 Entregables:
 
 - `--mode rpc`: 33 comandos, respuestas, eventos, `extension_ui_*`. (parcial;
   `bash` y `export_html` hechos, `extension_ui_*` pendiente)
 - Comandos RPC `bash` y `export_html`. (hechos)
-- Backpressure real en stdin/stdout. (pendiente; se usa `fwrite` bloqueante)
+- Backpressure real en stdin/stdout. (pendiente; se usa `fwrite` + `fflush`
+  bloqueante y se detecta EPIPE)
+- Cierre ordenado por SIGINT/SIGTERM/SIGHUP y respuesta de `prompt` en
+  preflight. (hecho)
 - API C estable (`include/tau/`) para SDK embebido. (hecha)
-- Cliente de prueba en Python (provisto por `pi`) apuntando a `tau`. (pendiente)
+- Cliente RPC externo de interoperabilidad. (pendiente; no hay cliente Python en
+  la revisión fijada de `pi`)
 - Verificación de compilación y suite en macOS. (pendiente)
 
 API C embebida:
@@ -723,7 +730,12 @@ Divergencias de M5:
 - El bucle es síncrono. No procesa `steer`, `follow_up` ni `abort` mientras un
   prompt está en curso; `steer`/`follow_up` en idle devuelven error y `abort`
   es un no-op.
-- La respuesta de `prompt` se envía después de completar el agente, no antes.
+- La respuesta de `prompt` se envía en preflight, antes de `agent_start`, y
+  `agent_settled` después del run (también si falla o se aborta). Un fallo
+  posterior a la respuesta no genera una segunda respuesta de error.
+- `SIGINT`/`SIGTERM`/`SIGHUP` se manejan con `sigaction` y un flag
+  `sig_atomic_t`; `SIGPIPE` se ignora. Una señal durante un prompt se atiende al
+  volver al loop, no aborta el agente de inmediato.
 - `bash` no registra `bashExecution` en la sesión ni en el contexto;
   `excludeFromContext` se acepta pero se ignora. No hay
   `bash_execution_update`, abort real ni buffer rodante: `tau_proc_run` guarda
@@ -764,8 +776,10 @@ Divergencias de M5:
 
 Pendientes ordenados para retomar:
 
-1. Concurrencia real de steering/abort, backpressure y cierre por señales.
-2. Cliente de prueba de `pi` en Python.
+1. Concurrencia real de steering/abort y backpressure RPC; el cierre por señales
+   ya está implementado.
+2. Cliente RPC externo de interoperabilidad; no hay cliente Python en la
+   revisión fijada de `pi`.
 3. Verificación en macOS.
 4. Paridad opcional de `bash`: registrar `bashExecution`, emitir
    `bash_execution_update`, abort real y buffer rodante.
@@ -774,8 +788,8 @@ Pendientes ordenados para retomar:
    personalizados y carga opcional de recursos de proyecto.
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
-equivalente; cierre ordenado por EOF y señales. (aún no cumplida en su
-totalidad)
+equivalente; cierre ordenado por EOF y señales (hecho). El cliente y la suite
+equivalente siguen pendientes.
 
 ### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
 

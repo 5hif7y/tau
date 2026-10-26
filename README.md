@@ -43,15 +43,19 @@ layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
 composition, automatic and manual context compaction, session usage/cost
 aggregation, project trust gating, skill discovery and expansion,
 prompt-template discovery and expansion, and `--mode json`. RPC now covers the
-initial command surface, including `bash` and `export_html`; the embedded C API
-is available in `include/tau/`. See [RESUMEN-27.md](RESUMEN-27.md),
-[RESUMEN-28.md](RESUMEN-28.md), and [RESUMEN-29.md](RESUMEN-29.md). RPC
+initial command surface, including `bash` and `export_html`; prompt responses
+use pi's preflight timing and `SIGINT`/`SIGTERM`/`SIGHUP` shut the loop down
+cleanly. The embedded C API is available in `include/tau/`. See
+[RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
+[RESUMEN-29.md](RESUMEN-29.md), and [RESUMEN-30.md](RESUMEN-30.md). RPC
 concurrency/backpressure and macOS verification remain pending.
 
 Remaining M5 work, in proposed order:
 
-1. RPC concurrency, explicit stdin/stdout backpressure, and signal shutdown.
-2. The Python RPC test client from `pi`.
+1. RPC concurrency and an explicit stdin/stdout backpressure policy
+   (`steer`/`follow_up`/`abort` during a prompt); signal shutdown is done.
+2. An external RPC interoperability test; the pinned `pi` revision has no
+   Python client.
 3. macOS compilation and test-suite verification.
 4. Optional parity: record `bashExecution` in sessions, stream
    `bash_execution_update`, and implement real `abort_bash`.
@@ -77,7 +81,7 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-23.md](RESUMEN-23.md), [RESUMEN-24.md](RESUMEN-24.md),
   [RESUMEN-25.md](RESUMEN-25.md), [RESUMEN-26.md](RESUMEN-26.md),
   [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
-  [RESUMEN-29.md](RESUMEN-29.md)
+  [RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -266,7 +270,7 @@ have the same cwd as the client.
   `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt composition, and
   agent-event JSON serialization.
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
-  paths, process queries/execution, and random bytes.
+  paths, process queries/execution, random bytes, and RPC signal guards.
 - `include/tau/` — stable public API: opaque `tau_client`, `tau_status`,
   caller-owned `tau_error`, config, event callback, and version macros.
 - `src/api/` — embedded client facade over the agent, session, tools, auth, and
@@ -283,19 +287,20 @@ have the same cwd as the client.
 
 ## Current verification
 
-61 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
+62 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
 ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
 248 checks, `test_session` runs 488 checks, `test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,
 `test_trust` runs 134 checks, `test_usage` runs 154 checks,
-`test_bash_exec` runs 44 checks, `test_export_html` runs 43 checks, and
-`test_embedded` runs 32 checks against the public headers only. A staged
-install was consumed by an external `find_package(tau)` project and ran a faux
-prompt successfully. The
-`cli_rpc` shell test covers the RPC command loop, events, compaction, model
-switching, thinking levels, session creation/switching/forking/cloning, session
-names and parent links, command discovery, `bash`, `export_html`, error
-responses, and EOF shutdown. Tests use only local `127.0.0.1` servers and never
-contact external networks.
+`test_bash_exec` runs 44 checks, `test_export_html` runs 43 checks,
+`test_signal` runs 11 checks, and `test_embedded` runs 32 checks against the
+public headers only. A staged install was consumed by an external
+`find_package(tau)` project and ran a faux prompt successfully. The `cli_rpc`
+shell test covers the RPC command loop, events, prompt preflight ordering,
+compaction, model switching, thinking levels, session
+creation/switching/forking/cloning, session names and parent links, command
+discovery, `bash`, `export_html`, error responses, EOF shutdown, and clean
+SIGTERM shutdown. Tests use only local `127.0.0.1` servers and never contact
+external networks.
