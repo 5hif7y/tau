@@ -1,0 +1,120 @@
+#ifndef TAU_CLIENT_H
+#define TAU_CLIENT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * Stable embedded C API.
+ *
+ * The client owns a session, an agent, the built-in coding tools, and (for the
+ * faux provider) the deterministic provider state. Config strings are copied
+ * during tau_client_new(). The event callback and event_ctx are stored and must
+ * remain valid until tau_client_free(). Event JSON strings passed to the
+ * callback are valid only for the duration of that callback.
+ */
+
+typedef enum {
+	TAU_STATUS_OK = 0,
+	TAU_STATUS_INVALID = 1,
+	TAU_STATUS_NOMEM,
+	TAU_STATUS_IO,
+	TAU_STATUS_JSON,
+	TAU_STATUS_UTF8,
+	TAU_STATUS_PARSE,
+	TAU_STATUS_STATE,
+	TAU_STATUS_PROVIDER,
+	TAU_STATUS_CANCELED,
+	TAU_STATUS_TIMEOUT,
+	TAU_STATUS_AGAIN,
+	TAU_STATUS_UNSUPPORTED
+} tau_status;
+
+typedef struct {
+	tau_status code;
+	char message[512];
+} tau_error;
+
+typedef struct tau_client tau_client;
+
+typedef struct {
+	/* Event type name, for example "message_end" or "tool_execution_start". */
+	const char *type;
+	/* Compact JSON object for the event; borrowed for this callback only. */
+	const char *json;
+} tau_client_event;
+
+typedef void (*tau_client_event_cb)(const tau_client_event *event, void *ctx);
+
+typedef struct {
+	/*
+	 * Model identifier in pi's "provider/id[:thinking]" form. Required.
+	 * Examples: "faux/faux", "anthropic/claude-sonnet-4-5",
+	 * "openai/gpt-4o". A catalog model supplies its API and base URL.
+	 */
+	const char *model;
+	/* Optional explicit key. When NULL, the normal auth file/env lookup runs. */
+	const char *api_key;
+	/* Optional base URL override. */
+	const char *base_url;
+	/* Working directory for tools and the session. Defaults to the process cwd. */
+	const char *cwd;
+	/* Optional custom system prompt. NULL builds the default coding prompt. */
+	const char *system_prompt;
+	/* Optional session JSONL path. NULL keeps the session in memory. An existing
+	 * session must have the same cwd as the client. */
+	const char *session_path;
+	/* Optional comma-separated allow/deny tool lists and no-tools switch. */
+	const char *tools;
+	const char *exclude_tools;
+	bool no_tools;
+	/* Optional thinking level; falls back to the model spec suffix. */
+	const char *thinking_level;
+	uint32_t max_tokens;
+	uint32_t timeout_ms;
+	unsigned max_retries;
+	uint32_t max_retry_delay_ms;
+	/* Deterministic response used by the faux provider. */
+	const char *faux_text;
+	/* Optional event observer. May be NULL. */
+	tau_client_event_cb on_event;
+	void *event_ctx;
+} tau_client_config;
+
+/*
+ * Create a client. On failure returns NULL and fills error. error may be NULL.
+ * The default model is not implicit: config->model must be set.
+ */
+tau_client *tau_client_new(const tau_client_config *config, tau_error *error);
+void tau_client_free(tau_client *client);
+
+/*
+ * Run one prompt to completion. The response is the concatenation of the final
+ * assistant text blocks, available through tau_client_last_text(). Messages
+ * are persisted to the session when one is configured. On failure returns a
+ * non-OK status and fills error.
+ */
+tau_status tau_client_prompt(tau_client *client, const char *text, tau_error *error);
+
+/* Request cooperative cancellation. Safe from an event callback. */
+void tau_client_abort(tau_client *client);
+
+/* Last prompt's final assistant text. Never NULL; empty before the first prompt. */
+const char *tau_client_last_text(const tau_client *client);
+
+size_t tau_client_message_count(const tau_client *client);
+/* Borrowed session id; never NULL for a valid client. */
+const char *tau_client_session_id(const tau_client *client);
+/* Borrowed session path; NULL for in-memory sessions. */
+const char *tau_client_session_path(const tau_client *client);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.20)
 
 project(tau VERSION 0.1.0 LANGUAGES C)
 
+include(GNUInstallDirs)
+
 option(TAU_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(TAU_WERROR "Treat warnings as errors" ON)
 option(TAU_BUILD_TESTS "Build the test suite" ON)
@@ -42,11 +44,13 @@ endif()
 find_package(CURL REQUIRED)
 
 add_library(tau_yyjson STATIC third_party/yyjson/yyjson.c)
-target_include_directories(tau_yyjson SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/yyjson)
+target_include_directories(tau_yyjson SYSTEM PUBLIC
+	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/yyjson>)
 set_target_properties(tau_yyjson PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
 add_library(tau_utf8proc STATIC third_party/utf8proc/utf8proc.c)
-target_include_directories(tau_utf8proc SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/utf8proc)
+target_include_directories(tau_utf8proc SYSTEM PUBLIC
+	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/utf8proc>)
 set_target_properties(tau_utf8proc PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
 add_library(tau_core STATIC
@@ -54,6 +58,7 @@ add_library(tau_core STATIC
 	src/agent/loop.c
 	src/agent/types.c
 	src/ai/anthropic.c
+	src/api/client.c
 	src/coding/bash_exec.c
 	src/coding/compaction.c
 	src/coding/events.c
@@ -95,9 +100,12 @@ add_library(tau_core STATIC
 	src/platform/posix/random.c
 	src/platform/posix/time.c
 )
-target_include_directories(tau_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(tau_core PUBLIC
+	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
+	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+	$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(tau_core PUBLIC tau_yyjson tau_utf8proc CURL::libcurl)
-target_link_libraries(tau_core PRIVATE tau_warnings)
+target_link_libraries(tau_core PRIVATE $<BUILD_INTERFACE:tau_warnings>)
 
 add_executable(tau src/cli/main.c src/cli/rpc.c)
 target_link_libraries(tau PRIVATE tau_core tau_warnings)
@@ -112,3 +120,29 @@ if(TAU_BUILD_TESTS)
 		USES_TERMINAL
 	)
 endif()
+
+install(TARGETS tau_core tau_yyjson tau_utf8proc
+	EXPORT tauTargets
+	ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+	LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+	RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+	INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(DIRECTORY include/tau DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT tauTargets
+	FILE tauTargets.cmake
+	NAMESPACE tau::
+	DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/tau)
+
+include(CMakePackageConfigHelpers)
+configure_package_config_file(
+	${CMAKE_CURRENT_SOURCE_DIR}/cmake/tauConfig.cmake.in
+	${CMAKE_CURRENT_BINARY_DIR}/tauConfig.cmake
+	INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/tau)
+write_basic_package_version_file(
+	${CMAKE_CURRENT_BINARY_DIR}/tauConfigVersion.cmake
+	VERSION ${PROJECT_VERSION}
+	COMPATIBILITY SameMajorVersion)
+install(FILES
+	${CMAKE_CURRENT_BINARY_DIR}/tauConfig.cmake
+	${CMAKE_CURRENT_BINARY_DIR}/tauConfigVersion.cmake
+	DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/tau)

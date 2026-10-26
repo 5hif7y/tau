@@ -1,0 +1,511 @@
+#include "tau/client.h"
+
+#include "agent/agent.h"
+#include "ai/auth.h"
+#include "ai/faux.h"
+#include "ai/model.h"
+#include "ai/provider.h"
+#include "coding/events.h"
+#include "coding/resources.h"
+#include "coding/session.h"
+#include "coding/tools.h"
+#include "core/err.h"
+#include "core/str.h"
+#include "platform/fs.h"
+#include "platform/path.h"
+#include "platform/proc.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+struct tau_client {
+	tau_ai_provider faux_provider;
+	tau_ai_faux faux;
+	tau_ai_auth auth;
+	const tau_ai_provider *provider;
+	tau_str model_id;
+	tau_str base_url;
+	tau_str cwd;
+	tau_str system_prompt;
+	tau_str last_text;
+	tau_coding_tools tools;
+	tau_agent_tool tool_list[7];
+	size_t tool_count;
+	tau_session *session;
+	tau_agent *agent;
+	tau_client_event_cb on_event;
+	void *event_ctx;
+	tau_err error;
+	bool failed;
+	bool prompting;
+};
+
+static void public_error_clear(tau_error *error) {
+	if (error != NULL) {
+		error->code = TAU_STATUS_OK;
+		error->message[0] = '\0';
+	}
+}
+
+static tau_status status_from_code(tau_err_code code) {
+	switch (code) {
+	case TAU_OK:
+		return TAU_STATUS_OK;
+	case TAU_ERR_INVALID:
+		return TAU_STATUS_INVALID;
+	case TAU_ERR_NOMEM:
+		return TAU_STATUS_NOMEM;
+	case TAU_ERR_IO:
+		return TAU_STATUS_IO;
+	case TAU_ERR_JSON:
+		return TAU_STATUS_JSON;
+	case TAU_ERR_UTF8:
+		return TAU_STATUS_UTF8;
+	case TAU_ERR_PARSE:
+		return TAU_STATUS_PARSE;
+	case TAU_ERR_STATE:
+		return TAU_STATUS_STATE;
+	case TAU_ERR_PROVIDER:
+		return TAU_STATUS_PROVIDER;
+	case TAU_ERR_CANCELED:
+		return TAU_STATUS_CANCELED;
+	case TAU_ERR_TIMEOUT:
+		return TAU_STATUS_TIMEOUT;
+	case TAU_ERR_AGAIN:
+		return TAU_STATUS_AGAIN;
+	case TAU_ERR_UNSUPPORTED:
+		return TAU_STATUS_UNSUPPORTED;
+	}
+	return TAU_STATUS_STATE;
+}
+
+static void public_error_set(tau_error *error, tau_status code, const char *message) {
+	if (error == NULL) {
+		return;
+	}
+	error->code = code;
+	if (message == NULL) {
+		error->message[0] = '\0';
+		return;
+	}
+	{
+		size_t len = strlen(message);
+		size_t cap = sizeof(error->message) - 1;
+
+		if (len > cap) {
+			len = cap;
+		}
+		memcpy(error->message, message, len);
+		error->message[len] = '\0';
+	}
+}
+
+static void public_error_from_internal(tau_error *error, const tau_err *err,
+									   const char *fallback) {
+	tau_status status;
+
+	if (err != NULL && err->code != TAU_OK) {
+		status = status_from_code(err->code);
+	} else {
+		status = TAU_STATUS_STATE;
+	}
+	public_error_set(error, status,
+					 err != NULL && err->message[0] != '\0' ? err->message : fallback);
+}
+
+static int resolve_client_cwd(const char *cwd, tau_str *out, tau_err *err) {
+	tau_str expanded;
+	tau_str process_cwd;
+	int rc;
+
+	tau_str_init(&expanded);
+	tau_str_init(&process_cwd);
+	if (cwd == NULL || cwd[0] == '\0') {
+		rc = tau_proc_cwd(out, err);
+		goto done;
+	}
+	rc = tau_path_expand_tilde(cwd, &expanded, err);
+	if (rc == TAU_OK && tau_path_is_absolute(tau_str_cstr(&expanded))) {
+		rc = tau_str_set(out, expanded.data, expanded.len, err);
+	} else if (rc == TAU_OK) {
+		rc = tau_proc_cwd(&process_cwd, err);
+		if (rc == TAU_OK) {
+			rc = tau_path_join(out, tau_str_cstr(&process_cwd), tau_str_cstr(&expanded), err);
+		}
+	}
+done:
+	tau_str_free(&expanded);
+	tau_str_free(&process_cwd);
+	return rc;
+}
+
+static int resolve_session_path(const char *path, const char *cwd, tau_str *out,
+								tau_err *err) {
+	tau_str expanded;
+	int rc;
+
+	tau_str_init(&expanded);
+	rc = tau_path_expand_tilde(path, &expanded, err);
+	if (rc == TAU_OK) {
+		if (tau_path_is_absolute(tau_str_cstr(&expanded))) {
+			rc = tau_str_set(out, expanded.data, expanded.len, err);
+		} else {
+			rc = tau_path_join(out, cwd, tau_str_cstr(&expanded), err);
+		}
+	}
+	tau_str_free(&expanded);
+	return rc;
+}
+
+static int open_session(tau_client *client, const tau_client_config *config, tau_err *err) {
+	tau_str path;
+	int rc;
+
+	tau_str_init(&path);
+	if (config->session_path == NULL || config->session_path[0] == '\0') {
+		return tau_session_new(tau_str_cstr(&client->cwd), NULL, &client->session, err);
+	}
+	rc = resolve_session_path(config->session_path, tau_str_cstr(&client->cwd), &path, err);
+	if (rc != TAU_OK) {
+		tau_str_free(&path);
+		return rc;
+	}
+	if (tau_fs_exists(tau_str_cstr(&path))) {
+		rc = tau_session_open(tau_str_cstr(&path), &client->session, err);
+		if (rc == TAU_OK && client->session != NULL &&
+			strcmp(tau_session_cwd(client->session), tau_str_cstr(&client->cwd)) != 0) {
+			tau_err_set(err, TAU_ERR_INVALID, "client",
+						"existing session cwd does not match the client cwd");
+			tau_session_free(client->session);
+			client->session = NULL;
+			rc = TAU_ERR_INVALID;
+		}
+	} else {
+		rc = tau_session_new(tau_str_cstr(&client->cwd), tau_str_cstr(&path),
+							 &client->session, err);
+	}
+	tau_str_free(&path);
+	return rc;
+}
+
+static int extract_text(const tau_ai_message *message, tau_str *out, tau_err *err) {
+	size_t i;
+
+	for (i = 0; message != NULL && i < message->content_len; i++) {
+		const tau_ai_content *content = &message->content[i];
+		int rc;
+
+		if (content->type != TAU_AI_CONTENT_TEXT || content->text == NULL) {
+			continue;
+		}
+		rc = tau_str_append(out, content->text, content->text_len, err);
+		if (rc != TAU_OK) {
+			return rc;
+		}
+	}
+	return TAU_OK;
+}
+
+static void client_event_cb(const tau_agent_event *event, void *ctx) {
+	tau_client *client = (tau_client *)ctx;
+	tau_err err;
+	int rc;
+
+	if (client == NULL || event == NULL) {
+		return;
+	}
+	if (event->type == TAU_AGENT_EVENT_MESSAGE_END && event->message != NULL) {
+		tau_err_clear(&err);
+		rc = tau_session_append_message(client->session, event->message, NULL, &err);
+		if (rc != TAU_OK && !client->failed) {
+			client->failed = true;
+			client->error = err;
+		}
+	}
+	if (client->on_event != NULL) {
+		tau_str json;
+
+		tau_str_init(&json);
+		tau_err_clear(&err);
+		rc = tau_agent_event_to_json(event, &json, &err);
+		if (rc == TAU_OK) {
+			tau_client_event public_event;
+
+			public_event.type = tau_agent_event_type_name(event->type);
+			public_event.json = tau_str_cstr(&json);
+			client->on_event(&public_event, client->event_ctx);
+		} else if (!client->failed) {
+			client->failed = true;
+			client->error = err;
+		}
+		tau_str_free(&json);
+	}
+}
+
+void tau_client_free(tau_client *client) {
+	if (client == NULL) {
+		return;
+	}
+	tau_agent_free(client->agent);
+	tau_session_free(client->session);
+	tau_coding_tools_free(&client->tools);
+	tau_ai_faux_free(&client->faux);
+	tau_ai_auth_free(&client->auth);
+	tau_str_free(&client->model_id);
+	tau_str_free(&client->base_url);
+	tau_str_free(&client->cwd);
+	tau_str_free(&client->system_prompt);
+	tau_str_free(&client->last_text);
+	free(client);
+}
+
+tau_client *tau_client_new(const tau_client_config *config, tau_error *error) {
+	tau_client *client;
+	tau_ai_model_spec spec;
+	const tau_ai_model *model_info = NULL;
+	const char *api = NULL;
+	const char *base_url = NULL;
+	const char *thinking = NULL;
+	tau_err err;
+	int rc;
+
+	public_error_clear(error);
+	if (config == NULL || config->model == NULL || config->model[0] == '\0') {
+		public_error_set(error, TAU_STATUS_INVALID, "config.model is required");
+		return NULL;
+	}
+	client = (tau_client *)calloc(1, sizeof(*client));
+	if (client == NULL) {
+		public_error_set(error, TAU_STATUS_NOMEM, "out of memory creating client");
+		return NULL;
+	}
+	tau_err_clear(&err);
+	tau_ai_auth_init(&client->auth);
+	tau_ai_faux_init(&client->faux);
+	tau_coding_tools_init(&client->tools);
+	tau_str_init(&client->model_id);
+	tau_str_init(&client->base_url);
+	tau_str_init(&client->cwd);
+	tau_str_init(&client->system_prompt);
+	tau_str_init(&client->last_text);
+	client->on_event = config->on_event;
+	client->event_ctx = config->event_ctx;
+
+	rc = resolve_client_cwd(config->cwd, &client->cwd, &err);
+	if (rc != TAU_OK) {
+		goto fail;
+	}
+	rc = tau_ai_model_parse(config->model, &spec, &err);
+	if (rc != TAU_OK) {
+		goto fail;
+	}
+	model_info = tau_ai_catalog_find(spec.provider, spec.id);
+	if (strcmp(spec.provider, "faux") == 0) {
+		api = "faux";
+	} else if (model_info != NULL) {
+		api = model_info->api;
+	} else if (strcmp(spec.provider, "anthropic") == 0) {
+		api = "anthropic-messages";
+	} else if (strcmp(spec.provider, "openai") == 0) {
+		api = "openai-completions";
+	} else {
+		tau_err_set(&err, TAU_ERR_INVALID, "client", "unknown provider '%s'",
+					spec.provider);
+		rc = TAU_ERR_INVALID;
+		goto fail;
+	}
+	rc = tau_str_set(&client->model_id, spec.id, strlen(spec.id), &err);
+	if (rc != TAU_OK) {
+		goto fail;
+	}
+	base_url = config->base_url != NULL ? config->base_url
+										: (model_info != NULL ? model_info->base_url : NULL);
+	if (base_url != NULL) {
+		rc = tau_str_set(&client->base_url, base_url, strlen(base_url), &err);
+		if (rc != TAU_OK) {
+			goto fail;
+		}
+	}
+	thinking = config->thinking_level != NULL
+				   ? config->thinking_level
+				   : (spec.has_thinking ? spec.thinking : NULL);
+
+	if (strcmp(api, "faux") == 0) {
+		const char *text = config->faux_text != NULL ? config->faux_text : "faux response";
+
+		rc = tau_ai_faux_set_text(&client->faux, text, strlen(text), &err);
+		if (rc != TAU_OK) {
+			goto fail;
+		}
+		client->faux_provider = tau_ai_provider_faux(&client->faux);
+		client->provider = &client->faux_provider;
+	} else {
+		rc = tau_ai_auth_resolve_default(&client->auth, spec.provider, config->api_key, &err);
+		if (rc != TAU_OK) {
+			goto fail;
+		}
+		client->provider = tau_ai_provider_find(api);
+		if (client->provider == NULL) {
+			tau_err_set(&err, TAU_ERR_INVALID, "client", "provider API '%s' is not implemented",
+						api);
+			rc = TAU_ERR_INVALID;
+			goto fail;
+		}
+	}
+
+	rc = tau_coding_tools_set_cwd(&client->tools, tau_str_cstr(&client->cwd), &err);
+	if (rc == TAU_OK) {
+		rc = tau_coding_tools_make(&client->tools, client->tool_list, 7,
+								   &client->tool_count, &err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_coding_tools_select(client->tool_list, &client->tool_count, config->tools,
+									 config->exclude_tools, config->no_tools, &err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_system_prompt_build(config->system_prompt, NULL, NULL, NULL,
+									 client->tool_list, client->tool_count,
+									 tau_str_cstr(&client->cwd), &client->system_prompt, &err);
+	}
+	if (rc == TAU_OK) {
+		rc = open_session(client, config, &err);
+	}
+	if (rc != TAU_OK) {
+		goto fail;
+	}
+	{
+		tau_agent_config agent_config;
+
+		memset(&agent_config, 0, sizeof(agent_config));
+		agent_config.provider = client->provider;
+		agent_config.base_url = client->base_url.len != 0 ? client->base_url.data : NULL;
+		agent_config.api_key = client->provider == &client->faux_provider
+								 ? NULL
+								 : client->auth.api_key;
+		agent_config.model = tau_str_cstr(&client->model_id);
+		agent_config.system_prompt = tau_str_cstr(&client->system_prompt);
+		agent_config.tools = client->tool_list;
+		agent_config.tool_len = client->tool_count;
+		agent_config.tool_mode = TAU_AGENT_TOOL_PARALLEL;
+		agent_config.max_tokens = config->max_tokens != 0
+									 ? config->max_tokens
+									 : (model_info != NULL ? model_info->max_tokens : 0);
+		agent_config.thinking_level = thinking;
+		agent_config.timeout_ms = config->timeout_ms;
+		agent_config.max_retries = config->max_retries;
+		agent_config.max_retry_delay_ms = config->max_retry_delay_ms;
+		agent_config.on_event = client_event_cb;
+		agent_config.event_ctx = client;
+		client->agent = tau_agent_new(&agent_config, &err);
+		if (client->agent == NULL) {
+			rc = err.code != TAU_OK ? err.code : TAU_ERR_NOMEM;
+			goto fail;
+		}
+	}
+	{
+		tau_ai_message *history = NULL;
+		size_t history_len = 0;
+
+		rc = tau_session_active_messages(client->session, &history, &history_len, &err);
+		if (rc == TAU_OK && history_len != 0) {
+			rc = tau_agent_append_messages(client->agent, history, history_len, &err);
+		}
+		tau_session_active_messages_free(history, history_len);
+		if (rc != TAU_OK) {
+			goto fail;
+		}
+	}
+	return client;
+
+fail:
+	client->error = err;
+	public_error_from_internal(error, &err, "failed to create client");
+	tau_client_free(client);
+	return NULL;
+}
+
+tau_status tau_client_prompt(tau_client *client, const char *text, tau_error *error) {
+	tau_err err;
+	int rc;
+
+	public_error_clear(error);
+	if (client == NULL || text == NULL) {
+		public_error_set(error, TAU_STATUS_INVALID, "client and text are required");
+		return TAU_STATUS_INVALID;
+	}
+	if (client->prompting) {
+		public_error_set(error, TAU_STATUS_STATE, "a prompt is already running");
+		return TAU_STATUS_STATE;
+	}
+	client->prompting = true;
+	client->failed = false;
+	tau_err_clear(&client->error);
+	tau_str_clear(&client->last_text);
+	tau_err_clear(&err);
+	rc = tau_agent_prompt(client->agent, text, &err);
+	if (rc == TAU_OK && client->failed) {
+		rc = client->error.code != TAU_OK ? client->error.code : TAU_ERR_STATE;
+		if (client->error.message[0] == '\0') {
+			tau_err_set(&client->error, rc, "client", "agent event handling failed");
+		}
+		err = client->error;
+	}
+	if (rc == TAU_OK) {
+		size_t count = tau_agent_message_count(client->agent);
+		const tau_ai_message *messages = tau_agent_messages(client->agent);
+
+		if (count == 0 || messages == NULL || messages[count - 1].role != TAU_AI_ROLE_ASSISTANT) {
+			tau_err_set(&err, TAU_ERR_STATE, "client",
+						"prompt did not produce an assistant message");
+			rc = TAU_ERR_STATE;
+		} else {
+			const tau_ai_message *last = &messages[count - 1];
+
+			if (last->stop_reason == TAU_AI_STOP_ERROR ||
+				last->stop_reason == TAU_AI_STOP_ABORTED ||
+				last->stop_reason == TAU_AI_STOP_PENDING) {
+				tau_err_set(&err,
+							last->stop_reason == TAU_AI_STOP_ABORTED ? TAU_ERR_CANCELED
+																	: TAU_ERR_PROVIDER,
+							"client", "%s", last->error_message != NULL
+												 ? last->error_message
+												 : "assistant response failed");
+				rc = err.code;
+			} else {
+				rc = extract_text(last, &client->last_text, &err);
+			}
+		}
+	}
+	client->prompting = false;
+	if (rc != TAU_OK) {
+		client->error = err;
+		public_error_from_internal(error, &err, "prompt failed");
+		return status_from_code((tau_err_code)rc);
+	}
+	return TAU_STATUS_OK;
+}
+
+void tau_client_abort(tau_client *client) {
+	if (client != NULL) {
+		tau_agent_abort(client->agent);
+	}
+}
+
+const char *tau_client_last_text(const tau_client *client) {
+	if (client == NULL || client->last_text.data == NULL) {
+		return "";
+	}
+	return client->last_text.data;
+}
+
+size_t tau_client_message_count(const tau_client *client) {
+	return client != NULL ? tau_agent_message_count(client->agent) : 0;
+}
+
+const char *tau_client_session_id(const tau_client *client) {
+	return client != NULL && client->session != NULL ? tau_session_id(client->session) : NULL;
+}
+
+const char *tau_client_session_path(const tau_client *client) {
+	return client != NULL && client->session != NULL ? tau_session_path(client->session) : NULL;
+}
