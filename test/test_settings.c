@@ -104,6 +104,71 @@ static void test_load_layers(void) {
 	tau_str_free(&base);
 }
 
+static void test_trust_settings(void) {
+	tau_str base;
+	tau_str global;
+	tau_str project;
+	tau_str project_config;
+	tau_str global_file;
+	tau_str project_file;
+	tau_settings settings;
+	tau_err err;
+
+	tau_str_init(&base);
+	tau_str_init(&global);
+	tau_str_init(&project);
+	tau_str_init(&project_config);
+	tau_str_init(&global_file);
+	tau_str_init(&project_file);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&base, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&global, base.data, "global", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&project, base.data, "project", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&project_config, project.data, ".pi", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_mkdir_p(global.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_mkdir_p(project_config.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&global_file, global.data, "settings.json", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&project_file, project_config.data, "settings.json", &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(setenv("TAU_CODING_AGENT_DIR", global.data, 1), 0);
+
+	write_text(global_file.data, "{\"defaultProjectTrust\":\"always\"}");
+	write_text(project_file.data,
+			   "{\"defaultProjectTrust\":\"never\",\"defaultModel\":\"project-model\"}");
+	tau_settings_init(&settings);
+	TAU_CHECK_INT_EQ(tau_settings_load_trusted(project.data, true, &settings, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(settings.default_project_trust, TAU_PROJECT_TRUST_ALWAYS);
+	TAU_CHECK_STR_EQ(settings.default_model, "project-model");
+	TAU_CHECK_INT_EQ(tau_settings_load_trusted(project.data, false, &settings, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(settings.default_project_trust, TAU_PROJECT_TRUST_ALWAYS);
+	TAU_CHECK(settings.default_model == NULL);
+
+	write_text(global_file.data, "{\"defaultProjectTrust\":\"never\"}");
+	TAU_CHECK_INT_EQ(tau_settings_load_trusted(project.data, false, &settings, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(settings.default_project_trust, TAU_PROJECT_TRUST_NEVER);
+
+	write_text(global_file.data, "{\"defaultProjectTrust\":\"nope\"}");
+	TAU_CHECK_INT_EQ(tau_settings_load_trusted(project.data, false, &settings, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(settings.default_project_trust, TAU_PROJECT_TRUST_ASK);
+
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(global_file.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_settings_load_trusted(project.data, true, &settings, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(settings.default_project_trust, TAU_PROJECT_TRUST_ASK);
+	TAU_CHECK_STR_EQ(settings.default_model, "project-model");
+
+	tau_settings_free(&settings);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(project_file.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(project_config.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(project.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(global.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(base.data), 0);
+	tau_str_free(&project_file);
+	tau_str_free(&global_file);
+	tau_str_free(&project_config);
+	tau_str_free(&project);
+	tau_str_free(&global);
+	tau_str_free(&base);
+}
+
 static void test_defaults(void) {
 	tau_str base;
 	tau_settings settings;
@@ -121,6 +186,7 @@ static void test_defaults(void) {
 	TAU_CHECK(settings.compaction_enabled);
 	TAU_CHECK_INT_EQ(settings.compaction_reserve_tokens, 16384);
 	TAU_CHECK_INT_EQ(settings.compaction_keep_recent_tokens, 20000);
+	TAU_CHECK_INT_EQ(settings.default_project_trust, TAU_PROJECT_TRUST_ASK);
 	tau_settings_free(&settings);
 	TAU_CHECK_INT_EQ(rmdir(base.data), 0);
 	tau_str_free(&base);
@@ -128,6 +194,7 @@ static void test_defaults(void) {
 
 int main(void) {
 	test_load_layers();
+	test_trust_settings();
 	test_defaults();
 	TAU_TEST_REPORT("test_settings");
 }

@@ -277,8 +277,8 @@ int tau_prompt_resolve_input(const char *input, tau_str *out, tau_err *err) {
 	return tau_str_set(out, input, strlen(input), err);
 }
 
-int tau_prompt_file_load(const char *cwd, const char *agent_dir, const char *filename,
-						 tau_str *out, bool *found, tau_err *err) {
+static int prompt_file_load(const char *cwd, const char *agent_dir, const char *filename,
+							bool project_trusted, tau_str *out, bool *found, tau_err *err) {
 	tau_str path;
 
 	if (out == NULL || found == NULL || filename == NULL) {
@@ -288,7 +288,7 @@ int tau_prompt_file_load(const char *cwd, const char *agent_dir, const char *fil
 	tau_str_clear(out);
 	*found = false;
 	tau_str_init(&path);
-	if (cwd != NULL) {
+	if (cwd != NULL && project_trusted) {
 		int rc;
 
 		rc = tau_path_join(&path, cwd, ".pi", err);
@@ -329,6 +329,16 @@ int tau_prompt_file_load(const char *cwd, const char *agent_dir, const char *fil
 	}
 	tau_str_free(&path);
 	return TAU_OK;
+}
+
+int tau_prompt_file_load(const char *cwd, const char *agent_dir, const char *filename,
+						 tau_str *out, bool *found, tau_err *err) {
+	return prompt_file_load(cwd, agent_dir, filename, true, out, found, err);
+}
+
+int tau_prompt_file_load_trusted(const char *cwd, const char *agent_dir, const char *filename,
+								 bool project_trusted, tau_str *out, bool *found, tau_err *err) {
+	return prompt_file_load(cwd, agent_dir, filename, project_trusted, out, found, err);
 }
 
 static const char *tool_snippet(const char *name) {

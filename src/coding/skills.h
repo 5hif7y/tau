@@ -35,6 +35,14 @@ int tau_skills_load(const char *cwd, const char *agent_dir, const char *const *p
 					tau_err *err);
 
 /*
+ * Like tau_skills_load, but skips the project .pi/skills directory when
+ * project_trusted is false. Global and explicit paths are always loaded.
+ */
+int tau_skills_load_trusted(const char *cwd, const char *agent_dir, const char *const *paths,
+							size_t path_count, bool include_defaults, bool project_trusted,
+							tau_skills *out, tau_err *err);
+
+/*
  * Format visible skills for the system prompt. Skills with
  * disable-model-invocation=true are omitted. `file_read_tool` should be
  * "read", "bash", or NULL for an indirect reader.

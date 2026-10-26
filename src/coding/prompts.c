@@ -370,10 +370,10 @@ static int resolve_input_path(const char *cwd, const char *raw, tau_str *out, ta
 	return rc;
 }
 
-int tau_prompt_templates_load(const char *cwd, const char *agent_dir,
-							  const char *const *paths, size_t path_count,
-							  bool include_defaults, tau_prompt_templates *out,
-							  tau_err *err) {
+static int prompt_templates_load(const char *cwd, const char *agent_dir,
+								 const char *const *paths, size_t path_count,
+								 bool include_defaults, bool project_trusted,
+								 tau_prompt_templates *out, tau_err *err) {
 	size_t i;
 	int rc = TAU_OK;
 
@@ -392,7 +392,7 @@ int tau_prompt_templates_load(const char *cwd, const char *agent_dir,
 		}
 		tau_str_free(&dir);
 	}
-	if (rc == TAU_OK && include_defaults && cwd != NULL) {
+	if (rc == TAU_OK && include_defaults && project_trusted && cwd != NULL) {
 		tau_str dir;
 
 		tau_str_init(&dir);
@@ -422,6 +422,22 @@ int tau_prompt_templates_load(const char *cwd, const char *agent_dir,
 		tau_prompt_templates_free(out);
 	}
 	return rc;
+}
+
+int tau_prompt_templates_load(const char *cwd, const char *agent_dir,
+							  const char *const *paths, size_t path_count,
+							  bool include_defaults, tau_prompt_templates *out,
+							  tau_err *err) {
+	return prompt_templates_load(cwd, agent_dir, paths, path_count, include_defaults, true, out,
+							 err);
+}
+
+int tau_prompt_templates_load_trusted(const char *cwd, const char *agent_dir,
+									  const char *const *paths, size_t path_count,
+									  bool include_defaults, bool project_trusted,
+									  tau_prompt_templates *out, tau_err *err) {
+	return prompt_templates_load(cwd, agent_dir, paths, path_count, include_defaults,
+								 project_trusted, out, err);
 }
 
 static void arg_list_init(arg_list *args) {

@@ -16,6 +16,7 @@
 #include "coding/session.h"
 #include "coding/settings.h"
 #include "coding/tools.h"
+#include "coding/trust.h"
 #include "core/log.h"
 #include "core/uuid.h"
 #include "platform/fs.h"
@@ -51,6 +52,8 @@ static void print_usage(FILE *out) {
 			"  --system, --system-prompt <text>  System prompt (text or file)\n"
 			"  --append-system-prompt <text>  Append to the system prompt\n"
 			"  -nc, --no-context-files  Disable AGENTS.md/CLAUDE.md discovery\n"
+			"  -a, --approve        Trust project-local files for this run\n"
+			"  -na, --no-approve    Ignore project-local files for this run\n"
 			"  --skill <path>       Load a skill file or directory (repeatable)\n"
 			"  -ns, --no-skills     Disable skill discovery\n"
 			"  --prompt-template <path>  Load a prompt template file or directory (repeatable)\n"
@@ -324,6 +327,9 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	bool continue_session = false;
 	bool no_tools = false;
 	bool no_context_files = false;
+	bool has_trust_override = false;
+	bool trust_override = false;
+	bool project_trusted = false;
 	bool no_skills = false;
 	bool no_prompt_templates = false;
 	bool skill_expanded = false;
@@ -434,6 +440,16 @@ static int cmd_agent(int argc, char **argv, bool json) {
 			no_context_files = true;
 			continue;
 		}
+		if (strcmp(argv[i], "--approve") == 0 || strcmp(argv[i], "-a") == 0) {
+			has_trust_override = true;
+			trust_override = true;
+			continue;
+		}
+		if (strcmp(argv[i], "--no-approve") == 0 || strcmp(argv[i], "-na") == 0) {
+			has_trust_override = true;
+			trust_override = false;
+			continue;
+		}
 		if (strcmp(argv[i], "--skill") == 0) {
 			if (i + 1 >= argc) {
 				fprintf(stderr, "tau: --skill requires a path\n");
@@ -530,7 +546,7 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
 	}
-	rc = tau_settings_load(cwd.data, &settings, &err);
+	rc = tau_settings_load_trusted(cwd.data, false, &settings, &err);
 	if (rc != TAU_OK) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		exit_code = 2;
@@ -541,18 +557,33 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
 	}
+	rc = tau_project_trust_resolve(cwd.data, agent_dir.data, has_trust_override, trust_override,
+								   settings.default_project_trust, &project_trusted, &err);
+	if (rc != TAU_OK) {
+		fprintf(stderr, "tau: %s\n", err.message);
+		exit_code = 2;
+		goto cleanup;
+	}
+	if (project_trusted) {
+		rc = tau_settings_load_trusted(cwd.data, true, &settings, &err);
+		if (rc != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			exit_code = 2;
+			goto cleanup;
+		}
+	}
 	if (!no_skills || skill_count != 0) {
-		rc = tau_skills_load(cwd.data, agent_dir.data, skill_paths, skill_count,
-							 !no_skills, &skills, &err);
+		rc = tau_skills_load_trusted(cwd.data, agent_dir.data, skill_paths, skill_count,
+									 !no_skills, project_trusted, &skills, &err);
 		if (rc != TAU_OK) {
 			fprintf(stderr, "tau: %s\n", err.message);
 			goto cleanup;
 		}
 	}
 	if (!no_prompt_templates || prompt_template_count != 0) {
-		rc = tau_prompt_templates_load(cwd.data, agent_dir.data, prompt_template_paths,
-									   prompt_template_count, !no_prompt_templates,
-									   &prompt_templates, &err);
+		rc = tau_prompt_templates_load_trusted(cwd.data, agent_dir.data, prompt_template_paths,
+											   prompt_template_count, !no_prompt_templates,
+											   project_trusted, &prompt_templates, &err);
 		if (rc != TAU_OK) {
 			fprintf(stderr, "tau: %s\n", err.message);
 			goto cleanup;
@@ -677,8 +708,8 @@ static int cmd_agent(int argc, char **argv, bool json) {
 	} else {
 		bool found = false;
 
-		rc = tau_prompt_file_load(cwd.data, agent_dir.data, "SYSTEM.md",
-								  &system_prompt_text, &found, &err);
+		rc = tau_prompt_file_load_trusted(cwd.data, agent_dir.data, "SYSTEM.md",
+										  project_trusted, &system_prompt_text, &found, &err);
 	}
 	if (rc == TAU_OK) {
 		if (append_prompt.len != 0) {
@@ -687,8 +718,9 @@ static int cmd_agent(int argc, char **argv, bool json) {
 		} else {
 			bool found = false;
 
-			rc = tau_prompt_file_load(cwd.data, agent_dir.data, "APPEND_SYSTEM.md",
-									  &append_prompt_text, &found, &err);
+			rc = tau_prompt_file_load_trusted(cwd.data, agent_dir.data, "APPEND_SYSTEM.md",
+											  project_trusted, &append_prompt_text, &found,
+											  &err);
 		}
 	}
 	if (rc == TAU_OK && !no_context_files) {

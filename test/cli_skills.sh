@@ -11,7 +11,8 @@ mkdir -p "$agent/skills/review" "$agent/skills/secret" \
 	"$project/.pi/skills/deploy" "$tmp/extra/pack"
 
 cat >"$agent/settings.json" <<'JSON'
-{"defaultProvider":"faux","defaultModel":"faux","compaction":{"enabled":false}}
+{"defaultProvider":"faux","defaultModel":"faux","compaction":{"enabled":false},
+ "defaultProjectTrust":"always"}
 JSON
 
 cat >"$agent/skills/review/SKILL.md" <<'SKILL'

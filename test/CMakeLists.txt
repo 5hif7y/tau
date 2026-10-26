@@ -58,6 +58,9 @@ add_test(NAME cli_session_flags COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_sessi
 add_test(NAME cli_settings COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_settings.sh
 	$<TARGET_FILE:tau>)
 
+add_test(NAME cli_trust COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_trust.sh
+	$<TARGET_FILE:tau>)
+
 add_test(NAME cli_compaction COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_compaction.sh
 	$<TARGET_FILE:tau>)
 

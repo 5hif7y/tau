@@ -37,6 +37,10 @@ int tau_prompt_resolve_input(const char *input, tau_str *out, tau_err *err);
 int tau_prompt_file_load(const char *cwd, const char *agent_dir, const char *filename,
 						 tau_str *out, bool *found, tau_err *err);
 
+/* Like tau_prompt_file_load, but ignores the project file when untrusted. */
+int tau_prompt_file_load_trusted(const char *cwd, const char *agent_dir, const char *filename,
+								 bool project_trusted, tau_str *out, bool *found, tau_err *err);
+
 /*
  * Compose the default coding-agent system prompt. A non-empty custom prompt
  * replaces the default preamble and skips the generated tools/rules sections,

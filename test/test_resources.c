@@ -141,6 +141,16 @@ static void test_prompt_files_and_build(void) {
 					 TAU_OK);
 	TAU_CHECK(found);
 	TAU_CHECK_STR_EQ(system.data, "project system");
+	TAU_CHECK_INT_EQ(tau_prompt_file_load_trusted(project.data, agent.data, "SYSTEM.md", false,
+												  &system, &found, &err),
+					 TAU_OK);
+	TAU_CHECK(found);
+	TAU_CHECK_STR_EQ(system.data, "global system");
+	TAU_CHECK_INT_EQ(tau_prompt_file_load_trusted(project.data, agent.data, "SYSTEM.md", true,
+												  &system, &found, &err),
+					 TAU_OK);
+	TAU_CHECK(found);
+	TAU_CHECK_STR_EQ(system.data, "project system");
 	TAU_CHECK_INT_EQ(tau_prompt_file_load(project.data, agent.data, "APPEND_SYSTEM.md",
 										  &append, &found, &err),
 					 TAU_OK);

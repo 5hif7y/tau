@@ -239,7 +239,8 @@ static int set_default_tools(tau_settings *settings, const tau_json *json, tau_e
 	return TAU_OK;
 }
 
-static int apply_settings(tau_settings *settings, const tau_json *json, tau_err *err) {
+static int apply_settings(tau_settings *settings, const tau_json *json, bool global_scope,
+						  tau_err *err) {
 	const char *value;
 	bool flag;
 	int64_t number;
@@ -293,6 +294,18 @@ static int apply_settings(tau_settings *settings, const tau_json *json, tau_err 
 		}
 		settings->compaction_keep_recent_tokens = (size_t)number;
 	}
+	if (global_scope) {
+		value = tau_json_get_str(json, "defaultProjectTrust");
+		if (value != NULL) {
+			if (strcmp(value, "always") == 0) {
+				settings->default_project_trust = TAU_PROJECT_TRUST_ALWAYS;
+			} else if (strcmp(value, "never") == 0) {
+				settings->default_project_trust = TAU_PROJECT_TRUST_NEVER;
+			} else {
+				settings->default_project_trust = TAU_PROJECT_TRUST_ASK;
+			}
+		}
+	}
 	return TAU_OK;
 }
 
@@ -337,6 +350,7 @@ void tau_settings_init(tau_settings *settings) {
 	settings->compaction_enabled = true;
 	settings->compaction_reserve_tokens = TAU_SETTINGS_DEFAULT_COMPACTION_RESERVE;
 	settings->compaction_keep_recent_tokens = TAU_SETTINGS_DEFAULT_COMPACTION_KEEP;
+	settings->default_project_trust = TAU_PROJECT_TRUST_ASK;
 }
 
 void tau_settings_free(tau_settings *settings) {
@@ -374,7 +388,8 @@ int tau_settings_agent_dir(tau_str *out, tau_err *err) {
 	return rc;
 }
 
-int tau_settings_load(const char *cwd, tau_settings *settings, tau_err *err) {
+int tau_settings_load_trusted(const char *cwd, bool project_trusted, tau_settings *settings,
+							  tau_err *err) {
 	tau_str agent_dir;
 	tau_str global_path;
 	tau_str project_dir;
@@ -402,21 +417,22 @@ int tau_settings_load(const char *cwd, tau_settings *settings, tau_err *err) {
 		rc = load_settings_file(global_path.data, &json, &found, err);
 	}
 	if (rc == TAU_OK && found) {
-		rc = apply_settings(settings, &json, err);
+		rc = apply_settings(settings, &json, true, err);
 	}
 	tau_json_free(&json);
 	tau_json_init(&json);
-	if (rc == TAU_OK) {
+	found = false;
+	if (rc == TAU_OK && project_trusted) {
 		rc = tau_path_join(&project_dir, cwd, ".pi", err);
 	}
-	if (rc == TAU_OK) {
+	if (rc == TAU_OK && project_trusted) {
 		rc = tau_path_join(&project_path, project_dir.data, "settings.json", err);
 	}
-	if (rc == TAU_OK) {
+	if (rc == TAU_OK && project_trusted) {
 		rc = load_settings_file(project_path.data, &json, &found, err);
 	}
-	if (rc == TAU_OK && found) {
-		rc = apply_settings(settings, &json, err);
+	if (rc == TAU_OK && project_trusted && found) {
+		rc = apply_settings(settings, &json, false, err);
 	}
 	if (rc == TAU_OK) {
 		rc = resolve_default_tools(settings, err);
@@ -427,4 +443,8 @@ int tau_settings_load(const char *cwd, tau_settings *settings, tau_err *err) {
 	tau_str_free(&global_path);
 	tau_str_free(&agent_dir);
 	return rc;
+}
+
+int tau_settings_load(const char *cwd, tau_settings *settings, tau_err *err) {
+	return tau_settings_load_trusted(cwd, true, settings, err);
 }

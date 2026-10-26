@@ -21,6 +21,14 @@ static void write_bytes(const char *path, const char *data, size_t len) {
 	TAU_CHECK_INT_EQ(tau_fs_write_file(path, data, len, &err), TAU_OK);
 }
 
+static void join_path(tau_str *out, const char *a, const char *b) {
+	tau_err err;
+
+	tau_str_init(out);
+	tau_err_clear(&err);
+	TAU_CHECK_INT_EQ(tau_path_join(out, a, b, &err), TAU_OK);
+}
+
 static const tau_prompt_template *find_template(const tau_prompt_templates *templates,
 												const char *name) {
 	size_t i;
@@ -275,7 +283,87 @@ static void test_load_and_expand(void) {
 	tau_str_free(&base);
 }
 
+static void test_trusted_load(void) {
+	tau_str base;
+	tau_str agent;
+	tau_str project;
+	tau_str agent_prompts;
+	tau_str project_pi;
+	tau_str project_prompts;
+	tau_str global_file;
+	tau_str project_file;
+	const char *explicit_paths[1];
+	tau_prompt_templates templates;
+	tau_err err;
+
+	tau_str_init(&base);
+	tau_str_init(&agent);
+	tau_str_init(&project);
+	tau_str_init(&agent_prompts);
+	tau_str_init(&project_pi);
+	tau_str_init(&project_prompts);
+	tau_str_init(&global_file);
+	tau_str_init(&project_file);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&base, &err), TAU_OK);
+	join_path(&agent, base.data, "agent");
+	join_path(&project, base.data, "project");
+	join_path(&agent_prompts, agent.data, "prompts");
+	join_path(&project_pi, project.data, ".pi");
+	join_path(&project_prompts, project_pi.data, "prompts");
+	TAU_CHECK_INT_EQ(tau_fs_mkdir_p(agent_prompts.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_mkdir_p(project_prompts.data, &err), TAU_OK);
+	join_path(&global_file, agent_prompts.data, "global.md");
+	join_path(&project_file, project_prompts.data, "project.md");
+	write_text(global_file.data, "Global $1\n");
+	write_text(project_file.data, "Project $1\n");
+
+	tau_prompt_templates_init(&templates);
+	TAU_CHECK_INT_EQ(tau_prompt_templates_load_trusted(project.data, agent.data, NULL, 0,
+												   true, false, &templates, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(templates.len, 1);
+	TAU_CHECK(find_template(&templates, "global") != NULL);
+	TAU_CHECK(find_template(&templates, "project") == NULL);
+	tau_prompt_templates_free(&templates);
+
+	tau_prompt_templates_init(&templates);
+	TAU_CHECK_INT_EQ(tau_prompt_templates_load_trusted(project.data, agent.data, NULL, 0,
+												   true, true, &templates, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(templates.len, 2);
+	TAU_CHECK(find_template(&templates, "global") != NULL);
+	TAU_CHECK(find_template(&templates, "project") != NULL);
+	tau_prompt_templates_free(&templates);
+
+	explicit_paths[0] = project_file.data;
+	tau_prompt_templates_init(&templates);
+	TAU_CHECK_INT_EQ(tau_prompt_templates_load_trusted(project.data, agent.data, explicit_paths,
+												   1, false, false, &templates, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(templates.len, 1);
+	TAU_CHECK(find_template(&templates, "project") != NULL);
+	tau_prompt_templates_free(&templates);
+
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(project_file.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(global_file.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(project_prompts.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(project_pi.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(agent_prompts.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(project.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(agent.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(base.data), 0);
+	tau_str_free(&project_file);
+	tau_str_free(&global_file);
+	tau_str_free(&project_prompts);
+	tau_str_free(&project_pi);
+	tau_str_free(&agent_prompts);
+	tau_str_free(&project);
+	tau_str_free(&agent);
+	tau_str_free(&base);
+}
+
 int main(void) {
 	test_load_and_expand();
+	test_trusted_load();
 	TAU_TEST_REPORT("test_prompts");
 }

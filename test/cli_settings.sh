@@ -11,7 +11,8 @@ mkdir -p "$agent" "$project/.pi"
 
 cat >"$agent/settings.json" <<'EOF'
 {"defaultProvider":"faux","defaultModel":"faux","defaultThinkingLevel":"low",
- "defaultTools":["read","bash"],"compaction":{"enabled":false,"reserveTokens":100}}
+ "defaultTools":["read","bash"],"compaction":{"enabled":false,"reserveTokens":100},
+ "defaultProjectTrust":"always"}
 EOF
 printf '%s\n' 'Project rules.' >"$project/AGENTS.md"
 printf '%s\n' 'Project system.' >"$project/.pi/SYSTEM.md"

@@ -10,7 +10,8 @@ project=$tmp/project
 mkdir -p "$agent/prompts" "$project/.pi/prompts" "$tmp/extra"
 
 cat >"$agent/settings.json" <<'EOF'
-{"defaultProvider":"faux","defaultModel":"faux","compaction":{"enabled":false}}
+{"defaultProvider":"faux","defaultModel":"faux","compaction":{"enabled":false},
+ "defaultProjectTrust":"always"}
 EOF
 
 cat >"$agent/prompts/global.md" <<'EOF'

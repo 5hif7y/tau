@@ -410,7 +410,89 @@ static void test_load_format_expand(void) {
 	tau_str_free(&base);
 }
 
+static void test_trusted_load(void) {
+	tau_str base;
+	tau_str agent;
+	tau_str project;
+	tau_str agent_skills;
+	tau_str project_pi;
+	tau_str project_skills;
+	tau_str global_file;
+	tau_str project_file;
+	const char *explicit_paths[1];
+	tau_skills skills;
+	tau_err err;
+
+	tau_str_init(&base);
+	tau_str_init(&agent);
+	tau_str_init(&project);
+	tau_str_init(&agent_skills);
+	tau_str_init(&project_pi);
+	tau_str_init(&project_skills);
+	tau_str_init(&global_file);
+	tau_str_init(&project_file);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&base, &err), TAU_OK);
+	join_path(&agent, base.data, "agent");
+	join_path(&project, base.data, "project");
+	join_path(&agent_skills, agent.data, "skills");
+	join_path(&project_pi, project.data, ".pi");
+	join_path(&project_skills, project_pi.data, "skills");
+	TAU_CHECK_INT_EQ(tau_fs_mkdir_p(agent_skills.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_mkdir_p(project_skills.data, &err), TAU_OK);
+	join_path(&global_file, agent_skills.data, "SKILL.md");
+	join_path(&project_file, project_skills.data, "SKILL.md");
+	write_text(global_file.data,
+			   "---\nname: global\ndescription: Global skill.\n---\nGlobal body\n");
+	write_text(project_file.data,
+			   "---\nname: project\ndescription: Project skill.\n---\nProject body\n");
+
+	tau_skills_init(&skills);
+	TAU_CHECK_INT_EQ(tau_skills_load_trusted(project.data, agent.data, NULL, 0, true, false,
+										 &skills, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(skills.len, 1);
+	TAU_CHECK(find_skill(&skills, "global") != NULL);
+	TAU_CHECK(find_skill(&skills, "project") == NULL);
+	tau_skills_free(&skills);
+
+	tau_skills_init(&skills);
+	TAU_CHECK_INT_EQ(tau_skills_load_trusted(project.data, agent.data, NULL, 0, true, true,
+										 &skills, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(skills.len, 2);
+	TAU_CHECK(find_skill(&skills, "global") != NULL);
+	TAU_CHECK(find_skill(&skills, "project") != NULL);
+	tau_skills_free(&skills);
+
+	explicit_paths[0] = project_file.data;
+	tau_skills_init(&skills);
+	TAU_CHECK_INT_EQ(tau_skills_load_trusted(project.data, agent.data, explicit_paths, 1,
+										 false, false, &skills, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(skills.len, 1);
+	TAU_CHECK(find_skill(&skills, "project") != NULL);
+	tau_skills_free(&skills);
+
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(project_file.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(global_file.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(project_skills.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(project_pi.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(agent_skills.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(project.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(agent.data), 0);
+	TAU_CHECK_INT_EQ(rmdir(base.data), 0);
+	tau_str_free(&project_file);
+	tau_str_free(&global_file);
+	tau_str_free(&project_skills);
+	tau_str_free(&project_pi);
+	tau_str_free(&agent_skills);
+	tau_str_free(&project);
+	tau_str_free(&agent);
+	tau_str_free(&base);
+}
+
 int main(void) {
 	test_load_format_expand();
+	test_trusted_load();
 	TAU_TEST_REPORT("test_skills");
 }

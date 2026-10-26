@@ -5,8 +5,8 @@ Estado: M2 y M3 completados. M4 (coding core) en progreso: las siete tools
 integradas (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el núcleo
 de sesiones JSONL v3 (con branching/fork, descubrimiento de directorio, flags
 de sesión, migración v1/v2 y extracción de ramas), compactación automática,
-totales de usage/costos por sesión, skills, prompt templates y `--mode json`
-están implementados. M3 (agent core) queda
+totales de usage/costos por sesión, project trust, skills, prompt templates y
+`--mode json` están implementados. M3 (agent core) queda
 cerrado con una divergencia consciente: los callbacks C de tools son síncronos
 y no se solapan, aunque el scheduling paralelo y el orden de eventos siguen a
 `pi`. Este documento es el plan operativo para retomar el trabajo después de
@@ -37,6 +37,7 @@ Documentos relacionados:
 - `RESUMEN-18.md`: prompt templates y expansión de comandos `/name`.
 - `RESUMEN-19.md`: skills, expansión `/skill:name` y sección del system prompt.
 - `RESUMEN-20.md`: totales de usage/costos y estadísticas de sesión.
+- `RESUMEN-21.md`: project trust, overrides de CLI y store de decisiones.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -114,20 +115,24 @@ proveedores.
   streaming y tool execution.
 - `src/coding/settings.[ch]`: capas `$TAU_CODING_AGENT_DIR/settings.json` y
   `<cwd>/.pi/settings.json`; `defaultProvider`, `defaultModel`,
-  `defaultThinkingLevel`, `defaultTools` (resueltos contra las siete tools) y
-  umbrales de compactación.
+  `defaultThinkingLevel`, `defaultTools` (resueltos contra las siete tools),
+  umbrales de compactación y `defaultProjectTrust` (sólo global).
+- `src/coding/trust.[ch]`: detección de recursos de proyecto que requieren
+  trust, lectura de `<agent_dir>/trust.json` y resolución no interactiva con
+  override, store y `defaultProjectTrust`.
 - `src/coding/resources.[ch]`: descubrimiento de `AGENTS.md`/`CLAUDE.md` desde
   el directorio del agente y los ancestros del cwd, carga de
   `SYSTEM.md`/`APPEND_SYSTEM.md` y composición del system prompt.
 - `src/cli/main.c`: `--version`, `--help`, `models list`, `--print` y
   `--mode json` con `--session`, `--session-dir`, `-c`, `--session-id`,
   `--fork`, `--no-session`, `--system-prompt`, `--append-system-prompt`,
-  `--no-context-files`, `--skill`, `--no-skills`/`-ns`, `--prompt-template` y
+  `--no-context-files`, `--approve`/`-a`, `--no-approve`/`-na`, `--skill`,
+  `--no-skills`/`-ns`, `--prompt-template` y
   `--no-prompt-templates`/`-np`.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
-- 56 tests CTest (38 unitarios + 18 CLI), verdes en Debug/Release GCC,
+- 58 tests CTest (39 unitarios + 19 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
 
@@ -156,10 +161,21 @@ proveedores.
 - Los contadores de tokens de `tau_session_stats_get` saturan en `UINT64_MAX`
   en vez de desbordar. Los totales de usage/costos agregan todas las entradas
   de la sesión, incluidas las compactadas, igual que `pi`.
+- El modo non-interactive no muestra el prompt de project trust ni escribe
+  `trust.json`: `--approve`/`--no-approve` son overrides por corrida. Si no hay
+  decisión guardada y `defaultProjectTrust` es `ask`, el proyecto queda
+  untrusted. El store es de sólo lectura y un JSON inválido es fatal.
+- Project trust controla `.pi/settings.json`, `.pi/SYSTEM.md`,
+  `.pi/APPEND_SYSTEM.md`, `.pi/skills` y `.pi/prompts`. `AGENTS.md`/`CLAUDE.md`
+  se cargan siempre, igual que `pi`. Las rutas explícitas `--skill` y
+  `--prompt-template` también se cargan siempre.
+- El detector de trust revisa las entradas de `.pi` que `pi` marca como
+  trust-requiring (incluidas `mcp.json`, `extensions` y `themes`), pero no
+  implementa `.agents/skills` en ancestros.
 
 ### No implementado (M4+)
 
-- Compactación manual y project trust.
+- Compactación manual.
 - RPC y API C estable.
 - TUI.
 
@@ -381,14 +397,14 @@ Progreso: las siete tools integradas, el núcleo de sesiones JSONL v3 con
 branching/fork, descubrimiento de directorio, flags de sesión en la CLI,
 migración v1/v2, extracción de ramas, filtrado de tools, `--print` unificado,
 `--mode json`, settings por capas, contexto `AGENTS.md`/`CLAUDE.md`, system
-prompt, compactación automática, totales de usage/costos, skills y prompt
-templates están implementados y testados. Siguiente: project trust y
-compactación manual.
+prompt, compactación automática, totales de usage/costos, project trust, skills
+y prompt templates están implementados y testados. Siguiente: compactación
+manual.
 
 - Sesiones JSONL v3, árbol, ramas, fork/clone, migración.
 - System prompt, AGENTS/CLAUDE, skills, prompt templates, settings, trust.
-  (AGENTS/CLAUDE, settings, system prompt, skills y prompt templates hechos;
-  trust queda pendiente)
+  (AGENTS/CLAUDE, settings, system prompt, skills, prompt templates y trust
+  hechos)
 - Tools `read`, `write`, `edit`, `bash`, `ls`, `grep`, `find`.
 - Compactación automática (hecha), manual, usage/costos (hechos), modos
   `text`/`print`/`json`.

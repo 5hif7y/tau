@@ -1,3 +1,7 @@
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+
 #include "platform/path.h"
 
 #include <stdlib.h>
@@ -73,6 +77,23 @@ int tau_path_normalize(const char *path, tau_str *out, tau_err *err) {
 		rc = tau_str_append_cstr(out, ".", err);
 	}
 	free(segments);
+	return rc;
+}
+
+int tau_path_canonical(const char *path, tau_str *out, tau_err *err) {
+	char *resolved;
+	int rc;
+
+	if (path == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "path", "null path or output");
+		return TAU_ERR_INVALID;
+	}
+	resolved = realpath(path, NULL);
+	if (resolved == NULL) {
+		return tau_path_normalize(path, out, err);
+	}
+	rc = tau_str_set(out, resolved, strlen(resolved), err);
+	free(resolved);
 	return rc;
 }
 

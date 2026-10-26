@@ -36,6 +36,15 @@ int tau_prompt_templates_load(const char *cwd, const char *agent_dir,
 							  tau_err *err);
 
 /*
+ * Like tau_prompt_templates_load, but skips the project .pi/prompts directory
+ * when project_trusted is false. Global and explicit paths are always loaded.
+ */
+int tau_prompt_templates_load_trusted(const char *cwd, const char *agent_dir,
+									  const char *const *paths, size_t path_count,
+									  bool include_defaults, bool project_trusted,
+									  tau_prompt_templates *out, tau_err *err);
+
+/*
  * Expand a leading /name command using the first matching template. Sets
  * expanded=true only when a template matched; otherwise the input is left
  * unchanged and out is empty.

@@ -211,7 +211,7 @@ tau/
       skills.c skills.h
       prompts.c prompts.h
       settings.c
-      trust.c
+      trust.c trust.h
       compaction.c
       usage.c
       tools/read.c write.c edit.c bash.c ls.c grep.c find.c truncate.c
@@ -590,8 +590,8 @@ Estado: en progreso. Las siete tools integradas, el núcleo de sesiones JSONL v3
 (header, árbol append-only, mensajes, entradas de setup, branching, fork,
 clone, descubrimiento de directorio, flags de sesión, migración v1/v2,
 filtrado de tools, settings por capas, contexto `AGENTS.md`/`CLAUDE.md`,
-system prompt, compactación automática, totales de usage/costos, skills,
-prompt templates y `--print` sobre el agent loop) y `--mode json` están
+system prompt, compactación automática, totales de usage/costos, project trust,
+skills, prompt templates y `--print` sobre el agent loop) y `--mode json` están
 implementados.
 
 Entregables:
@@ -600,8 +600,8 @@ Entregables:
   (branching/fork, clone, directorio por defecto, flags de CLI y migración
   hechos)
 - Contexto: `AGENTS.md`/`CLAUDE.md`, skills, prompt templates, settings,
-  project trust. (AGENTS/CLAUDE, settings, system prompt, skills y prompt
-  templates hechos; trust queda pendiente)
+  project trust. (AGENTS/CLAUDE, settings, system prompt, skills, prompt
+  templates y trust hechos)
 - Tools `read` (hecho), `write` (hecho), `edit` (hecho), `ls` (hecho),
   `find` (hecho), `grep` (hecho), `bash` (hecho), con truncado, límites de
   bytes/líneas y diff unificado.
@@ -613,9 +613,17 @@ Entregables:
 
 Divergencias de M4:
 
-- No se implementa el prompt de project trust: `.pi/settings.json`,
-  `.pi/SYSTEM.md` y `AGENTS.md`/`CLAUDE.md` del proyecto se cargan sin
-  confirmación.
+- El modo non-interactive no muestra el prompt de project trust ni escribe
+  `trust.json`: `--approve`/`--no-approve` son overrides por corrida. Sin
+  decisión guardada y con `defaultProjectTrust: ask`, el proyecto queda
+  untrusted. El store es de sólo lectura y un JSON inválido es fatal.
+- Project trust controla `.pi/settings.json`, `.pi/SYSTEM.md`,
+  `.pi/APPEND_SYSTEM.md`, `.pi/skills` y `.pi/prompts`. `AGENTS.md`/`CLAUDE.md`
+  se cargan siempre, igual que `pi`; las rutas explícitas `--skill` y
+  `--prompt-template` también.
+- El detector de trust revisa las entradas de `.pi` que `pi` marca como
+  trust-requiring (incluidas `mcp.json`, `extensions` y `themes`), pero no
+  implementa `.agents/skills` en ancestros.
 - Los modificadores de `defaultTools` (`+name`/`-name`) se resuelven contra las
   siete tools integradas, porque `tau` las habilita por defecto. `pi` parte de
   su lista por defecto de cuatro tools.
@@ -645,7 +653,8 @@ Divergencias de M4:
 
 Aceptación: sesión completa contra el proveedor `faux`; el JSONL emitido es
 equivalente al de `pi` tras normalizar IDs y timestamps; `pi` puede abrir una
-sesión escrita por `tau` y viceversa.
+sesión escrita por `tau` y viceversa; los recursos de proyecto respetan la
+decisión de trust.
 
 ### M5 - RPC y API C (3-4 semanas)
 
