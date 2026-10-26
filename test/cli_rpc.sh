@@ -494,6 +494,45 @@ grep -q 'line0$' "$full_path" || fail "bash full output missing head"
 grep -q 'line2100$' "$full_path" || fail "bash full output missing tail"
 rm -rf "$(dirname "$full_path")"
 
+# export_html writes a standalone HTML transcript and returns its path.
+export_session=$tmp/export.jsonl
+if ! out=$(run_rpc --session "$export_session" --faux-text "export response" <<EOF
+{"id":"p","type":"prompt","message":"export <me>"}
+{"id":"export","type":"export_html","outputPath":"$tmp/export.html"}
+{"id":"default","type":"export_html"}
+{"id":"relative","type":"export_html","outputPath":"relative.html"}
+EOF
+); then
+	fail "export_html RPC failed"
+fi
+expect '"id":"export","type":"response","command":"export_html","success":true,"data":{"path":"'"$tmp"'/export.html"}'
+expect '"id":"default","type":"response","command":"export_html","success":true,"data":{"path":"'"$project"'/tau-session-export.html"}'
+expect '"id":"relative","type":"response","command":"export_html","success":true,"data":{"path":"'"$project"'/relative.html"}'
+[ -f "$tmp/export.html" ] || fail "export_html output missing"
+[ -f "$project/tau-session-export.html" ] || fail "export_html default output missing"
+[ -f "$project/relative.html" ] || fail "export_html relative output missing"
+grep -q 'export &lt;me&gt;' "$tmp/export.html" || fail "export_html missing escaped user text"
+grep -q 'export response' "$tmp/export.html" || fail "export_html missing assistant text"
+
+# export_html rejects in-memory and not-yet-written sessions.
+if ! out=$(run_rpc --no-session --faux-text ok <<'EOF'
+{"id":"p","type":"prompt","message":"hello"}
+{"id":"export","type":"export_html"}
+EOF
+); then
+	fail "in-memory export RPC failed"
+fi
+expect '"id":"export","type":"response","command":"export_html","success":false'
+expect 'Cannot export in-memory session to HTML'
+if ! out=$(run_rpc --session "$tmp/empty-export.jsonl" <<'EOF'
+{"id":"export","type":"export_html"}
+EOF
+); then
+	fail "empty export RPC failed"
+fi
+expect '"id":"export","type":"response","command":"export_html","success":false'
+expect 'Nothing to export yet'
+
 # EOF with no commands exits cleanly.
 if ! out=$(printf '' | run_rpc --no-session --faux-text ok); then
 	fail "empty RPC session failed"

@@ -4,6 +4,7 @@
 #include "coding/bash_exec.h"
 #include "coding/compaction.h"
 #include "coding/events.h"
+#include "coding/export_html.h"
 #include "coding/usage.h"
 #include "core/json.h"
 #include "core/uuid.h"
@@ -2419,6 +2420,49 @@ static int rpc_bash(rpc_state *state, const char *id, const char *command, tau_e
 	return rc;
 }
 
+static int rpc_export_html(rpc_state *state, const char *id, const char *output_path,
+						   tau_err *err) {
+	char *path = NULL;
+	tau_err export_err;
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	yyjson_mut_val *data;
+	int rc;
+
+	tau_err_clear(&export_err);
+	rc = tau_export_html(state->runtime->session, output_path, state->runtime->cwd, &path,
+						 &export_err);
+	if (rc != TAU_OK) {
+		const char *message = error_text(&export_err, "failed to export session");
+
+		free(path);
+		return send_error(id, "export_html", message, err);
+	}
+	doc = response_new(id, "export_html", true, err);
+	if (doc == NULL) {
+		free(path);
+		return err != NULL && err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_doc_get_root(doc);
+	data = yyjson_mut_obj(doc);
+	if (data == NULL) {
+		yyjson_mut_doc_free(doc);
+		free(path);
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building response");
+		return TAU_ERR_NOMEM;
+	}
+	rc = add_str(doc, data, "path", path, err);
+	if (rc == TAU_OK) {
+		rc = add_val(doc, root, "data", data, err);
+	}
+	if (rc == TAU_OK) {
+		rc = send_doc(doc, err);
+	}
+	yyjson_mut_doc_free(doc);
+	free(path);
+	return rc;
+}
+
 static int rpc_set_queue_mode(rpc_state *state, const char *id, const char *command,
 							  const char *mode, bool steering, tau_err *err) {
 	tau_agent_queue_mode parsed;
@@ -2592,7 +2636,7 @@ static int rpc_dispatch(rpc_state *state, const tau_json *json, const char *id,
 		return rpc_bash(state, id, tau_json_get_str(json, "command"), err);
 	}
 	if (strcmp(type, "export_html") == 0) {
-		return send_error(id, type, "Command is not implemented yet", err);
+		return rpc_export_html(state, id, tau_json_get_str(json, "outputPath"), err);
 	}
 	{
 		char message[256];
