@@ -42,7 +42,17 @@ layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
 composition, automatic and manual context compaction, session usage/cost
 aggregation, project trust gating, skill discovery and expansion,
 prompt-template discovery and expansion, and `--mode json`. RPC is partially
-implemented in M5; the stable embedded C API remains pending.
+implemented in M5; the stable embedded C API remains pending. Work is paused
+after the RPC session-switching slice; see [RESUMEN-26.md](RESUMEN-26.md) for
+the verified state.
+
+Remaining M5 work, in proposed order:
+
+1. RPC `bash` and `export_html`.
+2. Stable embedded C API in `include/tau/`.
+3. RPC concurrency, explicit stdin/stdout backpressure, and signal shutdown.
+4. The Python RPC test client from `pi`.
+5. macOS compilation and test-suite verification.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -61,7 +71,7 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-19.md](RESUMEN-19.md), [RESUMEN-20.md](RESUMEN-20.md),
   [RESUMEN-21.md](RESUMEN-21.md), [RESUMEN-22.md](RESUMEN-22.md),
   [RESUMEN-23.md](RESUMEN-23.md), [RESUMEN-24.md](RESUMEN-24.md),
-  [RESUMEN-25.md](RESUMEN-25.md)
+  [RESUMEN-25.md](RESUMEN-25.md), [RESUMEN-26.md](RESUMEN-26.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior

@@ -683,12 +683,20 @@ manual/automática. `get_entries` acepta `since`; `compact` acepta
 `customInstructions`. `set_model`/`cycle_model` resuelven auth en caliente,
 persisten `model_change` y ajustan el thinking level al modelo destino.
 
+Estado de la pausa (2026-10-26): `HEAD` es
+`cf2c608 feat: add RPC session switching`; los 58 tests CTest pasan en Debug
+GCC, Release GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan. No hay una
+rebanada en curso. Ver `RESUMEN-26.md` para el estado y los pendientes
+ordenados.
+
 Entregables:
 
 - `--mode rpc`: 33 comandos, respuestas, eventos, `extension_ui_*`. (parcial)
+- Comandos RPC restantes `bash` y `export_html`. (pendiente)
 - Backpressure real en stdin/stdout. (pendiente; se usa `fwrite` bloqueante)
 - API C estable (`include/tau/`) para SDK embebido. (pendiente)
 - Cliente de prueba en Python (provisto por `pi`) apuntando a `tau`. (pendiente)
+- Verificación de compilación y suite en macOS. (pendiente)
 
 Divergencias de M5:
 
@@ -713,6 +721,15 @@ Divergencias de M5:
 - `set_auto_retry` sólo guarda el flag; el loop no configura retries.
 - `get_state` reporta `isStreaming:false`, `isCompacting:false` y
   `pendingMessageCount:0` por el diseño síncrono.
+
+Pendientes ordenados para retomar:
+
+1. RPC `bash` y el tratamiento de `bashExecution`/`bash_execution_update`.
+2. RPC `export_html`.
+3. API C estable en `include/tau/` con un consumidor de prueba.
+4. Concurrencia real de steering/abort, backpressure y cierre por señales.
+5. Cliente de prueba de `pi` en Python.
+6. Verificación en macOS.
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
 equivalente; cierre ordenado por EOF y señales. (aún no cumplida en su

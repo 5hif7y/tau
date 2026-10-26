@@ -1,11 +1,12 @@
 # PLAN-1 - Plan de acción inmediato
 
-Fecha: 2026-10-25
+Fecha: 2026-10-26
 Estado: M2, M3 y M4 completados. M5 (RPC y API C) en progreso: `--mode rpc`
 implementa el bucle JSONL, prompt/eventos, inspección de sesión, stats,
 compactación manual/automática, model switching (`set_model`/`cycle_model`),
 creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels, modos
-de cola y descubrimiento de comandos. La API C estable sigue pendiente. M4
+de cola y descubrimiento de comandos. La API C estable sigue pendiente. Hay una
+pausa documentada en `RESUMEN-26.md`; no hay una rebanada en curso. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -47,6 +48,8 @@ Documentos relacionados:
 - `RESUMEN-23.md`: primera rebanada de RPC JSONL.
 - `RESUMEN-24.md`: model switching en RPC.
 - `RESUMEN-25.md`: creación, cambio, fork/clone y nombres de sesión en RPC.
+- `RESUMEN-26.md`: estado del proyecto, verificación y pendientes antes de la
+  pausa.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -225,12 +228,26 @@ proveedores.
 - La API C embebida (`include/tau/`) todavía no existe; `rpc.h` es una interfaz
   interna de la CLI, no un ABI público.
 
-### No implementado (M5+)
+### Pendientes (M5+)
 
-- API C estable (`include/tau/`).
-- Comandos RPC restantes y concurrencia real de steering/abort.
-- Backpressure explícito de stdin/stdout más allá del bloqueo de `fwrite`.
-- TUI.
+Orden propuesto para retomar después de la pausa:
+
+1. RPC `bash`: ejecución en el cwd de la sesión y resultado con `output`,
+   `exitCode`, `cancelled`, `truncated` y `fullOutputPath`. Falta decidir si se
+   agrega el rol/mensaje `bashExecution` y sus campos de sesión, o si se
+   documenta una divergencia sin registrar el resultado en contexto. También
+   quedan `bash_execution_update` y el abort real.
+2. RPC `export_html`: exportar la sesión a HTML. La paridad completa incluye
+   temas, assets, renderers de tools y markdown; una primera rebanada puede
+   cubrir un export básico y documentar lo faltante.
+3. API C estable (`include/tau/`): headers públicos, tipos opacos, ownership
+   documentado, instalación/export y un test de consumidor embebido.
+4. Concurrencia y backpressure RPC: procesar `steer`, `follow_up`, `abort` y
+   `abort_bash` durante un prompt; responder `prompt` al inicio; backpressure
+   explícito de stdin/stdout y cierre ordenado por señales.
+5. Cliente de prueba en Python (el provisto por `pi`) apuntando a `tau`.
+6. Verificación de compilación y suite en macOS con Clang.
+7. TUI (M6), diferida hasta cerrar M5 y validar paridad non-interactive.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
 
@@ -464,10 +481,15 @@ RPC y API C.
 
 ### M5 - RPC y API C
 
-- 33 comandos RPC, eventos, `extension_ui_*`.
-- Backpressure stdin/stdout.
-- API C estable en `include/tau/`.
-- Cliente de prueba de `pi` apuntando a `tau`.
+Estado: parcial y en pausa. El bucle JSONL y la mayoría de los comandos están
+implementados; faltan `bash`, `export_html`, la API C estable, la concurrencia
+real, el backpressure explícito y el cliente de prueba de `pi`. Ver
+`RESUMEN-26.md` para el estado y los pendientes ordenados.
+
+- 33 comandos RPC, eventos, `extension_ui_*`. (parcial)
+- Backpressure stdin/stdout. (pendiente)
+- API C estable en `include/tau/`. (pendiente)
+- Cliente de prueba de `pi` apuntando a `tau`. (pendiente)
 
 ## 5. Decisiones y supuestos
 
@@ -543,3 +565,15 @@ RPC y API C.
 37. [x] Implementar compactación manual (`--compact [instructions]`) y
     eventos JSON.
 38. [x] Actualizar `docs/PORT-PLAN.md`, `README.md` y `RESUMEN-22.md`.
+39. [x] Implementar la primera rebanada de RPC JSONL (`RESUMEN-23.md`).
+40. [x] Implementar model switching y thinking levels en RPC (`RESUMEN-24.md`).
+41. [x] Implementar comandos de sesión y nombres en RPC (`RESUMEN-25.md`).
+42. [x] Correr la matriz completa de cinco builds y publicar
+    `cf2c608 feat: add RPC session switching`.
+43. [x] Documentar estado, verificación y pendientes en `RESUMEN-26.md`.
+44. [ ] Implementar RPC `bash` y decidir el tratamiento de `bashExecution`.
+45. [ ] Implementar RPC `export_html`.
+46. [ ] Extraer la API C estable en `include/tau/` y un consumidor de prueba.
+47. [ ] Añadir concurrencia real, backpressure y cierre ordenado por señales.
+48. [ ] Correr el cliente de prueba de `pi` y verificar macOS.
+49. [ ] Retomar M6 (TUI) después de cerrar M5.
