@@ -1,6 +1,7 @@
 #include "cli/rpc.h"
 
 #include "agent/agent.h"
+#include "coding/bash_exec.h"
 #include "coding/compaction.h"
 #include "coding/events.h"
 #include "coding/usage.h"
@@ -42,6 +43,15 @@ static int add_str(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key,
 static int add_uint(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, uint64_t value,
 					tau_err *err) {
 	if (!yyjson_mut_obj_add_uint(doc, obj, key, value)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building JSON");
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int add_int(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, int value,
+				   tau_err *err) {
+	if (!yyjson_mut_obj_add_int(doc, obj, key, (int64_t)value)) {
 		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building JSON");
 		return TAU_ERR_NOMEM;
 	}
@@ -2347,6 +2357,68 @@ static int rpc_set_session_name(rpc_state *state, const char *id, const char *na
 	return send_ok(id, "set_session_name", err);
 }
 
+static int rpc_bash(rpc_state *state, const char *id, const char *command, tau_err *err) {
+	tau_bash_result result;
+	tau_err run_err;
+	const char *cwd;
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	yyjson_mut_val *data;
+	int rc;
+
+	if (command == NULL) {
+		return send_error(id, "bash", "Missing command", err);
+	}
+	cwd = tau_session_cwd(state->runtime->session);
+	if (cwd == NULL || cwd[0] == '\0') {
+		cwd = state->runtime->cwd;
+	}
+	tau_bash_result_init(&result);
+	tau_err_clear(&run_err);
+	rc = tau_bash_execute(command, cwd, &result, &run_err);
+	if (rc != TAU_OK) {
+		const char *message = error_text(&run_err, "failed to run command");
+
+		tau_bash_result_free(&result);
+		return send_error(id, "bash", message, err);
+	}
+	doc = response_new(id, "bash", true, err);
+	if (doc == NULL) {
+		tau_bash_result_free(&result);
+		return err != NULL && err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_doc_get_root(doc);
+	data = yyjson_mut_obj(doc);
+	if (data == NULL) {
+		yyjson_mut_doc_free(doc);
+		tau_bash_result_free(&result);
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building response");
+		return TAU_ERR_NOMEM;
+	}
+	rc = add_str(doc, data, "output", result.output != NULL ? result.output : "", err);
+	if (rc == TAU_OK && result.has_exit_code) {
+		rc = add_int(doc, data, "exitCode", result.exit_code, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_bool(doc, data, "cancelled", result.cancelled, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_bool(doc, data, "truncated", result.truncated, err);
+	}
+	if (rc == TAU_OK && result.full_output_path != NULL) {
+		rc = add_str(doc, data, "fullOutputPath", result.full_output_path, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_val(doc, root, "data", data, err);
+	}
+	if (rc == TAU_OK) {
+		rc = send_doc(doc, err);
+	}
+	yyjson_mut_doc_free(doc);
+	tau_bash_result_free(&result);
+	return rc;
+}
+
 static int rpc_set_queue_mode(rpc_state *state, const char *id, const char *command,
 							  const char *mode, bool steering, tau_err *err) {
 	tau_agent_queue_mode parsed;
@@ -2511,7 +2583,15 @@ static int rpc_dispatch(rpc_state *state, const tau_json *json, const char *id,
 	if (strcmp(type, "set_session_name") == 0) {
 		return rpc_set_session_name(state, id, tau_json_get_str(json, "name"), err);
 	}
-	if (strcmp(type, "export_html") == 0 || strcmp(type, "bash") == 0) {
+	if (strcmp(type, "bash") == 0) {
+		bool exclude_from_context = false;
+
+		/* Accepted for wire compatibility; bash results are not recorded yet. */
+		(void)tau_json_get_bool(json, "excludeFromContext", &exclude_from_context);
+		(void)exclude_from_context;
+		return rpc_bash(state, id, tau_json_get_str(json, "command"), err);
+	}
+	if (strcmp(type, "export_html") == 0) {
 		return send_error(id, type, "Command is not implemented yet", err);
 	}
 	{

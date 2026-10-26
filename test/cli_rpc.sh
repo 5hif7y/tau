@@ -459,6 +459,41 @@ expect_line '"id":"messages"' '"text":"memory clone"'
 expect '"id":"switch","type":"response","command":"switch_session","success":false'
 expect 'disabled by --no-session'
 
+# bash runs in the session cwd and returns the sanitized result.
+if ! out=$(run_rpc --no-session <<'EOF'
+{"id":"basic","type":"bash","command":"printf hello"}
+{"id":"fail","type":"bash","command":"printf out; printf err >&2; exit 3"}
+{"id":"cwd","type":"bash","command":"pwd"}
+{"id":"ansi","type":"bash","command":"printf '\\033[31mred\\033[0m\\r\\n'"}
+{"id":"empty","type":"bash","command":""}
+{"id":"missing","type":"bash"}
+{"id":"excluded","type":"bash","command":"printf hidden","excludeFromContext":true}
+{"id":"trunc","type":"bash","command":"i=0; while [ $i -lt 2101 ]; do echo line$i; i=$((i+1)); done"}
+EOF
+); then
+	fail "bash RPC failed"
+fi
+expect '"id":"basic","type":"response","command":"bash","success":true,"data":{"output":"hello","exitCode":0,"cancelled":false,"truncated":false}'
+expect_line '"id":"fail"' '"exitCode":3'
+expect_line '"id":"fail"' 'out'
+expect_line '"id":"fail"' 'err'
+cwd_line=$(printf '%s\n' "$out" | grep -F '"id":"cwd"')
+printf '%s\n' "$cwd_line" | grep -Fq "\"output\":\"$project" || fail "bash cwd mismatch"
+expect_line '"id":"ansi"' '"output":"red\n"'
+expect_line '"id":"empty"' '"output":""'
+expect '"id":"missing","type":"response","command":"bash","success":false,"error":"Missing command"'
+expect_line '"id":"excluded"' '"output":"hidden"'
+trunc_line=$(printf '%s\n' "$out" | grep -F '"id":"trunc"')
+printf '%s\n' "$trunc_line" | grep -Fq '"truncated":true' || fail "bash did not truncate"
+printf '%s\n' "$trunc_line" | grep -Fq '"output":"line101\n' || fail "bash truncated head"
+printf '%s\n' "$trunc_line" | grep -Fq 'line2100\n' || fail "bash missing truncated tail"
+full_path=$(printf '%s\n' "$trunc_line" | sed -n 's/.*"fullOutputPath":"\([^"]*\)".*/\1/p')
+[ -n "$full_path" ] || fail "bash missing full output path"
+[ -f "$full_path" ] || fail "bash full output file missing"
+grep -q 'line0$' "$full_path" || fail "bash full output missing head"
+grep -q 'line2100$' "$full_path" || fail "bash full output missing tail"
+rm -rf "$(dirname "$full_path")"
+
 # EOF with no commands exits cleanly.
 if ! out=$(printf '' | run_rpc --no-session --faux-text ok); then
 	fail "empty RPC session failed"
