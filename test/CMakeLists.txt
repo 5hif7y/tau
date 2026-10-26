@@ -1,6 +1,7 @@
 file(GLOB tau_test_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.c)
 
 find_package(Threads REQUIRED)
+find_package(Python3 COMPONENTS Interpreter QUIET)
 
 add_library(tau_test_support STATIC support/test_server.c support/test_fixture.c)
 target_include_directories(tau_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -66,6 +67,11 @@ add_test(NAME cli_compaction COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_compacti
 
 add_test(NAME cli_rpc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_rpc.sh
 	$<TARGET_FILE:tau>)
+
+if(Python3_Interpreter_FOUND)
+	add_test(NAME cli_rpc_python COMMAND ${Python3_EXECUTABLE}
+		${CMAKE_CURRENT_SOURCE_DIR}/rpc_client.py $<TARGET_FILE:tau>)
+endif()
 
 add_test(NAME cli_prompts COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_prompts.sh
 	$<TARGET_FILE:tau>)
