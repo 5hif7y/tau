@@ -15,7 +15,6 @@
 
 typedef struct {
 	tau_rpc_runtime *runtime;
-	tau_ai_model_spec spec;
 	tau_agent_queue_mode steering_mode;
 	tau_agent_queue_mode follow_up_mode;
 	bool auto_retry;
@@ -299,8 +298,123 @@ static yyjson_mut_val *model_value(yyjson_mut_doc *doc, const tau_ai_model_spec 
 	return obj;
 }
 
+static bool spec_matches(const tau_ai_model_spec *spec, const char *provider, const char *id) {
+	return strcmp(spec->provider, provider) == 0 && strcmp(spec->id, id) == 0;
+}
+
+static bool current_in_catalog(const rpc_state *state) {
+	size_t i;
+
+	for (i = 0; i < tau_ai_catalog_count(); i++) {
+		const tau_ai_model *info = tau_ai_catalog_at(i);
+
+		if (spec_matches(&state->runtime->spec, info->provider, info->id)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool current_is_faux(const rpc_state *state) {
+	return strcmp(state->runtime->spec.provider, "faux") == 0;
+}
+
+static bool catalog_has_faux(void) {
+	size_t i;
+
+	for (i = 0; i < tau_ai_catalog_count(); i++) {
+		const tau_ai_model *info = tau_ai_catalog_at(i);
+
+		if (strcmp(info->provider, "faux") == 0 && strcmp(info->id, "faux") == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool model_has_auth(rpc_state *state, const char *provider) {
+	tau_ai_auth probe;
+	tau_err probe_err;
+	bool available;
+
+	if (strcmp(provider, "faux") == 0) {
+		return true;
+	}
+	tau_ai_auth_init(&probe);
+	tau_err_clear(&probe_err);
+	available = tau_ai_auth_resolve_default(&probe, provider, state->runtime->api_key_opt,
+											&probe_err) == TAU_OK;
+	tau_ai_auth_free(&probe);
+	return available;
+}
+
+static void spec_from_info(tau_ai_model_spec *spec, const tau_ai_model *info) {
+	memset(spec, 0, sizeof(*spec));
+	(void)snprintf(spec->provider, sizeof(spec->provider), "%s", info->provider);
+	(void)snprintf(spec->id, sizeof(spec->id), "%s", info->id);
+}
+
+static size_t available_model_count(rpc_state *state) {
+	size_t count = 0;
+	size_t i;
+
+	for (i = 0; i < tau_ai_catalog_count(); i++) {
+		const tau_ai_model *info = tau_ai_catalog_at(i);
+
+		if (spec_matches(&state->runtime->spec, info->provider, info->id) ||
+			model_has_auth(state, info->provider)) {
+			count++;
+		}
+	}
+	if (!current_in_catalog(state)) {
+		count++;
+	}
+	if (!current_is_faux(state) && !catalog_has_faux()) {
+		count++;
+	}
+	return count;
+}
+
+static bool available_model_at(rpc_state *state, size_t index, tau_ai_model_spec *spec,
+							   const tau_ai_model **info) {
+	size_t i;
+
+	for (i = 0; i < tau_ai_catalog_count(); i++) {
+		const tau_ai_model *candidate = tau_ai_catalog_at(i);
+
+		if (!spec_matches(&state->runtime->spec, candidate->provider, candidate->id) &&
+			!model_has_auth(state, candidate->provider)) {
+			continue;
+		}
+		if (index == 0) {
+			spec_from_info(spec, candidate);
+			*info = candidate;
+			return true;
+		}
+		index--;
+	}
+	if (!current_in_catalog(state)) {
+		if (index == 0) {
+			*spec = state->runtime->spec;
+			*info = state->runtime->model_info;
+			return true;
+		}
+		index--;
+	}
+	if (!current_is_faux(state) && !catalog_has_faux()) {
+		if (index == 0) {
+			memset(spec, 0, sizeof(*spec));
+			(void)snprintf(spec->provider, sizeof(spec->provider), "%s", "faux");
+			(void)snprintf(spec->id, sizeof(spec->id), "%s", "faux");
+			*info = NULL;
+			return true;
+		}
+	}
+	return false;
+}
+
 static const char *effective_thinking(const rpc_state *state) {
-	return state->spec.has_thinking ? state->spec.thinking : "off";
+	return state->runtime->spec.has_thinking ? state->runtime->spec.thinking : "off";
 }
 
 static bool model_reasoning(const rpc_state *state) {
@@ -539,9 +653,9 @@ static int run_compaction(rpc_state *state, const char *custom_instructions,
 	options.provider = &provider;
 	options.base_url = state->runtime->base_url;
 	options.api_key = state->runtime->api_key;
-	options.provider_id = state->spec.provider;
-	options.model_id = state->spec.id;
-	options.thinking_level = state->spec.has_thinking ? state->spec.thinking : NULL;
+	options.provider_id = state->runtime->spec.provider;
+	options.model_id = state->runtime->spec.id;
+	options.thinking_level = state->runtime->spec.has_thinking ? state->runtime->spec.thinking : NULL;
 	options.custom_instructions = custom_instructions;
 	options.keep_recent_tokens = state->runtime->settings->compaction_keep_recent_tokens;
 	options.require_plan = require_plan;
@@ -636,7 +750,7 @@ static int rpc_prompt(rpc_state *state, const char *id, const char *message, tau
 	config.provider = state->runtime->provider;
 	config.base_url = state->runtime->base_url;
 	config.api_key = state->runtime->api_key;
-	config.model = state->spec.id;
+	config.model = state->runtime->spec.id;
 	config.system_prompt = state->runtime->system_prompt;
 	config.tools = state->runtime->tool_list;
 	config.tool_len = state->runtime->tool_count;
@@ -644,7 +758,7 @@ static int rpc_prompt(rpc_state *state, const char *id, const char *message, tau
 	config.steering_mode = state->steering_mode;
 	config.follow_up_mode = state->follow_up_mode;
 	config.max_tokens = state->runtime->max_tokens;
-	config.thinking_level = state->spec.has_thinking ? state->spec.thinking : NULL;
+	config.thinking_level = state->runtime->spec.has_thinking ? state->runtime->spec.thinking : NULL;
 	config.on_event = rpc_event_cb;
 	config.event_ctx = &out;
 
@@ -759,7 +873,7 @@ static int rpc_get_state(rpc_state *state, const char *id, tau_err *err) {
 	}
 	root = yyjson_mut_doc_get_root(doc);
 	data = yyjson_mut_obj(doc);
-	model = model_value(doc, &state->spec, state->runtime->model_info, err);
+	model = model_value(doc, &state->runtime->spec, state->runtime->model_info, err);
 	rc = model != NULL && data != NULL ? TAU_OK : TAU_ERR_NOMEM;
 	if (rc != TAU_OK && err->code == TAU_OK) {
 		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building state");
@@ -1360,6 +1474,7 @@ static int rpc_get_available_models(rpc_state *state, const char *id, tau_err *e
 	yyjson_mut_val *data;
 	yyjson_mut_val *models;
 	size_t i;
+	size_t model_count;
 	int rc;
 
 	if (doc == NULL) {
@@ -1374,43 +1489,18 @@ static int rpc_get_available_models(rpc_state *state, const char *id, tau_err *e
 		return TAU_ERR_NOMEM;
 	}
 	rc = TAU_OK;
-	{
-		yyjson_mut_val *model =
-			model_value(doc, &state->spec, state->runtime->model_info, err);
-
-		if (model == NULL || !yyjson_mut_arr_append(models, model)) {
-			tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building models");
-			rc = TAU_ERR_NOMEM;
-		}
-	}
-	for (i = 0; rc == TAU_OK && i < tau_ai_catalog_count(); i++) {
-		const tau_ai_model *info = tau_ai_catalog_at(i);
+	model_count = available_model_count(state);
+	for (i = 0; rc == TAU_OK && i < model_count; i++) {
 		tau_ai_model_spec spec;
+		const tau_ai_model *info = NULL;
 		yyjson_mut_val *model;
 
-		if (strcmp(info->provider, state->spec.provider) == 0 &&
-			strcmp(info->id, state->spec.id) == 0) {
-			continue;
+		if (!available_model_at(state, i, &spec, &info)) {
+			tau_err_set(err, TAU_ERR_STATE, "rpc", "model list changed unexpectedly");
+			rc = TAU_ERR_STATE;
+			break;
 		}
-		memset(&spec, 0, sizeof(spec));
-		(void)snprintf(spec.provider, sizeof(spec.provider), "%s", info->provider);
-		(void)snprintf(spec.id, sizeof(spec.id), "%s", info->id);
 		model = model_value(doc, &spec, info, err);
-		if (model == NULL || !yyjson_mut_arr_append(models, model)) {
-			tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building models");
-			rc = TAU_ERR_NOMEM;
-		}
-	}
-	if (rc == TAU_OK && !state->runtime->use_faux &&
-		!(strcmp(state->spec.provider, "faux") == 0 &&
-		  strcmp(state->spec.id, "faux") == 0)) {
-		tau_ai_model_spec spec;
-		yyjson_mut_val *model;
-
-		memset(&spec, 0, sizeof(spec));
-		(void)snprintf(spec.provider, sizeof(spec.provider), "%s", "faux");
-		(void)snprintf(spec.id, sizeof(spec.id), "%s", "faux");
-		model = model_value(doc, &spec, NULL, err);
 		if (model == NULL || !yyjson_mut_arr_append(models, model)) {
 			tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building models");
 			rc = TAU_ERR_NOMEM;
@@ -1481,11 +1571,11 @@ static int apply_thinking_level(rpc_state *state, const char *level, tau_err *er
 		return TAU_OK;
 	}
 	if (strcmp(level, "off") == 0) {
-		state->spec.has_thinking = false;
-		state->spec.thinking[0] = '\0';
+		state->runtime->spec.has_thinking = false;
+		state->runtime->spec.thinking[0] = '\0';
 	} else {
-		(void)snprintf(state->spec.thinking, sizeof(state->spec.thinking), "%s", level);
-		state->spec.has_thinking = true;
+		(void)snprintf(state->runtime->spec.thinking, sizeof(state->runtime->spec.thinking), "%s", level);
+		state->runtime->spec.has_thinking = true;
 	}
 	rc = tau_session_append_thinking_level_change(state->runtime->session, level, NULL, err);
 	if (rc == TAU_OK) {
@@ -1561,6 +1651,259 @@ static int rpc_cycle_thinking_level(rpc_state *state, const char *id, tau_err *e
 		return TAU_ERR_NOMEM;
 	}
 	rc = add_str(doc, data, "level", next, err);
+	if (rc == TAU_OK) {
+		rc = add_val(doc, root, "data", data, err);
+	}
+	if (rc == TAU_OK) {
+		rc = send_doc(doc, err);
+	}
+	yyjson_mut_doc_free(doc);
+	return rc;
+}
+
+static const char *thinking_for_model(rpc_state *state, const tau_ai_model *info) {
+	const tau_ai_model_spec *current = &state->runtime->spec;
+
+	if (info == NULL || !info->reasoning) {
+		return "off";
+	}
+	if (state->runtime->settings->default_thinking_level != NULL &&
+		tau_ai_thinking_level_valid(state->runtime->settings->default_thinking_level)) {
+		return state->runtime->settings->default_thinking_level;
+	}
+	if (current->has_thinking && tau_ai_thinking_level_valid(current->thinking)) {
+		return current->thinking;
+	}
+	return "off";
+}
+
+static int apply_model(rpc_state *state, const tau_ai_model_spec *next,
+					   const tau_ai_model *info, tau_err *err) {
+	tau_rpc_runtime *runtime = state->runtime;
+	tau_ai_model_spec spec = *next;
+	const tau_ai_provider *provider;
+	const char *base_url = NULL;
+	const char *api_key = NULL;
+	const char *api;
+	const char *level;
+	bool use_faux;
+	bool old_has_thinking;
+	char old_thinking[16];
+	int rc;
+
+	if (strcmp(spec.provider, "faux") == 0) {
+		api = "faux";
+		use_faux = true;
+	} else if (info != NULL) {
+		api = info->api;
+		use_faux = false;
+	} else if (strcmp(spec.provider, "anthropic") == 0) {
+		api = "anthropic-messages";
+		use_faux = false;
+	} else if (strcmp(spec.provider, "openai") == 0) {
+		api = "openai-completions";
+		use_faux = false;
+	} else {
+		tau_err_set(err, TAU_ERR_INVALID, "rpc", "unknown provider '%s'", spec.provider);
+		return TAU_ERR_INVALID;
+	}
+
+	if (use_faux) {
+		if (runtime->faux == NULL || runtime->faux_ready == NULL) {
+			tau_err_set(err, TAU_ERR_INVALID, "rpc", "missing faux provider state");
+			return TAU_ERR_INVALID;
+		}
+		if (!*runtime->faux_ready) {
+			const char *text = runtime->faux_text != NULL ? runtime->faux_text
+														 : "faux response";
+
+			tau_ai_faux_init(runtime->faux);
+			*runtime->faux_ready = true;
+			rc = tau_ai_faux_set_text(runtime->faux, text, strlen(text), err);
+			if (rc != TAU_OK) {
+				return rc;
+			}
+		}
+		runtime->faux_provider = tau_ai_provider_faux(runtime->faux);
+		provider = &runtime->faux_provider;
+	} else {
+		if (runtime->auth == NULL) {
+			tau_err_set(err, TAU_ERR_INVALID, "rpc", "missing auth state");
+			return TAU_ERR_INVALID;
+		}
+		rc = tau_ai_auth_resolve_default(runtime->auth, spec.provider,
+										 runtime->api_key_opt, err);
+		if (rc != TAU_OK) {
+			return rc;
+		}
+		provider = tau_ai_provider_find(api);
+		if (provider == NULL) {
+			tau_err_set(err, TAU_ERR_UNSUPPORTED, "rpc",
+						"provider API '%s' is not implemented", api);
+			return TAU_ERR_UNSUPPORTED;
+		}
+		api_key = runtime->auth->api_key;
+		base_url = runtime->base_url_override != NULL
+					   ? runtime->base_url_override
+					   : (info != NULL ? info->base_url : NULL);
+	}
+
+	level = thinking_for_model(state, info);
+	spec.has_thinking = strcmp(level, "off") != 0;
+	if (spec.has_thinking) {
+		(void)snprintf(spec.thinking, sizeof(spec.thinking), "%s", level);
+	} else {
+		spec.thinking[0] = '\0';
+	}
+
+	old_has_thinking = runtime->spec.has_thinking;
+	(void)snprintf(old_thinking, sizeof(old_thinking), "%s", runtime->spec.thinking);
+	runtime->spec = spec;
+	runtime->spec.has_thinking = old_has_thinking;
+	(void)snprintf(runtime->spec.thinking, sizeof(runtime->spec.thinking), "%s",
+				   old_thinking);
+	runtime->model_info = info;
+	runtime->provider = provider;
+	runtime->base_url = base_url;
+	runtime->api_key = api_key;
+	runtime->use_faux = use_faux;
+
+	rc = tau_session_append_model_change(runtime->session, spec.provider, spec.id, NULL, err);
+	if (rc == TAU_OK) {
+		rc = tau_session_flush(runtime->session, err);
+	}
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	return apply_thinking_level(state, level, err);
+}
+
+static int send_model_data(const char *id, const char *command, rpc_state *state,
+						   tau_err *err) {
+	yyjson_mut_doc *doc = response_new(id, command, true, err);
+	yyjson_mut_val *root;
+	yyjson_mut_val *model;
+	int rc;
+
+	if (doc == NULL) {
+		return err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_doc_get_root(doc);
+	model = model_value(doc, &state->runtime->spec, state->runtime->model_info, err);
+	if (model == NULL) {
+		yyjson_mut_doc_free(doc);
+		return err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+	}
+	rc = add_val(doc, root, "data", model, err);
+	if (rc == TAU_OK) {
+		rc = send_doc(doc, err);
+	}
+	yyjson_mut_doc_free(doc);
+	return rc;
+}
+
+static int rpc_set_model(rpc_state *state, const char *id, const char *provider,
+						 const char *model_id, tau_err *err) {
+	tau_ai_model_spec spec;
+	const tau_ai_model *info = NULL;
+	size_t count;
+	size_t i;
+	bool found = false;
+	int rc;
+
+	if (provider == NULL || model_id == NULL) {
+		return send_error(id, "set_model", "Missing provider or modelId", err);
+	}
+	count = available_model_count(state);
+	for (i = 0; i < count; i++) {
+		if (!available_model_at(state, i, &spec, &info)) {
+			break;
+		}
+		if (spec_matches(&spec, provider, model_id)) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		char message[256];
+
+		if (tau_ai_catalog_find(provider, model_id) != NULL &&
+			!model_has_auth(state, provider)) {
+			(void)snprintf(message, sizeof(message), "No API key for %s/%s", provider,
+						   model_id);
+		} else {
+			(void)snprintf(message, sizeof(message), "Model not found: %s/%s", provider,
+						   model_id);
+		}
+		return send_error(id, "set_model", message, err);
+	}
+	rc = apply_model(state, &spec, info, err);
+	if (rc != TAU_OK) {
+		return send_error(id, "set_model", error_text(err, "failed to switch model"), err);
+	}
+	return send_model_data(id, "set_model", state, err);
+}
+
+static int rpc_cycle_model(rpc_state *state, const char *id, tau_err *err) {
+	tau_ai_model_spec spec;
+	const tau_ai_model *info = NULL;
+	size_t count = available_model_count(state);
+	size_t current_index = 0;
+	size_t next_index;
+	size_t i;
+	bool found = false;
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	yyjson_mut_val *data;
+	yyjson_mut_val *model;
+	int rc;
+
+	if (count <= 1) {
+		return send_null_data(id, "cycle_model", err);
+	}
+	for (i = 0; i < count; i++) {
+		tau_ai_model_spec candidate;
+		const tau_ai_model *candidate_info = NULL;
+
+		if (!available_model_at(state, i, &candidate, &candidate_info)) {
+			break;
+		}
+		if (spec_matches(&candidate, state->runtime->spec.provider,
+						 state->runtime->spec.id)) {
+			current_index = i;
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		current_index = 0;
+	}
+	next_index = (current_index + 1) % count;
+	if (!available_model_at(state, next_index, &spec, &info)) {
+		return send_error(id, "cycle_model", "No model available", err);
+	}
+	rc = apply_model(state, &spec, info, err);
+	if (rc != TAU_OK) {
+		return send_error(id, "cycle_model", error_text(err, "failed to cycle model"), err);
+	}
+	doc = response_new(id, "cycle_model", true, err);
+	if (doc == NULL) {
+		return err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_doc_get_root(doc);
+	data = yyjson_mut_obj(doc);
+	model = model_value(doc, &state->runtime->spec, state->runtime->model_info, err);
+	if (data == NULL || model == NULL) {
+		yyjson_mut_doc_free(doc);
+		return err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+	}
+	rc = add_val(doc, data, "model", model, err);
+	if (rc == TAU_OK) {
+		rc = add_str(doc, data, "thinkingLevel", effective_thinking(state), err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_bool(doc, data, "isScoped", false, err);
+	}
 	if (rc == TAU_OK) {
 		rc = add_val(doc, root, "data", data, err);
 	}
@@ -1667,6 +2010,13 @@ static int rpc_dispatch(rpc_state *state, const tau_json *json, const char *id,
 	if (strcmp(type, "get_available_models") == 0) {
 		return rpc_get_available_models(state, id, err);
 	}
+	if (strcmp(type, "set_model") == 0) {
+		return rpc_set_model(state, id, tau_json_get_str(json, "provider"),
+							 tau_json_get_str(json, "modelId"), err);
+	}
+	if (strcmp(type, "cycle_model") == 0) {
+		return rpc_cycle_model(state, id, err);
+	}
 	if (strcmp(type, "get_available_thinking_levels") == 0) {
 		return rpc_get_available_thinking_levels(state, id, err);
 	}
@@ -1713,8 +2063,7 @@ static int rpc_dispatch(rpc_state *state, const tau_json *json, const char *id,
 	if (strcmp(type, "new_session") == 0 || strcmp(type, "switch_session") == 0 ||
 		strcmp(type, "fork") == 0 || strcmp(type, "clone") == 0 ||
 		strcmp(type, "get_fork_messages") == 0 || strcmp(type, "set_session_name") == 0 ||
-		strcmp(type, "export_html") == 0 || strcmp(type, "bash") == 0 ||
-		strcmp(type, "set_model") == 0 || strcmp(type, "cycle_model") == 0) {
+		strcmp(type, "export_html") == 0 || strcmp(type, "bash") == 0) {
 		return send_error(id, type, "Command is not implemented yet", err);
 	}
 	{
@@ -1752,7 +2101,6 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 	}
 	memset(&state, 0, sizeof(state));
 	state.runtime = runtime;
-	state.spec = runtime->spec;
 	state.steering_mode = TAU_AGENT_QUEUE_ONE_AT_A_TIME;
 	state.follow_up_mode = TAU_AGENT_QUEUE_ONE_AT_A_TIME;
 	state.auto_retry = true;

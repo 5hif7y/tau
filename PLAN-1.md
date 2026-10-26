@@ -3,8 +3,9 @@
 Fecha: 2026-10-25
 Estado: M2, M3 y M4 completados. M5 (RPC y API C) en progreso: `--mode rpc`
 implementa el bucle JSONL, prompt/eventos, inspección de sesión, stats,
-compactación manual/automática, thinking levels, modos de cola y descubrimiento
-de comandos. La API C estable sigue pendiente. M4 (coding core) está cerrado
+compactación manual/automática, model switching (`set_model`/`cycle_model`),
+thinking levels, modos de cola y descubrimiento de comandos. La API C estable
+sigue pendiente. M4 (coding core) está cerrado
 con las siete tools (`read`, `write`, `edit`, `ls`, `find`, `grep` y `bash`), el
 núcleo de sesiones JSONL v3 (branching/fork, descubrimiento de directorio,
 flags de sesión, migración v1/v2 y extracción de ramas), compactación
@@ -43,6 +44,7 @@ Documentos relacionados:
 - `RESUMEN-21.md`: project trust, overrides de CLI y store de decisiones.
 - `RESUMEN-22.md`: compactación manual y eventos JSON.
 - `RESUMEN-23.md`: primera rebanada de RPC JSONL.
+- `RESUMEN-24.md`: model switching en RPC.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -195,12 +197,14 @@ proveedores.
   rechazan o son no-ops según el caso.
 - La respuesta del comando `prompt` se emite después de que el agente termina,
   precedida por los eventos. `pi` responde `started` antes de completar.
-- `set_model`, `cycle_model`, `new_session`, `switch_session`, `fork`, `clone`,
-  `bash`, `export_html`, `set_session_name` y `get_fork_messages` devuelven
-  `success:false` con "Command is not implemented yet".
-- `get_available_models` incluye el modelo actual, todo el catálogo embebido y
-  `faux`; los costos se serializan en cero porque el catálogo C no almacena
-  precios. No filtra por proveedores configurados.
+- `new_session`, `switch_session`, `fork`, `clone`, `bash`, `export_html`,
+  `set_session_name` y `get_fork_messages` devuelven `success:false` con
+  "Command is not implemented yet".
+- `get_available_models` incluye el modelo actual, los modelos del catálogo cuyo
+  proveedor tiene credenciales resolubles y `faux`; los costos se serializan en
+  cero porque el catálogo C no almacena precios. `set_model` valida esa misma
+  lista y `cycle_model` recorre el catálogo en orden estable. No se soportan
+  scopes de modelos (`--models`), por lo que `isScoped` siempre es `false`.
 - `get_commands` marca todos los recursos como `scope:"project"` y
   `origin:"top-level"` porque el runtime no conserva la procedencia detallada.
 - `set_auto_retry` guarda el flag, pero el agente no configura reintentos

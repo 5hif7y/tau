@@ -671,12 +671,14 @@ Estado: primera rebanada implementada (2026-10-25). `--mode rpc` lee comandos
 JSONL por stdin y escribe respuestas/eventos por stdout. Comandos soportados:
 `prompt`, `abort`, `get_state`, `get_messages`, `get_last_assistant_text`,
 `get_session_stats`, `get_entries`, `get_tree`, `get_commands`,
-`get_available_models`, `get_available_thinking_levels`, `set_thinking_level`,
-`cycle_thinking_level`, `set_steering_mode`, `set_follow_up_mode`, `compact`,
-`set_auto_compaction`, `set_auto_retry`, `abort_retry`, `abort_bash` y
-`clear_queue`. También emite eventos de agente, `agent_settled`,
-`thinking_level_changed` y compactación manual/automática. `get_entries`
-acepta `since`; `compact` acepta `customInstructions`.
+`get_available_models`, `set_model`, `cycle_model`,
+`get_available_thinking_levels`, `set_thinking_level`, `cycle_thinking_level`,
+`set_steering_mode`, `set_follow_up_mode`, `compact`, `set_auto_compaction`,
+`set_auto_retry`, `abort_retry`, `abort_bash` y `clear_queue`. También emite
+eventos de agente, `agent_settled`, `thinking_level_changed` y compactación
+manual/automática. `get_entries` acepta `since`; `compact` acepta
+`customInstructions`. `set_model`/`cycle_model` resuelven auth en caliente,
+persisten `model_change` y ajustan el thinking level al modelo destino.
 
 Entregables:
 
@@ -691,11 +693,12 @@ Divergencias de la primera rebanada:
   prompt está en curso; `steer`/`follow_up` en idle devuelven error y `abort`
   es un no-op.
 - La respuesta de `prompt` se envía después de completar el agente, no antes.
-- `set_model`, `cycle_model`, `new_session`, `switch_session`, `fork`, `clone`,
-  `bash`, `export_html`, `set_session_name` y `get_fork_messages` devuelven
-  "Command is not implemented yet".
-- `get_available_models` incluye el modelo actual, todo el catálogo y `faux`,
-  con costos en cero; no filtra por proveedores configurados.
+- `new_session`, `switch_session`, `fork`, `clone`, `bash`, `export_html`,
+  `set_session_name` y `get_fork_messages` devuelven "Command is not implemented
+  yet".
+- `get_available_models` incluye el modelo actual, los modelos del catálogo con
+  credenciales resolubles y `faux`, con costos en cero. `cycle_model` recorre
+  ese orden estable; no hay scopes de modelos, así que `isScoped` es `false`.
 - `get_commands` usa `scope:"project"`/`origin:"top-level"` para todos los
   recursos.
 - `set_auto_retry` sólo guarda el flag; el loop no configura retries.

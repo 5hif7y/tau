@@ -2,6 +2,9 @@
 
 Fecha: 2026-10-25
 
+Nota: `set_model` y `cycle_model` se completaron después en
+[RESUMEN-24.md](RESUMEN-24.md).
+
 ## Objetivo
 
 Iniciar M5 implementando `--mode rpc` sobre el mismo agent loop, sesiones,
@@ -32,10 +35,9 @@ JSONL por stdout.
   - Eventos adicionales: `agent_settled` y `thinking_level_changed`.
   - `abort`, `abort_retry` y `abort_bash` son no-ops exitosos en este bucle
     síncrono. `steer`/`follow_up` en idle devuelven un error explícito.
-  - Los comandos todavía no implementados (`set_model`, `cycle_model`,
-    `new_session`, `switch_session`, `fork`, `clone`, `bash`, `export_html`,
-    `set_session_name`, `get_fork_messages`) devuelven
-    `"Command is not implemented yet"`.
+  - Los comandos todavía no implementados (`new_session`, `switch_session`,
+    `fork`, `clone`, `bash`, `export_html`, `set_session_name`,
+    `get_fork_messages`) devuelven `"Command is not implemented yet"`.
   - `extension_ui_response` se ignora; EOF cierra el bucle con código 0.
 - `src/cli/main.c`:
   - `cmd_agent` acepta un flag `rpc`, no exige prompt y no ejecuta la
@@ -85,9 +87,9 @@ JSONL por stdout.
   después de completar el agente.
 - `get_state` reporta siempre `isStreaming:false`, `isCompacting:false` y
   `pendingMessageCount:0`.
-- `get_available_models` incluye el modelo actual, todo el catálogo embebido y
-  `faux`; los costos se serializan en cero y no se filtra por proveedores
-  configurados.
+- `get_available_models` incluye el modelo actual, los modelos del catálogo con
+  credenciales resolubles y `faux` (ver RESUMEN-24); los costos se serializan
+  en cero.
 - `get_commands` usa `scope:"project"` y `origin:"top-level"` para todos los
   recursos.
 - `set_auto_retry` sólo guarda el flag; el loop no configura retries.
@@ -97,8 +99,7 @@ JSONL por stdout.
 
 ## Siguiente
 
-1. Implementar `set_model`/`cycle_model` resolviendo proveedor y auth en
-   caliente, y los comandos de sesión (`new_session`, `switch_session`, `fork`,
+1. Implementar los comandos de sesión (`new_session`, `switch_session`, `fork`,
    `clone`).
 2. Evaluar concurrencia real para steering/abort durante prompts, o documentar
    formalmente el límite si el cliente de `pi` no lo requiere.

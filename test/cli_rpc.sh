@@ -7,7 +7,12 @@ trap 'rm -rf "$tmp"' EXIT
 
 agent=$tmp/agent
 project=$tmp/project
-mkdir -p "$agent" "$project"
+home=$tmp/home
+mkdir -p "$agent" "$project" "$home"
+HOME=$home
+export HOME
+unset ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY GOOGLE_API_KEY
+unset GROQ_API_KEY MISTRAL_API_KEY DEEPSEEK_API_KEY XAI_API_KEY
 
 write_settings() {
 	enabled=$1
@@ -43,6 +48,7 @@ if ! out=$(run_rpc --session "$basic_session" --faux-text "rpc response" <<'EOF'
 {"id":"state","type":"get_state"}
 {"id":"levels","type":"get_available_thinking_levels"}
 {"id":"models","type":"get_available_models"}
+{"id":"cycle","type":"cycle_model"}
 {"id":"commands","type":"get_commands"}
 {"id":"prompt","type":"prompt","message":"hello"}
 {"id":"messages","type":"get_messages"}
@@ -62,7 +68,9 @@ expect '"id":"state","type":"response","command":"get_state","success":true'
 expect '"model":{"provider":"faux","id":"faux"'
 expect '"command":"get_available_thinking_levels","success":true,"data":{"levels":["off"]}'
 expect '"command":"get_available_models","success":true,"data":{"models":['
-expect '"provider":"anthropic"'
+expect '"provider":"faux"'
+expect_not '"provider":"anthropic"'
+expect '"id":"cycle","type":"response","command":"cycle_model","success":true,"data":null'
 expect '"command":"get_commands","success":true,"data":{"commands":[]}'
 expect '"type":"agent_start"'
 expect '"type":"agent_end"'
@@ -157,6 +165,60 @@ expect '"thinkingLevel":"xhigh"'
 grep -q '"type":"thinking_level_change"' "$thinking_session"
 grep -q '"thinkingLevel":"high"' "$thinking_session"
 grep -q '"thinkingLevel":"xhigh"' "$thinking_session"
+
+# Model switching validates availability, persists model_change entries, and
+# carries/clamps thinking levels across reasoning and non-reasoning models.
+model_session=$tmp/models.jsonl
+if ! out=$(run_rpc --session "$model_session" --api-key dummy <<'EOF'
+{"id":"models","type":"get_available_models"}
+{"id":"set","type":"set_model","provider":"anthropic","modelId":"claude-sonnet-4-5"}
+{"id":"state","type":"get_state"}
+{"id":"cycle","type":"cycle_model"}
+{"id":"state2","type":"get_state"}
+{"id":"think","type":"set_thinking_level","level":"high"}
+{"id":"state3","type":"get_state"}
+{"id":"cycle2","type":"cycle_model"}
+{"id":"state4","type":"get_state"}
+{"id":"faux","type":"set_model","provider":"faux","modelId":"faux"}
+{"id":"state5","type":"get_state"}
+{"id":"bad","type":"set_model","provider":"nope","modelId":"x"}
+EOF
+); then
+	fail "model switching RPC session failed"
+fi
+expect '"provider":"anthropic"'
+expect '"provider":"openai"'
+expect '"provider":"faux"'
+expect '"id":"set","type":"response","command":"set_model","success":true,"data":{"provider":"anthropic","id":"claude-sonnet-4-5"'
+expect '"id":"state","type":"response","command":"get_state","success":true,"data":{"model":{"provider":"anthropic","id":"claude-sonnet-4-5"'
+expect '"thinkingLevel":"off"'
+expect '"id":"cycle","type":"response","command":"cycle_model","success":true,"data":{"model":{"provider":"anthropic","id":"claude-haiku-4-5"'
+expect '"isScoped":false'
+expect '"id":"state2","type":"response","command":"get_state","success":true,"data":{"model":{"provider":"anthropic","id":"claude-haiku-4-5"'
+expect '"type":"thinking_level_changed","level":"high"'
+expect '"id":"state3","type":"response","command":"get_state","success":true,"data":{"model":{"provider":"anthropic","id":"claude-haiku-4-5"'
+expect '"thinkingLevel":"high"'
+expect '"id":"cycle2","type":"response","command":"cycle_model","success":true,"data":{"model":{"provider":"openai","id":"gpt-4.1"'
+expect '"id":"state4","type":"response","command":"get_state","success":true,"data":{"model":{"provider":"openai","id":"gpt-4.1"'
+expect '"thinkingLevel":"off"'
+expect '"id":"faux","type":"response","command":"set_model","success":true,"data":{"provider":"faux","id":"faux"'
+expect '"id":"state5","type":"response","command":"get_state","success":true,"data":{"model":{"provider":"faux","id":"faux"'
+expect '"id":"bad","type":"response","command":"set_model","success":false,"error":"Model not found: nope/x"'
+grep -q '"type":"model_change"' "$model_session"
+grep -q '"provider":"anthropic","modelId":"claude-haiku-4-5"' "$model_session"
+grep -q '"provider":"openai","modelId":"gpt-4.1"' "$model_session"
+grep -q '"provider":"faux","modelId":"faux"' "$model_session"
+grep -q '"type":"thinking_level_change"' "$model_session"
+
+# A catalog model without credentials is reported as unavailable.
+if ! out=$(run_rpc --no-session <<'EOF'
+{"id":"set","type":"set_model","provider":"anthropic","modelId":"claude-sonnet-4-5"}
+EOF
+); then
+	fail "missing-auth model switch RPC session failed"
+fi
+expect '"id":"set","type":"response","command":"set_model","success":false'
+expect 'No API key for anthropic/claude-sonnet-4-5'
 
 # Commands and prompt/skill expansion.
 mkdir -p "$tmp/templates" "$tmp/skills/review"

@@ -357,6 +357,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	const char *system_prompt = NULL;
 	const char *api_key_opt = NULL;
 	const char *base_url = NULL;
+	const char *base_url_opt = NULL;
 	const char *faux_text = NULL;
 	const char *session_path = NULL;
 	const char *session_dir_opt = NULL;
@@ -584,6 +585,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		}
 		if (strcmp(argv[i], "--base-url") == 0 && i + 1 < argc) {
 			base_url = argv[++i];
+			base_url_opt = base_url;
 			continue;
 		}
 		if (strcmp(argv[i], "--faux-text") == 0 && i + 1 < argc) {
@@ -1040,6 +1042,12 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		rpc_runtime.model_info = model_info;
 		rpc_runtime.max_tokens = max_tokens;
 		rpc_runtime.use_faux = use_faux;
+		rpc_runtime.auth = &auth;
+		rpc_runtime.api_key_opt = api_key_opt;
+		rpc_runtime.base_url_override = base_url_opt;
+		rpc_runtime.faux = &faux;
+		rpc_runtime.faux_ready = &faux_ready;
+		rpc_runtime.faux_text = faux_text;
 		rpc_runtime.compaction_faux = &compaction_faux;
 		rpc_runtime.compaction_faux_ready = &compaction_faux_ready;
 		rc = tau_rpc_loop(&rpc_runtime, &err);

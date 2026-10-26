@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ai/auth.h"
 #include "ai/faux.h"
 #include "ai/model.h"
 #include "ai/provider.h"
@@ -35,6 +36,16 @@ typedef struct {
 	const tau_ai_model *model_info;
 	uint32_t max_tokens;
 	bool use_faux;
+
+	/* Model switching state. The CLI owns auth, faux and their flags. */
+	tau_ai_auth *auth;
+	const char *api_key_opt;
+	const char *base_url_override;
+	tau_ai_faux *faux;
+	bool *faux_ready;
+	const char *faux_text;
+	tau_ai_provider faux_provider;
+
 	tau_ai_faux *compaction_faux;
 	bool *compaction_faux_ready;
 } tau_rpc_runtime;
