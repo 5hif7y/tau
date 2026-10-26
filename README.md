@@ -5,10 +5,10 @@ Port of [pi](https://github.com/earendil-works/pi) to C99.
 Status: M2, M3, and M4 complete. M5 (RPC and embedded C API) is in progress:
 `--mode rpc` now provides a JSONL command/event loop for prompts, session
 creation/switching/forking/cloning, naming, entries/tree inspection, stats,
-compaction, model and thinking-level switching, queue modes, and command
-discovery. The stable embedded C API remains pending. All seven
-built-in coding tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, and
-`bash`) are implemented, along with the JSONL v3 session core
+compaction, model and thinking-level switching, queue modes, command
+discovery, `bash` execution, and HTML session export. The stable embedded C API
+remains pending. All seven built-in coding tools (`read`, `write`, `edit`, `ls`,
+`find`, `grep`, and `bash`) are implemented, along with the JSONL v3 session core
 (branch/fork/clone, storage discovery, session CLI flags, and v1/v2 migration),
 automatic and manual context compaction, session usage/cost totals, project
 trust, skill discovery and `/skill:name` expansion, prompt-template discovery
@@ -41,18 +41,22 @@ active-branch history, v1/v2 migration, message and event serialization,
 layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
 composition, automatic and manual context compaction, session usage/cost
 aggregation, project trust gating, skill discovery and expansion,
-prompt-template discovery and expansion, and `--mode json`. RPC is partially
-implemented in M5; the stable embedded C API remains pending. Work is paused
-after the RPC session-switching slice; see [RESUMEN-26.md](RESUMEN-26.md) for
-the verified state.
+prompt-template discovery and expansion, and `--mode json`. RPC now covers the
+initial command surface, including `bash` and `export_html`; see
+[RESUMEN-27.md](RESUMEN-27.md) and [RESUMEN-28.md](RESUMEN-28.md). The stable
+embedded C API, RPC concurrency/backpressure, and macOS verification remain
+pending.
 
 Remaining M5 work, in proposed order:
 
-1. RPC `bash` and `export_html`.
-2. Stable embedded C API in `include/tau/`.
-3. RPC concurrency, explicit stdin/stdout backpressure, and signal shutdown.
-4. The Python RPC test client from `pi`.
-5. macOS compilation and test-suite verification.
+1. Stable embedded C API in `include/tau/`.
+2. RPC concurrency, explicit stdin/stdout backpressure, and signal shutdown.
+3. The Python RPC test client from `pi`.
+4. macOS compilation and test-suite verification.
+5. Optional parity: record `bashExecution` in sessions, stream
+   `bash_execution_update`, and implement real `abort_bash`.
+6. Optional parity: full HTML export template, themes, Markdown, and tool
+   renderers.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -71,7 +75,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-19.md](RESUMEN-19.md), [RESUMEN-20.md](RESUMEN-20.md),
   [RESUMEN-21.md](RESUMEN-21.md), [RESUMEN-22.md](RESUMEN-22.md),
   [RESUMEN-23.md](RESUMEN-23.md), [RESUMEN-24.md](RESUMEN-24.md),
-  [RESUMEN-25.md](RESUMEN-25.md), [RESUMEN-26.md](RESUMEN-26.md)
+  [RESUMEN-25.md](RESUMEN-25.md), [RESUMEN-26.md](RESUMEN-26.md),
+  [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -151,7 +156,8 @@ commands include `prompt`, `abort`, `get_state`, `get_messages`,
 `new_session`, `switch_session`, `fork`, `clone`, `get_fork_messages`,
 `set_session_name`, thinking-level get/set/cycle, steering/follow-up modes,
 `clear_queue`, `compact`, `set_auto_compaction`, `set_auto_retry`, `abort_retry`,
-and `abort_bash`. `get_available_models` lists catalog models whose provider has
+`abort_bash`, `bash`, and `export_html`. `get_available_models` lists catalog
+models whose provider has
 credentials, plus the current model and `faux`; model switches validate
 credentials, persist a `model_change` entry, and carry or clamp the thinking
 level. Session commands create in-memory sessions when the current session is
@@ -160,7 +166,16 @@ store display names as `session_info` entries. `switch_session` currently
 rejects sessions whose stored cwd differs from the process cwd. The loop exits
 cleanly on EOF. The prompt response is currently sent after the prompt
 completes, and steering/abort commands are not processed concurrently with a
-running prompt.
+running prompt. `bash` runs in the session cwd, combines stdout/stderr, strips
+ANSI/control bytes, normalizes CR, replaces invalid UTF-8, and returns the last
+2000 lines or 50 KiB plus `fullOutputPath` when truncated. It currently does not
+record `bashExecution` entries or emit `bash_execution_update`;
+`excludeFromContext` is accepted but ignored. `export_html` writes a
+self-contained static transcript of the active branch; relative paths resolve
+against the process cwd and the default name is
+`tau-session-<session-basename>.html`. It does not yet bundle pi's interactive
+template, themes, Markdown renderer, or custom tool renderers. In-memory and
+not-yet-written sessions are rejected with the same errors as pi.
 `AGENTS.md`/`CLAUDE.md` files are loaded from the agent directory and every
 ancestor of the cwd; `SYSTEM.md`/`APPEND_SYSTEM.md` are loaded from `.pi` or the
 agent directory. API-key precedence is explicit `--api-key`, then
@@ -186,7 +201,9 @@ overrides the deterministic faux response in tests.
   and CRLF preservation), `ls` (sorted entries, limits), `find` (glob
   patterns, recursive walk, `.git`/`node_modules` skipping), `grep` (POSIX
   regex/literal search, context lines, glob filters, limits), and `bash`
-  (combined output, timeout, tail truncation). Also JSONL v3 sessions
+  (combined output, timeout, tail truncation). Also `bash_exec` for RPC shell
+  execution (ANSI/control sanitization, 2000-line/50-KiB tail, full-output temp
+  file), `export_html` for static active-branch HTML, JSONL v3 sessions
   (branching, fork, branch extraction, default-directory discovery, recent/ID
   lookup, session CLI flags, active-branch history, v1/v2 migration),
   automatic and manual context compaction, session usage/cost aggregation,
@@ -207,14 +224,16 @@ overrides the deterministic faux response in tests.
 
 ## Current verification
 
-58 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
+60 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
 ASan/UBSan+LSan. `test_agent` runs 389 checks, `test_coding_tools` runs
 248 checks, `test_session` runs 488 checks, `test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,
-`test_trust` runs 134 checks, and `test_usage` runs 154 checks. The
+`test_trust` runs 134 checks, `test_usage` runs 154 checks,
+`test_bash_exec` runs 44 checks, and `test_export_html` runs 43 checks. The
 `cli_rpc` shell test covers the RPC command loop, events, compaction, model
 switching, thinking levels, session creation/switching/forking/cloning, session
-names and parent links, command discovery, error responses, and EOF shutdown.
-Tests use only local `127.0.0.1` servers and never contact external networks.
+names and parent links, command discovery, `bash`, `export_html`, error
+responses, and EOF shutdown. Tests use only local `127.0.0.1` servers and never
+contact external networks.

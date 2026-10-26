@@ -5,8 +5,10 @@ Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2, M3 y M4 completados (2026-10-25); M5 (RPC y API C) en progreso con
 el bucle RPC JSONL, prompt/eventos, inspección de sesión, stats, compactación,
 model switching, creación/cambio/fork/clone y nombres de sesión, thinking
-levels, modos de cola y descubrimiento de comandos. La API C estable sigue
-pendiente. M4 (coding core) está cerrado con `read`, `write`, `edit`,
+levels, modos de cola, descubrimiento de comandos, `bash` y `export_html`. La
+superficie inicial de comandos RPC está cubierta; la API C estable, la
+concurrencia/backpressure y la verificación macOS siguen pendientes. M4
+(coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
 v1/v2), filtrado de tools, settings por capas, contexto
@@ -677,22 +679,24 @@ escribe respuestas/eventos por stdout. Comandos soportados:
 `switch_session`, `fork`, `clone`, `get_fork_messages`, `set_session_name`,
 `get_available_thinking_levels`, `set_thinking_level`, `cycle_thinking_level`,
 `set_steering_mode`, `set_follow_up_mode`, `compact`, `set_auto_compaction`,
-`set_auto_retry`, `abort_retry`, `abort_bash` y `clear_queue`. También emite
-eventos de agente, `agent_settled`, `thinking_level_changed` y compactación
-manual/automática. `get_entries` acepta `since`; `compact` acepta
-`customInstructions`. `set_model`/`cycle_model` resuelven auth en caliente,
-persisten `model_change` y ajustan el thinking level al modelo destino.
+`set_auto_retry`, `abort_retry`, `abort_bash`, `clear_queue`, `bash` y
+`export_html`. También emite eventos de agente, `agent_settled`,
+`thinking_level_changed` y compactación manual/automática. `get_entries` acepta
+`since`; `compact` acepta `customInstructions`. `set_model`/`cycle_model`
+resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
+al modelo destino.
 
-Estado de la pausa (2026-10-26): `HEAD` es
-`cf2c608 feat: add RPC session switching`; los 58 tests CTest pasan en Debug
-GCC, Release GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan. No hay una
-rebanada en curso. Ver `RESUMEN-26.md` para el estado y los pendientes
-ordenados.
+Estado actual (2026-10-26): `HEAD` es
+`a8068f3 feat: add RPC HTML export`; los 60 tests CTest pasan en Debug GCC,
+Release GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan. La superficie inicial
+de comandos RPC está cubierta. Ver `RESUMEN-27.md` (bash) y `RESUMEN-28.md`
+(export HTML).
 
 Entregables:
 
-- `--mode rpc`: 33 comandos, respuestas, eventos, `extension_ui_*`. (parcial)
-- Comandos RPC restantes `bash` y `export_html`. (pendiente)
+- `--mode rpc`: 33 comandos, respuestas, eventos, `extension_ui_*`. (parcial;
+  `bash` y `export_html` hechos, `extension_ui_*` pendiente)
+- Comandos RPC `bash` y `export_html`. (hechos)
 - Backpressure real en stdin/stdout. (pendiente; se usa `fwrite` bloqueante)
 - API C estable (`include/tau/`) para SDK embebido. (pendiente)
 - Cliente de prueba en Python (provisto por `pi`) apuntando a `tau`. (pendiente)
@@ -704,7 +708,15 @@ Divergencias de M5:
   prompt está en curso; `steer`/`follow_up` en idle devuelven error y `abort`
   es un no-op.
 - La respuesta de `prompt` se envía después de completar el agente, no antes.
-- `bash` y `export_html` siguen devolviendo "Command is not implemented yet".
+- `bash` no registra `bashExecution` en la sesión ni en el contexto;
+  `excludeFromContext` se acepta pero se ignora. No hay
+  `bash_execution_update`, abort real ni buffer rodante: `tau_proc_run` guarda
+  toda la salida en memoria antes de truncar.
+- `export_html` genera un transcript estático y autocontenido de la rama activa,
+  sin template/JS, temas, Markdown, metadatos de system prompt/tools ni
+  renderers personalizados. Las rutas relativas se resuelven contra el cwd del
+  proceso; las sesiones en memoria o no escritas se rechazan con los mensajes de
+  `pi`.
 - `switch_session` rechaza sesiones cuyo cwd guardado difiere del cwd del
   proceso porque el runtime C no rebindea tools ni system prompt; `pi` sí
   reconstruye el runtime para el nuevo cwd.
@@ -724,12 +736,13 @@ Divergencias de M5:
 
 Pendientes ordenados para retomar:
 
-1. RPC `bash` y el tratamiento de `bashExecution`/`bash_execution_update`.
-2. RPC `export_html`.
-3. API C estable en `include/tau/` con un consumidor de prueba.
-4. Concurrencia real de steering/abort, backpressure y cierre por señales.
-5. Cliente de prueba de `pi` en Python.
-6. Verificación en macOS.
+1. API C estable en `include/tau/` con un consumidor de prueba.
+2. Concurrencia real de steering/abort, backpressure y cierre por señales.
+3. Cliente de prueba de `pi` en Python.
+4. Verificación en macOS.
+5. Paridad opcional de `bash`: registrar `bashExecution`, emitir
+   `bash_execution_update`, abort real y buffer rodante.
+6. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
 equivalente; cierre ordenado por EOF y señales. (aún no cumplida en su
