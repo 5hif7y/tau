@@ -270,6 +270,8 @@ if ! out=$(run_rpc --no-session --prompt-template "$tmp/templates/greet.md" \
 {"id":"commands","type":"get_commands"}
 {"id":"p1","type":"prompt","message":"/greet World"}
 {"id":"p2","type":"prompt","message":"/skill:review"}
+{"id":"q","type":"steer","message":"/greet Queued"}
+{"id":"p3","type":"prompt","message":"after queue"}
 {"id":"messages","type":"get_messages"}
 EOF
 ); then
@@ -277,8 +279,10 @@ EOF
 fi
 expect '"name":"greet","description":"Greet someone","source":"prompt"'
 expect '"name":"skill:review","description":"Review code","source":"skill"'
+expect '"id":"q","type":"response","command":"steer","success":true,"data":{"disposition":"queued"}'
 expect 'Hello World from template.'
 expect 'Review body.'
+expect 'Hello Queued from template.'
 
 # Queue modes, auto-compaction toggle, and clear_queue.
 if ! out=$(run_rpc --no-session --faux-text ok <<'EOF'
@@ -299,16 +303,44 @@ expect '"steeringMode":"all"'
 expect '"followUpMode":"all"'
 expect '"autoCompactionEnabled":true'
 
-# Unsupported queueing is reported instead of hanging.
-if ! out=$(run_rpc --no-session --faux-text ok <<'EOF'
-{"id":"steer","type":"steer","message":"later"}
-{"id":"follow","type":"follow_up","message":"later"}
+# Idle steer/follow_up queue input for the next prompt; clear_queue returns and
+# empties both queues.
+if ! out=$(run_rpc --no-session --faux-text "queued response" <<'EOF'
+{"id":"state0","type":"get_state"}
+{"id":"steer","type":"steer","message":"steer one"}
+{"id":"follow","type":"follow_up","message":"follow one"}
+{"id":"state1","type":"get_state"}
+{"id":"clear","type":"clear_queue"}
+{"id":"state2","type":"get_state"}
+{"id":"steer2","type":"steer","message":"steer two"}
+{"id":"follow2","type":"follow_up","message":"follow two"}
+{"id":"empty","type":"steer","message":""}
+{"id":"images","type":"steer","message":"image","images":[{"type":"image","data":"","mimeType":"image/png"}]}
+{"id":"prompt","type":"prompt","message":"main"}
+{"id":"state3","type":"get_state"}
+{"id":"messages","type":"get_messages"}
 EOF
 ); then
-	fail "queue rejection RPC session failed"
+	fail "queued input RPC session failed"
 fi
-expect '"id":"steer","type":"response","command":"steer","success":false'
-expect '"id":"follow","type":"response","command":"follow_up","success":false'
+expect_line '"id":"state0"' '"pendingMessageCount":0'
+expect '"type":"queue_update","steering":["steer one"],"followUp":[]'
+expect '"id":"steer","type":"response","command":"steer","success":true,"data":{"disposition":"queued"}'
+expect '"id":"follow","type":"response","command":"follow_up","success":true,"data":{"disposition":"queued"}'
+expect_line '"id":"state1"' '"pendingMessageCount":2'
+expect '"type":"queue_update","steering":[],"followUp":[]'
+expect '"id":"clear","type":"response","command":"clear_queue","success":true,"data":{"steering":["steer one"],"followUp":["follow one"]}'
+expect_line '"id":"state2"' '"pendingMessageCount":0'
+expect '"id":"empty","type":"response","command":"steer","success":false'
+expect 'Message cannot be empty'
+expect '"id":"images","type":"response","command":"steer","success":false'
+expect 'Image input is not supported yet'
+expect '"id":"prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}'
+expect_line '"id":"state3"' '"pendingMessageCount":0'
+expect_line '"id":"messages"' '"text":"steer two"'
+expect_line '"id":"messages"' '"text":"follow two"'
+expect_line_not '"id":"messages"' '"text":"steer one"'
+expect_line_not '"id":"messages"' '"text":"follow one"'
 
 # Session creation, naming, parentSession, and fork-message discovery.
 session_a=$tmp/session-a.jsonl
@@ -454,6 +486,7 @@ expect 'Cannot clone session: no current entry selected'
 # --no-session keeps new sessions in memory and rejects switching to a file.
 if ! out=$(run_rpc --no-session --faux-text ok <<'EOF'
 {"id":"state","type":"get_state"}
+{"id":"steer","type":"steer","message":"stale queue"}
 {"id":"new","type":"new_session"}
 {"id":"state2","type":"get_state"}
 {"id":"p","type":"prompt","message":"memory clone"}
@@ -466,7 +499,9 @@ EOF
 	fail "no-session RPC failed"
 fi
 expect '"sessionFile":null'
+expect '"id":"steer","type":"response","command":"steer","success":true,"data":{"disposition":"queued"}'
 expect '"id":"new","type":"response","command":"new_session","success":true'
+expect_line '"id":"state2"' '"pendingMessageCount":0'
 expect '"id":"clone","type":"response","command":"clone","success":true,"data":{"cancelled":false}'
 expect_line '"id":"messages"' '"text":"memory clone"'
 expect '"id":"switch","type":"response","command":"switch_session","success":false'

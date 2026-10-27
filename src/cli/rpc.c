@@ -7,10 +7,13 @@
 #include "coding/export_html.h"
 #include "coding/usage.h"
 #include "core/json.h"
+#include "core/str.h"
 #include "core/uuid.h"
+#include "core/vec.h"
 #include "platform/fs.h"
 #include "platform/path.h"
 #include "platform/signal.h"
+#include "platform/time.h"
 
 #include "yyjson.h"
 
@@ -28,6 +31,9 @@ typedef struct {
 	tau_agent_queue_mode steering_mode;
 	tau_agent_queue_mode follow_up_mode;
 	bool auto_retry;
+	/* Expanded text queued by steer/follow_up while the RPC loop is idle. */
+	tau_vec steering;
+	tau_vec follow_up;
 } rpc_state;
 
 /*
@@ -463,6 +469,121 @@ static int message_text(const tau_ai_message *message, tau_str *out, tau_err *er
 	return TAU_OK;
 }
 
+static int expand_rpc_text(const tau_rpc_runtime *runtime, const char *message, tau_str *out,
+						   tau_err *err) {
+	tau_str skill;
+	tau_str prompt;
+	const char *text = message;
+	bool skill_expanded = false;
+	bool prompt_expanded = false;
+	int rc;
+
+	tau_str_init(&skill);
+	tau_str_init(&prompt);
+	rc = tau_skill_expand(text, runtime->skills, &skill, &skill_expanded, err);
+	if (rc == TAU_OK && skill_expanded && skill.data != NULL) {
+		text = skill.data;
+	}
+	if (rc == TAU_OK) {
+		rc = tau_prompt_expand(text, runtime->prompt_templates, &prompt, &prompt_expanded, err);
+	}
+	if (rc == TAU_OK && prompt_expanded && prompt.data != NULL) {
+		text = prompt.data;
+	}
+	if (rc == TAU_OK) {
+		rc = tau_str_set(out, text != NULL ? text : "", text != NULL ? strlen(text) : 0, err);
+	}
+	tau_str_free(&skill);
+	tau_str_free(&prompt);
+	return rc;
+}
+
+static void rpc_queue_clear(tau_vec *queue) {
+	size_t i;
+
+	for (i = 0; i < queue->len; i++) {
+		tau_str *item = (tau_str *)tau_vec_at(queue, i);
+
+		tau_str_free(item);
+	}
+	tau_vec_clear(queue);
+}
+
+static void rpc_queue_free(tau_vec *queue) {
+	rpc_queue_clear(queue);
+	tau_vec_free(queue);
+}
+
+static int rpc_queue_push(tau_vec *queue, tau_str *text, tau_err *err) {
+	tau_str *slot = (tau_str *)tau_vec_push(queue, err);
+
+	if (slot == NULL) {
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	*slot = *text;
+	tau_str_init(text);
+	return TAU_OK;
+}
+
+static int queue_to_array(yyjson_mut_doc *doc, const tau_vec *queue, yyjson_mut_val **out,
+						  tau_err *err) {
+	yyjson_mut_val *array = yyjson_mut_arr(doc);
+	size_t i;
+
+	if (array == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building queue");
+		return TAU_ERR_NOMEM;
+	}
+	for (i = 0; i < queue->len; i++) {
+		const tau_str *item = (const tau_str *)tau_vec_at(queue, i);
+
+		if (!yyjson_mut_arr_add_strcpy(doc, array, item->data != NULL ? item->data : "")) {
+			tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building queue");
+			return TAU_ERR_NOMEM;
+		}
+	}
+	*out = array;
+	return TAU_OK;
+}
+
+static int send_queue_update(const rpc_state *state, tau_err *err) {
+	yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+	yyjson_mut_val *root;
+	yyjson_mut_val *steering = NULL;
+	yyjson_mut_val *follow_up = NULL;
+	int rc;
+
+	if (doc == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building queue event");
+		return TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_obj(doc);
+	if (root == NULL) {
+		yyjson_mut_doc_free(doc);
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building queue event");
+		return TAU_ERR_NOMEM;
+	}
+	yyjson_mut_doc_set_root(doc, root);
+	rc = add_str(doc, root, "type", "queue_update", err);
+	if (rc == TAU_OK) {
+		rc = queue_to_array(doc, &state->steering, &steering, err);
+	}
+	if (rc == TAU_OK) {
+		rc = queue_to_array(doc, &state->follow_up, &follow_up, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_val(doc, root, "steering", steering, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_val(doc, root, "followUp", follow_up, err);
+	}
+	if (rc == TAU_OK) {
+		rc = send_doc(doc, err);
+	}
+	yyjson_mut_doc_free(doc);
+	return rc;
+}
+
 static const char *effective_thinking(const rpc_state *state) {
 	return state->runtime->spec.has_thinking ? state->runtime->spec.thinking : "off";
 }
@@ -783,8 +904,9 @@ static int compact_before_prompt(rpc_state *state, tau_err *err) {
 	return rc;
 }
 
-static int send_prompt_started(const char *id, tau_err *err) {
-	yyjson_mut_doc *doc = response_new(id, "prompt", true, err);
+static int send_disposition(const char *id, const char *command, const char *disposition,
+							tau_err *err) {
+	yyjson_mut_doc *doc = response_new(id, command, true, err);
 	yyjson_mut_val *root;
 	yyjson_mut_val *data;
 	int rc;
@@ -799,7 +921,7 @@ static int send_prompt_started(const char *id, tau_err *err) {
 		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building response");
 		return TAU_ERR_NOMEM;
 	}
-	rc = add_str(doc, data, "disposition", "started", err);
+	rc = add_str(doc, data, "disposition", disposition, err);
 	if (rc == TAU_OK) {
 		rc = add_val(doc, root, "data", data, err);
 	}
@@ -810,47 +932,72 @@ static int send_prompt_started(const char *id, tau_err *err) {
 	return rc;
 }
 
+static int send_prompt_started(const char *id, tau_err *err) {
+	return send_disposition(id, "prompt", "started", err);
+}
+
+static int make_queued_message(const tau_str *text, tau_ai_message *message, tau_err *err) {
+	tau_ai_content *content;
+
+	tau_ai_message_init(message, TAU_AI_ROLE_USER, (int64_t)tau_wall_ms());
+	content = tau_ai_message_add(message, TAU_AI_CONTENT_TEXT, err);
+	if (content == NULL) {
+		tau_ai_message_free(message);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	if (tau_ai_content_set_text(content, text->data != NULL ? text->data : "", text->len, err) !=
+		TAU_OK) {
+		tau_ai_message_free(message);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int enqueue_pending_messages(tau_agent *agent, const tau_vec *queue, bool steering,
+									tau_err *err) {
+	size_t i;
+
+	for (i = 0; i < queue->len; i++) {
+		const tau_str *text = (const tau_str *)tau_vec_at(queue, i);
+		tau_ai_message message;
+		int rc = make_queued_message(text, &message, err);
+
+		if (rc != TAU_OK) {
+			return rc;
+		}
+		rc = steering ? tau_agent_steer(agent, &message, err)
+					  : tau_agent_follow_up(agent, &message, err);
+		tau_ai_message_free(&message);
+		if (rc != TAU_OK) {
+			return rc;
+		}
+	}
+	return TAU_OK;
+}
+
 static int rpc_prompt(rpc_state *state, const char *id, const char *message, tau_err *err) {
 	tau_ai_message *history = NULL;
 	size_t history_len = 0;
 	tau_agent_config config;
 	tau_agent *agent = NULL;
-	tau_str expanded_skill;
-	tau_str expanded_prompt;
-	bool skill_expanded = false;
-	bool prompt_expanded = false;
+	tau_str expanded;
 	bool responded = false;
 	bool aborted = false;
-	const char *text = message;
 	rpc_event_output out;
 	int rc;
 
 	if (message == NULL || message[0] == '\0') {
 		return send_error(id, "prompt", "Prompt message cannot be empty", err);
 	}
-	tau_str_init(&expanded_skill);
-	tau_str_init(&expanded_prompt);
-	rc = tau_skill_expand(text, state->runtime->skills, &expanded_skill, &skill_expanded,
-						  err);
-	if (rc == TAU_OK && skill_expanded) {
-		text = expanded_skill.data;
-	}
-	if (rc == TAU_OK) {
-		rc = tau_prompt_expand(text, state->runtime->prompt_templates, &expanded_prompt,
-							   &prompt_expanded, err);
-	}
-	if (rc == TAU_OK && prompt_expanded) {
-		text = expanded_prompt.data;
-	}
+	tau_str_init(&expanded);
+	rc = expand_rpc_text(state->runtime, message, &expanded, err);
 	if (rc != TAU_OK) {
-		tau_str_free(&expanded_skill);
-		tau_str_free(&expanded_prompt);
+		tau_str_free(&expanded);
 		return send_error(id, "prompt", error_text(err, "prompt expansion failed"), err);
 	}
 	rc = compact_before_prompt(state, err);
 	if (rc != TAU_OK) {
-		tau_str_free(&expanded_skill);
-		tau_str_free(&expanded_prompt);
+		tau_str_free(&expanded);
 		return send_error(id, "prompt", error_text(err, "compaction failed"), err);
 	}
 
@@ -874,8 +1021,7 @@ static int rpc_prompt(rpc_state *state, const char *id, const char *message, tau
 
 	agent = tau_agent_new(&config, err);
 	if (agent == NULL) {
-		tau_str_free(&expanded_skill);
-		tau_str_free(&expanded_prompt);
+		tau_str_free(&expanded);
 		return send_error(id, "prompt", error_text(err, "failed to create agent"), err);
 	}
 	rc = tau_session_active_messages(state->runtime->session, &history, &history_len, err);
@@ -884,16 +1030,27 @@ static int rpc_prompt(rpc_state *state, const char *id, const char *message, tau
 	}
 	tau_session_active_messages_free(history, history_len);
 	if (rc == TAU_OK) {
+		rc = enqueue_pending_messages(agent, &state->steering, true, err);
+		if (rc == TAU_OK) {
+			rpc_queue_clear(&state->steering);
+		}
+	}
+	if (rc == TAU_OK) {
+		rc = enqueue_pending_messages(agent, &state->follow_up, false, err);
+		if (rc == TAU_OK) {
+			rpc_queue_clear(&state->follow_up);
+		}
+	}
+	if (rc == TAU_OK) {
 		rc = send_prompt_started(id, err);
 		responded = rc == TAU_OK;
 	}
 	if (rc == TAU_OK) {
-		rc = tau_agent_prompt(agent, text, err);
+		rc = tau_agent_prompt(agent, expanded.data, err);
 	}
 	aborted = tau_agent_aborted(agent);
 	tau_agent_free(agent);
-	tau_str_free(&expanded_skill);
-	tau_str_free(&expanded_prompt);
+	tau_str_free(&expanded);
 	if (out.failed) {
 		if (out.error.code != TAU_OK) {
 			*err = out.error;
@@ -1032,7 +1189,8 @@ static int rpc_get_state(rpc_state *state, const char *id, tau_err *err) {
 	}
 	tau_session_active_messages_free(messages, message_len);
 	if (rc == TAU_OK) {
-		rc = add_uint(doc, data, "pendingMessageCount", 0, err);
+		rc = add_uint(doc, data, "pendingMessageCount",
+					  (uint64_t)(state->steering.len + state->follow_up.len), err);
 	}
 	if (rc == TAU_OK) {
 		rc = add_val(doc, root, "data", data, err);
@@ -2158,6 +2316,8 @@ static int rpc_new_session(rpc_state *state, const char *id, const char *parent,
 						  err);
 	}
 	replace_session(state, new_session);
+	rpc_queue_clear(&state->steering);
+	rpc_queue_clear(&state->follow_up);
 	return send_cancelled_data(id, "new_session", err);
 }
 
@@ -2193,6 +2353,8 @@ static int rpc_switch_session(rpc_state *state, const char *id, const char *sess
 						  err);
 	}
 	replace_session(state, new_session);
+	rpc_queue_clear(&state->steering);
+	rpc_queue_clear(&state->follow_up);
 	return send_cancelled_data(id, "switch_session", err);
 }
 
@@ -2328,6 +2490,8 @@ static int rpc_fork_or_clone(rpc_state *state, const char *id, const char *entry
 						  error_text(err, "failed to update session dir"), err);
 	}
 	replace_session(state, new_session);
+	rpc_queue_clear(&state->steering);
+	rpc_queue_clear(&state->follow_up);
 	if (clone) {
 		tau_str_free(&selected);
 		return send_cancelled_data(id, "clone", err);
@@ -2520,12 +2684,36 @@ static int rpc_set_queue_mode(rpc_state *state, const char *id, const char *comm
 	return send_ok(id, command, err);
 }
 
-static int rpc_clear_queue(const char *id, tau_err *err) {
+static int rpc_queue_input(rpc_state *state, const char *id, const char *command,
+						   const char *message, tau_vec *queue, tau_err *err) {
+	tau_str text;
+	int rc;
+
+	if (message == NULL || message[0] == '\0') {
+		return send_error(id, command, "Message cannot be empty", err);
+	}
+	tau_str_init(&text);
+	rc = expand_rpc_text(state->runtime, message, &text, err);
+	if (rc == TAU_OK) {
+		rc = rpc_queue_push(queue, &text, err);
+	}
+	tau_str_free(&text);
+	if (rc != TAU_OK) {
+		return send_error(id, command, error_text(err, "failed to queue input"), err);
+	}
+	rc = send_queue_update(state, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	return send_disposition(id, command, "queued", err);
+}
+
+static int rpc_clear_queue(rpc_state *state, const char *id, tau_err *err) {
 	yyjson_mut_doc *doc = response_new(id, "clear_queue", true, err);
 	yyjson_mut_val *root;
 	yyjson_mut_val *data;
-	yyjson_mut_val *steering;
-	yyjson_mut_val *follow_up;
+	yyjson_mut_val *steering = NULL;
+	yyjson_mut_val *follow_up = NULL;
 	int rc;
 
 	if (doc == NULL) {
@@ -2533,19 +2721,28 @@ static int rpc_clear_queue(const char *id, tau_err *err) {
 	}
 	root = yyjson_mut_doc_get_root(doc);
 	data = yyjson_mut_obj(doc);
-	steering = yyjson_mut_arr(doc);
-	follow_up = yyjson_mut_arr(doc);
-	if (data == NULL || steering == NULL || follow_up == NULL) {
+	if (data == NULL) {
 		yyjson_mut_doc_free(doc);
 		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building queue");
 		return TAU_ERR_NOMEM;
 	}
-	rc = add_val(doc, data, "steering", steering, err);
+	rc = queue_to_array(doc, &state->steering, &steering, err);
+	if (rc == TAU_OK) {
+		rc = queue_to_array(doc, &state->follow_up, &follow_up, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_val(doc, data, "steering", steering, err);
+	}
 	if (rc == TAU_OK) {
 		rc = add_val(doc, data, "followUp", follow_up, err);
 	}
 	if (rc == TAU_OK) {
 		rc = add_val(doc, root, "data", data, err);
+	}
+	if (rc == TAU_OK) {
+		rpc_queue_clear(&state->steering);
+		rpc_queue_clear(&state->follow_up);
+		rc = send_queue_update(state, err);
 	}
 	if (rc == TAU_OK) {
 		rc = send_doc(doc, err);
@@ -2565,7 +2762,15 @@ static int rpc_dispatch(rpc_state *state, const tau_json *json, const char *id,
 		return rpc_prompt(state, id, message, err);
 	}
 	if (strcmp(type, "steer") == 0 || strcmp(type, "follow_up") == 0) {
-		return send_error(id, type, "Queued input is not supported while idle", err);
+		if (tau_json_get_array_len(json, "images") != 0) {
+			return send_error(id, type, "Image input is not supported yet", err);
+		}
+		if (strcmp(type, "steer") == 0) {
+			return rpc_queue_input(state, id, type, tau_json_get_str(json, "message"),
+								   &state->steering, err);
+		}
+		return rpc_queue_input(state, id, type, tau_json_get_str(json, "message"),
+							   &state->follow_up, err);
 	}
 	if (strcmp(type, "abort") == 0) {
 		return send_ok(id, type, err);
@@ -2642,7 +2847,7 @@ static int rpc_dispatch(rpc_state *state, const tau_json *json, const char *id,
 		return send_ok(id, type, err);
 	}
 	if (strcmp(type, "clear_queue") == 0) {
-		return rpc_clear_queue(id, err);
+		return rpc_clear_queue(state, id, err);
 	}
 	if (strcmp(type, "new_session") == 0) {
 		return rpc_new_session(state, id, tau_json_get_str(json, "parentSession"), err);
@@ -2712,9 +2917,19 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 	state.steering_mode = TAU_AGENT_QUEUE_ONE_AT_A_TIME;
 	state.follow_up_mode = TAU_AGENT_QUEUE_ONE_AT_A_TIME;
 	state.auto_retry = true;
+	rc = tau_vec_init(&state.steering, sizeof(tau_str), err);
+	if (rc == TAU_OK) {
+		rc = tau_vec_init(&state.follow_up, sizeof(tau_str), err);
+	}
+	if (rc != TAU_OK) {
+		rpc_queue_free(&state.steering);
+		return rc;
+	}
 	rpc_stop_signal = 0;
 	rc = tau_signal_guard_install(&signals, rpc_signal_handler, err);
 	if (rc != TAU_OK) {
+		rpc_queue_free(&state.steering);
+		rpc_queue_free(&state.follow_up);
 		return rc;
 	}
 
@@ -2786,6 +3001,8 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 		tau_err_set(err, TAU_ERR_IO, "rpc", "failed to read stdin");
 		rc = TAU_ERR_IO;
 	}
+	rpc_queue_free(&state.steering);
+	rpc_queue_free(&state.follow_up);
 	free(line);
 	return rc;
 }
