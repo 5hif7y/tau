@@ -263,6 +263,67 @@ static void test_event_html(const char *dir) {
 	tau_str_free(&session_path);
 }
 
+static void test_custom_html(const char *dir) {
+	tau_str session_path;
+	tau_session *session = NULL;
+	tau_err err;
+	FILE *file;
+	char *path = NULL;
+	char *text;
+
+	tau_str_init(&session_path);
+	tau_err_clear(&err);
+	TAU_CHECK_INT_EQ(tau_path_join(&session_path, dir, "custom-entries.jsonl", &err), TAU_OK);
+	file = fopen(session_path.data, "wb");
+	TAU_CHECK(file != NULL);
+	if (file == NULL) {
+		tau_str_free(&session_path);
+		return;
+	}
+	fprintf(file,
+			"{\"type\":\"session\",\"version\":3,\"id\":\"custom-html\","
+			"\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"%s\"}\n",
+			dir);
+	fprintf(file,
+			"{\"type\":\"message\",\"id\":\"m1\",\"parentId\":null,"
+			"\"timestamp\":\"2026-01-01T00:00:01.000Z\",\"message\":{"
+			"\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hello\"}],"
+			"\"timestamp\":1767225601000}}\n");
+	fprintf(file,
+			"{\"type\":\"custom_message\",\"id\":\"c1\",\"parentId\":\"m1\","
+			"\"timestamp\":\"2026-01-01T00:00:02.000Z\",\"customType\":\"note\","
+			"\"content\":[{\"type\":\"text\",\"text\":\"custom <note>\"},"
+			"{\"type\":\"image\",\"data\":\"AAAA\",\"mimeType\":\"image/png\"}],"
+			"\"display\":false}\n");
+	fprintf(file,
+			"{\"type\":\"branch_summary\",\"id\":\"b1\",\"parentId\":\"c1\","
+			"\"timestamp\":\"2026-01-01T00:00:03.000Z\",\"summary\":\"# Branch\\n\\nsummary\","
+			"\"fromId\":\"root\"}\n");
+	TAU_CHECK_INT_EQ(fclose(file), 0);
+
+	TAU_CHECK_INT_EQ(tau_session_open(session_path.data, &session, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_export_html(session, "custom-entries.html", dir, &path, &err), TAU_OK);
+	text = path != NULL ? read_text(path) : NULL;
+	TAU_CHECK(text != NULL);
+	if (text != NULL) {
+		TAU_CHECK(strstr(text, "<article class=\"message custom\">") != NULL);
+		TAU_CHECK(strstr(text, "<span class=\"role\">Custom</span>") != NULL);
+		TAU_CHECK(strstr(text, "<span class=\"badge\">note</span>") != NULL);
+		TAU_CHECK(strstr(text, "<span class=\"badge excluded\">hidden</span>") != NULL);
+		TAU_CHECK(strstr(text, "custom &lt;note&gt;") != NULL);
+		TAU_CHECK(strstr(text, "<img alt=\"custom image\" src=\"data:image/png;base64,AAAA\">") !=
+				  NULL);
+		TAU_CHECK(strstr(text, "<article class=\"message branch-summary\">") != NULL);
+		TAU_CHECK(strstr(text, "<h1>Branch</h1>") != NULL);
+		TAU_CHECK(strstr(text, "<span>messages</span><strong>3</strong>") != NULL);
+		TAU_CHECK(strstr(text, "<span>entries</span><strong>3</strong>") != NULL);
+		free(text);
+	}
+	free(path);
+	tau_session_free(session);
+	tau_str_free(&session_path);
+}
+
 static void test_errors(const char *dir) {
 	tau_str missing_path;
 	tau_session *session = NULL;
@@ -300,6 +361,7 @@ int main(void) {
 	test_export(dir.data);
 	test_tool_html(dir.data);
 	test_event_html(dir.data);
+	test_custom_html(dir.data);
 	test_errors(dir.data);
 	{
 		tau_str path;
@@ -336,6 +398,16 @@ int main(void) {
 		tau_str_free(&path);
 		tau_str_clear(&path);
 		if (tau_path_join(&path, dir.data, "events.html", &err) == TAU_OK) {
+			(void)unlink(path.data);
+		}
+		tau_str_free(&path);
+		tau_str_clear(&path);
+		if (tau_path_join(&path, dir.data, "custom-entries.jsonl", &err) == TAU_OK) {
+			(void)unlink(path.data);
+		}
+		tau_str_free(&path);
+		tau_str_clear(&path);
+		if (tau_path_join(&path, dir.data, "custom-entries.html", &err) == TAU_OK) {
 			(void)unlink(path.data);
 		}
 		tau_str_free(&path);

@@ -17,7 +17,8 @@ support. All seven built-in coding tools (`read`, `write`, `edit`, `ls`,
 (branch/fork/clone, storage discovery, session CLI flags, and v1/v2 migration),
 automatic and manual context compaction, session usage/cost totals, project
 trust, skill discovery and `/skill:name` expansion, prompt-template discovery
-and expansion, and `--mode json`. The I/O runtime (reactor, streams, HTTP, SSE), core
+and expansion, `custom_message`/`branch_summary` context projection, and
+`--mode json`. The I/O runtime (reactor, streams, HTTP, SSE), core
 crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
 deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
@@ -60,8 +61,8 @@ external Python RPC client, a delayed-SSE concurrency test, and dedicated
 [RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
 [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md),
 [RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md),
-[RESUMEN-37.md](RESUMEN-37.md), and [RESUMEN-38.md](RESUMEN-38.md). macOS
-compiles and passes the full suite in CI.
+[RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md), and
+[RESUMEN-39.md](RESUMEN-39.md). macOS compiles and passes the full suite in CI.
 stdout uses blocking pipe backpressure, while stdin is drained by a reader
 thread into an in-memory queue.
 
@@ -92,7 +93,9 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
   [RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
   [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md),
-  [RESUMEN-35.md](RESUMEN-35.md), and [RESUMEN-36.md](RESUMEN-36.md)
+  [RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md),
+  [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md), and
+  [RESUMEN-39.md](RESUMEN-39.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -317,12 +320,12 @@ GCC/Clang ASan/UBSan+LSan. When Python 3 is available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`, and
 `cli_rpc_bash_context`, for 66 tests. macOS clang also builds and passes all 66
 tests in CI. `test_agent` runs 401 checks, `test_coding_tools` runs 248 checks,
-`test_session` runs 526 checks, `test_model` runs 62 checks,
+`test_session` runs 581 checks, `test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,
 `test_trust` runs 134 checks, `test_usage` runs 154 checks,
-`test_bash_exec` runs 53 checks, `test_export_html` runs 116 checks,
+`test_bash_exec` runs 53 checks, `test_export_html` runs 132 checks,
 `test_signal` runs 11 checks, and `test_embedded` runs 32 checks against the
 public headers only. A staged install was consumed by an external
 `find_package(tau)` project and ran a faux prompt successfully. The `cli_rpc`
@@ -330,8 +333,9 @@ shell test covers the RPC command loop, events, prompt preflight ordering,
 compaction, model switching, thinking levels, session
 creation/switching/forking/cloning, session names and parent links, command
 discovery, idle steering/follow-up queues, `clear_queue`, `bash` streaming,
-`bashExecution` persistence and raw `get_messages`, `excludeFromContext`,
-`export_html`, error responses, EOF shutdown, and clean SIGTERM shutdown.
+`bashExecution` persistence and `get_messages`, `excludeFromContext`,
+`custom_message`/`branch_summary` projection, `export_html`, error responses,
+EOF shutdown, and clean SIGTERM shutdown.
 `test/rpc_client.py` spawns `tau --mode rpc` with the faux provider and checks
 `get_state`, prompt response ordering, messages, last text, `bash`, and clean
 EOF exit through a separate Python process. It also writes 300 `get_state`

@@ -843,6 +843,7 @@ static void test_session_storage(void) {
 static void test_compaction_entry(void) {
 	tau_str dir;
 	tau_str path;
+	tau_str raw;
 	tau_session *session = NULL;
 	tau_session *loaded = NULL;
 	tau_session_entry_view view;
@@ -851,6 +852,8 @@ static void test_compaction_entry(void) {
 	size_t active_len = 0;
 	size_t active_count = 0;
 	tau_err err;
+	yyjson_doc *doc = NULL;
+	yyjson_val *root;
 	char *user1 = NULL;
 	char *assistant1 = NULL;
 	char *user2 = NULL;
@@ -860,6 +863,7 @@ static void test_compaction_entry(void) {
 
 	tau_str_init(&dir);
 	tau_str_init(&path);
+	tau_str_init(&raw);
 	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(tau_path_join(&path, dir.data, "compact.jsonl", &err), TAU_OK);
 	TAU_CHECK_INT_EQ(tau_session_new(dir.data, path.data, &session, &err), TAU_OK);
@@ -896,6 +900,22 @@ static void test_compaction_entry(void) {
 	active = NULL;
 	TAU_CHECK_INT_EQ(tau_session_active_message_count(session, &active_count, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(active_count, 3);
+	TAU_CHECK_INT_EQ(tau_session_active_messages_json(session, &raw, &err), TAU_OK);
+	doc = yyjson_read(raw.data, raw.len, 0);
+	TAU_CHECK(doc != NULL);
+	if (doc != NULL) {
+		root = yyjson_doc_get_root(doc);
+		TAU_CHECK(yyjson_is_arr(root));
+		TAU_CHECK_INT_EQ((int)yyjson_arr_size(root), 3);
+		TAU_CHECK_STR_EQ(yyjson_get_str(yyjson_obj_get(yyjson_arr_get(root, 0), "role")),
+						 "compactionSummary");
+		TAU_CHECK_STR_EQ(yyjson_get_str(yyjson_obj_get(yyjson_arr_get(root, 0), "summary")),
+						 "checkpoint");
+		TAU_CHECK_INT_EQ(yyjson_get_sint(
+							 yyjson_obj_get(yyjson_arr_get(root, 0), "tokensBefore")),
+						 123);
+		yyjson_doc_free(doc);
+	}
 
 	init_text_message(&message, TAU_AI_ROLE_USER, 5, "third question");
 	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, &user3, &err), TAU_OK);
@@ -938,6 +958,7 @@ static void test_compaction_entry(void) {
 	free(assistant3);
 	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&raw);
 	tau_str_free(&path);
 	tau_str_free(&dir);
 }
@@ -1172,6 +1193,132 @@ static void test_bash_execution_entries(void) {
 	tau_str_free(&dir);
 }
 
+static void test_custom_and_branch_projection(void) {
+	tau_str dir;
+	tau_str path;
+	tau_str raw;
+	tau_session *session = NULL;
+	tau_session_entry_view view;
+	tau_ai_message *active = NULL;
+	size_t active_len = 0;
+	size_t active_count = 0;
+	tau_err err;
+	FILE *file;
+	yyjson_doc *doc = NULL;
+	yyjson_val *root;
+	yyjson_val *entry;
+
+	tau_str_init(&dir);
+	tau_str_init(&path);
+	tau_str_init(&raw);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&path, dir.data, "custom-branch.jsonl", &err), TAU_OK);
+	file = fopen(path.data, "wb");
+	TAU_CHECK(file != NULL);
+	if (file == NULL) {
+		tau_str_free(&path);
+		tau_str_free(&dir);
+		return;
+	}
+	fprintf(file,
+			"{\"type\":\"session\",\"version\":3,\"id\":\"custom-branch\","
+			"\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"%s\"}\n",
+			dir.data);
+	fprintf(file,
+			"{\"type\":\"message\",\"id\":\"m1\",\"parentId\":null,"
+			"\"timestamp\":\"2026-01-01T00:00:01.000Z\",\"message\":{"
+			"\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hello\"}],"
+			"\"timestamp\":1767225601000}}\n");
+	fprintf(file,
+			"{\"type\":\"custom_message\",\"id\":\"c1\",\"parentId\":\"m1\","
+			"\"timestamp\":\"2026-01-01T00:00:02.000Z\",\"customType\":\"note\","
+			"\"content\":\"custom note\",\"display\":true,"
+			"\"details\":{\"source\":\"test\"}}\n");
+	fprintf(file,
+			"{\"type\":\"branch_summary\",\"id\":\"b1\",\"parentId\":\"c1\","
+			"\"timestamp\":\"2026-01-01T00:00:03.000Z\",\"summary\":\"branch summary\","
+			"\"fromId\":\"root\",\"details\":{\"kind\":\"fork\"}}\n");
+	fprintf(file,
+			"{\"type\":\"branch_summary\",\"id\":\"b2\",\"parentId\":\"b1\","
+			"\"timestamp\":\"2026-01-01T00:00:04.000Z\",\"fromId\":\"root\"}\n");
+	fprintf(file,
+			"{\"type\":\"message\",\"id\":\"m2\",\"parentId\":\"b2\","
+			"\"timestamp\":\"2026-01-01T00:00:05.000Z\",\"message\":{"
+			"\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"done\"}],"
+			"\"api\":\"faux\",\"provider\":\"faux\",\"model\":\"faux\","
+			"\"usage\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,"
+			"\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},"
+			"\"stopReason\":\"stop\",\"timestamp\":1767225605000}}\n");
+	TAU_CHECK_INT_EQ(fclose(file), 0);
+
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &session, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 5);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(session, 1, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.type, "custom_message");
+	TAU_CHECK_STR_EQ(view.custom_type, "note");
+	TAU_CHECK_STR_EQ(view.custom_content_json, "\"custom note\"");
+	TAU_CHECK(view.custom_display);
+	TAU_CHECK_STR_EQ(view.details_json, "{\"source\":\"test\"}");
+	TAU_CHECK_INT_EQ(view.timestamp_ms, 1767225602000LL);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(session, 2, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.type, "branch_summary");
+	TAU_CHECK_STR_EQ(view.summary, "branch summary");
+	TAU_CHECK_STR_EQ(view.branch_from_id, "root");
+	TAU_CHECK_STR_EQ(view.details_json, "{\"kind\":\"fork\"}");
+	TAU_CHECK_INT_EQ(view.timestamp_ms, 1767225603000LL);
+
+	TAU_CHECK_INT_EQ(tau_session_active_messages(session, &active, &active_len, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(active_len, 4);
+	TAU_CHECK_INT_EQ(active[0].role, TAU_AI_ROLE_USER);
+	TAU_CHECK_STR_EQ(active[0].content[0].text, "hello");
+	TAU_CHECK_INT_EQ(active[1].role, TAU_AI_ROLE_USER);
+	TAU_CHECK_STR_EQ(active[1].content[0].text, "custom note");
+	TAU_CHECK_INT_EQ(active[2].role, TAU_AI_ROLE_USER);
+	TAU_CHECK(strstr(active[2].content[0].text,
+					 "The following is a summary of a branch that this conversation came back "
+					 "from:") != NULL);
+	TAU_CHECK(strstr(active[2].content[0].text, "branch summary") != NULL);
+	TAU_CHECK(strstr(active[2].content[0].text, "</summary>") != NULL);
+	TAU_CHECK_STR_EQ(active[3].content[0].text, "done");
+	tau_session_active_messages_free(active, active_len);
+	active = NULL;
+
+	TAU_CHECK_INT_EQ(tau_session_active_message_count(session, &active_count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(active_count, 4);
+	TAU_CHECK_INT_EQ(tau_session_active_messages_json(session, &raw, &err), TAU_OK);
+	doc = yyjson_read(raw.data, raw.len, 0);
+	TAU_CHECK(doc != NULL);
+	if (doc != NULL) {
+		root = yyjson_doc_get_root(doc);
+		TAU_CHECK(yyjson_is_arr(root));
+		TAU_CHECK_INT_EQ((int)yyjson_arr_size(root), 4);
+		entry = yyjson_arr_get(root, 1);
+		TAU_CHECK_STR_EQ(yyjson_get_str(yyjson_obj_get(entry, "role")), "custom");
+		TAU_CHECK_STR_EQ(yyjson_get_str(yyjson_obj_get(entry, "customType")), "note");
+		TAU_CHECK_STR_EQ(yyjson_get_str(yyjson_obj_get(entry, "content")), "custom note");
+		TAU_CHECK(yyjson_get_bool(yyjson_obj_get(entry, "display")));
+		TAU_CHECK_STR_EQ(yyjson_get_str(yyjson_obj_get(
+							 yyjson_obj_get(entry, "details"), "source")),
+						 "test");
+		TAU_CHECK_INT_EQ(yyjson_get_sint(yyjson_obj_get(entry, "timestamp")),
+						 1767225602000LL);
+		entry = yyjson_arr_get(root, 2);
+		TAU_CHECK_STR_EQ(yyjson_get_str(yyjson_obj_get(entry, "role")), "branchSummary");
+		TAU_CHECK_STR_EQ(yyjson_get_str(yyjson_obj_get(entry, "summary")), "branch summary");
+		TAU_CHECK_STR_EQ(yyjson_get_str(yyjson_obj_get(entry, "fromId")), "root");
+		TAU_CHECK_INT_EQ(yyjson_get_sint(yyjson_obj_get(entry, "timestamp")),
+						 1767225603000LL);
+		yyjson_doc_free(doc);
+	}
+
+	tau_session_free(session);
+	tau_str_free(&raw);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&path);
+	tau_str_free(&dir);
+}
+
 int main(void) {
 	test_header_and_message_roundtrip();
 	test_tool_result_roundtrip();
@@ -1187,5 +1334,6 @@ int main(void) {
 	test_session_info_and_memory_branch();
 	test_compaction_entry();
 	test_bash_execution_entries();
+	test_custom_and_branch_projection();
 	TAU_TEST_REPORT("test_session");
 }

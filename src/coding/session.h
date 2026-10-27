@@ -46,10 +46,20 @@ typedef struct {
 	 * the entry has no usage.
 	 */
 	const tau_ai_usage *usage;
-	/* Set for type == "compaction" when present in the entry. */
+	/* Set for type == "compaction" or "branch_summary" when present. */
 	const char *summary;
 	const char *first_kept_entry_id;
 	uint64_t tokens_before;
+	/* Parsed timestamp in Unix milliseconds; 0 when it cannot be parsed. */
+	int64_t timestamp_ms;
+	/* Set for type == "branch_summary". */
+	const char *branch_from_id;
+	/* Set for type == "custom_message". */
+	const char *custom_type;
+	const char *custom_content_json;
+	bool custom_display;
+	/* Raw JSON for custom_message/branch_summary details, when present. */
+	const char *details_json;
 	/* Set when the entry is a stored bashExecution message. */
 	bool has_bash_execution;
 	const char *bash_command;
@@ -101,26 +111,32 @@ int tau_session_branch_indices(const tau_session *session, size_t **out, size_t 
  * Deep-copied messages on the active leaf-to-root path, in chronological
  * order. If the path contains a compaction entry, the first message is a user
  * message carrying the summary and only entries from firstKeptEntryId onward
- * are projected. The returned array must be freed with
- * tau_session_active_messages_free(). It is empty when the leaf is NULL.
+ * are projected. custom_message entries become user messages and
+ * branch_summary entries become user messages wrapped in branch-summary
+ * markers, matching pi's convertToLlm projection. The returned array must be
+ * freed with tau_session_active_messages_free(). It is empty when the leaf is
+ * NULL.
  */
 int tau_session_active_messages(const tau_session *session, tau_ai_message **out,
 							size_t *out_len, tau_err *err);
 void tau_session_active_messages_free(tau_ai_message *messages, size_t len);
 
 /*
- * Serialize the active context as a JSON array of raw message objects. Unlike
+ * Serialize the active context as a JSON array of agent messages. Unlike
  * tau_session_active_messages(), bashExecution messages are kept in their
- * stored shape instead of being projected to user text. The result is a single
- * JSON array (without a newline) and is used by RPC get_messages.
+ * stored shape instead of being projected to user text. custom_message and
+ * branch_summary entries use pi's custom and branchSummary roles, and
+ * compaction uses compactionSummary. The result is a single JSON array
+ * (without a newline) and is used by RPC get_messages.
  */
 int tau_session_active_messages_json(const tau_session *session, tau_str *out, tau_err *err);
 
 /*
  * Number of messages in the same projection as
- * tau_session_active_messages_json(): the compaction summary plus raw message
- * entries after firstKeptEntryId, including bashExecution messages. This is
- * what RPC get_state reports as messageCount.
+ * tau_session_active_messages_json(): the compaction summary plus message,
+ * custom_message, and valid branch_summary entries after firstKeptEntryId,
+ * including bashExecution messages. This is what RPC get_state reports as
+ * messageCount.
  */
 int tau_session_active_message_count(const tau_session *session, size_t *out, tau_err *err);
 

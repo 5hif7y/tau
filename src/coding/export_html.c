@@ -79,6 +79,9 @@ static const char *const EXPORT_CSS_A =
 	".message.bash-execution{background:var(--bash);"
 	"border-left:4px solid #bc4c00}.message.compaction,"
 	".message.branch-summary{border-left:4px solid #8250df}"
+	".message.custom{background:var(--panel-2);border-left:4px solid #1f883d}"
+	".custom-image img{max-width:100%;border-radius:8px;"
+	"border:1px solid var(--border)}"
 	".message header{display:flex;gap:.65rem;align-items:baseline;"
 	"flex-wrap:wrap;margin-bottom:.5rem}.role{font-weight:700;"
 	"text-transform:uppercase;font-size:.72rem;letter-spacing:.09em;"
@@ -1325,6 +1328,116 @@ static int render_compaction(tau_str *html, const tau_session_entry_view *view, 
 	return rc;
 }
 
+static int render_custom_content_value(tau_str *html, yyjson_val *value, tau_err *err) {
+	int rc = TAU_OK;
+
+	if (value == NULL) {
+		return TAU_OK;
+	}
+	if (yyjson_is_str(value)) {
+		return markdown_to_html(html, yyjson_get_str(value), yyjson_get_len(value), err);
+	}
+	if (yyjson_is_arr(value)) {
+		size_t i;
+		size_t len = yyjson_arr_size(value);
+
+		for (i = 0; rc == TAU_OK && i < len; i++) {
+			yyjson_val *item = yyjson_arr_get(value, i);
+			const char *type = item != NULL && yyjson_is_obj(item)
+								   ? json_string(item, "type")
+								   : NULL;
+
+			if (yyjson_is_str(item)) {
+				rc = markdown_to_html(html, yyjson_get_str(item), yyjson_get_len(item), err);
+			} else if (type != NULL && strcmp(type, "text") == 0) {
+				const char *text = json_string(item, "text");
+
+				rc = markdown_to_html(html, text != NULL ? text : "",
+									  text != NULL ? strlen(text) : 0, err);
+			} else if (type != NULL && strcmp(type, "image") == 0) {
+				const char *data = json_string(item, "data");
+				const char *mime = json_string(item, "mimeType");
+
+				if (data != NULL) {
+					rc = tau_str_append_cstr(html, "<div class=\"custom-image\"><img alt=\"custom "
+												   "image\" src=\"data:",
+											  err);
+					if (rc == TAU_OK) {
+						rc = append_escaped_cstr(html, mime != NULL ? mime : "image/png", err);
+					}
+					if (rc == TAU_OK) {
+						rc = tau_str_append_cstr(html, ";base64,", err);
+					}
+					if (rc == TAU_OK) {
+						rc = append_escaped_cstr(html, data, err);
+					}
+					if (rc == TAU_OK) {
+						rc = tau_str_append_cstr(html, "\"></div>\n", err);
+					}
+				}
+			}
+		}
+	}
+	return rc;
+}
+
+static int render_custom_message(tau_str *html, const tau_session_entry_view *view,
+								 tau_err *err) {
+	char time_buffer[64];
+	yyjson_doc *doc = NULL;
+	yyjson_val *content = NULL;
+	int rc;
+
+	format_time_ms(view->timestamp_ms, time_buffer, sizeof(time_buffer));
+	rc = tau_str_append_cstr(html, "<article class=\"message custom\">\n"
+								   "<header><span class=\"role\">Custom</span>",
+							 err);
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(html, "<span class=\"badge\">", err);
+	}
+	if (rc == TAU_OK) {
+		rc = append_escaped_cstr(html, view->custom_type != NULL ? view->custom_type : "custom",
+								 err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(html, "</span>", err);
+	}
+	if (rc == TAU_OK && !view->custom_display) {
+		rc = tau_str_append_cstr(html, "<span class=\"badge excluded\">hidden</span>", err);
+	}
+	if (rc == TAU_OK && view->timestamp_ms > 0) {
+		rc = tau_str_append_cstr(html, "<time>", err);
+		if (rc == TAU_OK) {
+			rc = append_escaped_cstr(html, time_buffer, err);
+		}
+		if (rc == TAU_OK) {
+			rc = tau_str_append_cstr(html, "</time>", err);
+		}
+	}
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(html, "</header>\n<div class=\"markdown\">", err);
+	}
+	if (rc == TAU_OK && view->custom_content_json != NULL) {
+		doc = yyjson_read(view->custom_content_json, strlen(view->custom_content_json), 0);
+		if (doc == NULL) {
+			tau_err_set(err, TAU_ERR_PARSE, "export", "invalid custom message content");
+			rc = TAU_ERR_PARSE;
+		} else {
+			content = yyjson_doc_get_root(doc);
+		}
+	}
+	if (rc == TAU_OK) {
+		rc = render_custom_content_value(html, content, err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_str_append_cstr(html, "</div>\n</article>\n", err);
+	}
+	if (doc != NULL) {
+		yyjson_doc_free(doc);
+	}
+	return rc;
+}
+
 static int render_bash_execution(tau_str *html, const tau_session_entry_view *view,
 								 tau_err *err) {
 	char time_buffer[64];
@@ -1540,6 +1653,11 @@ static int scan_branch_meta(const tau_session *session, export_meta *meta, tau_e
 			rc = scan_message_meta(meta, view.message, err);
 		} else if (view.type != NULL && strcmp(view.type, "compaction") == 0) {
 			meta->compaction_count++;
+		} else if (view.type != NULL && strcmp(view.type, "custom_message") == 0) {
+			meta->message_count++;
+		} else if (view.type != NULL && strcmp(view.type, "branch_summary") == 0 &&
+				   view.summary != NULL && view.summary[0] != '\0') {
+			meta->message_count++;
 		}
 	}
 	free(indices);
@@ -1571,6 +1689,8 @@ static int render_branch(tau_str *html, const tau_session *session, tau_err *err
 			rc = render_message(html, view.message, view.timestamp, err);
 		} else if (strcmp(view.type, "compaction") == 0 && view.summary != NULL) {
 			rc = render_compaction(html, &view, err);
+		} else if (strcmp(view.type, "custom_message") == 0) {
+			rc = render_custom_message(html, &view, err);
 		} else {
 			rc = render_event(html, session, indices[i], &view, err);
 		}

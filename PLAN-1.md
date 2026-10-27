@@ -17,7 +17,7 @@ macOS compila y pasa la suite completa en CI; la paridad opcional de HTML está
 cerrada. El backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`,
 `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`,
 `RESUMEN-32.md`, `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`,
-`RESUMEN-36.md`, `RESUMEN-37.md` y `RESUMEN-38.md`. M4
+`RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md` y `RESUMEN-39.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -78,6 +78,8 @@ Documentos relacionados:
 - `RESUMEN-37.md`: paridad HTML autocontenida, temas, Markdown, metadatos y
   renderers de tools.
 - `RESUMEN-38.md`: consistencia de `get_state.messageCount` con `get_messages`.
+- `RESUMEN-39.md`: proyección de `custom_message`/`branch_summary` en contexto,
+  `get_messages`, `messageCount` y HTML.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -144,16 +146,16 @@ proveedores.
 - `src/coding/export_html.[ch]`: export de la rama activa a un HTML
   autocontenido con CSS/JS inline, tema claro/oscuro, Markdown server-side,
   metadatos de sesión/modelos/tools, renderers para las siete tools,
-  `bashExecution`, compaction y branch summary, resolución de rutas y rechazo de
-  sesiones en memoria o aún no escritas.
+  `bashExecution`, compaction, branch summary y custom messages, resolución de
+  rutas y rechazo de sesiones en memoria o aún no escritas.
 - `src/coding/session.[ch]`: sesiones JSONL v3 append-only con header,
   `id`/`parentId`, mensajes, `bashExecution`, `model_change`,
   `thinking_level_change`, `session_info` y `usage`; carga, escritura, flush,
   round-trip de mensajes, branching, fork (incluido en memoria), directorio por
   defecto, nombres generados, nombres de display, `parentSession`, búsqueda por
   cwd/ID, historial de la rama activa, migración v1/v2, extracción de ramas,
-  proyección de `bashExecution` a texto de usuario y array JSON crudo para
-  `get_messages`.
+  proyección de `bashExecution`, `custom_message` y `branch_summary` a mensajes
+  de usuario, y array JSON con roles de agente de `pi` para `get_messages`.
 - `src/coding/compaction.[ch]`: estimación de tokens, umbral de compactación,
   selección del punto de corte en límites de turno de usuario, resumen con una
   llamada one-shot al proveedor, append de la entrada `compaction`, ejecución
@@ -278,19 +280,21 @@ proveedores.
   aborta el agente en ese límite.
 - `bash` registra entradas `bashExecution` compatibles con `pi`, emite
   `bash_execution_update` con el `id` de la petición y usa un buffer rodante.
-  `get_messages` devuelve los mensajes crudos, incluidas las entradas excluidas;
-  el contexto del modelo omite las excluidas y proyecta las demás a texto de
-  usuario. `abort_bash` mata el grupo de procesos y conserva la salida parcial.
-  No se emite un evento `bash_execution_end` separado porque `pi` tampoco lo
-  hace: la respuesta `bash` contiene el resultado final.
-- `get_state.messageCount` usa la misma proyección cruda que `get_messages`:
-  incluye `bashExecution` (aunque esté excluido del contexto) y el resumen de
-  compactación. Ver `RESUMEN-38.md`.
+  `get_messages` devuelve mensajes con la forma de agente de `pi`, incluidas
+  las entradas `bashExecution` excluidas; el contexto del modelo omite las
+  excluidas y proyecta las demás a texto de usuario. `abort_bash` mata el grupo
+  de procesos y conserva la salida parcial. No se emite un evento
+  `bash_execution_end` separado porque `pi` tampoco lo hace: la respuesta
+  `bash` contiene el resultado final.
+- `get_messages` y `get_state.messageCount` usan la misma proyección:
+  `message`, `bashExecution`, `custom`, `branchSummary` y
+  `compactionSummary`, tras aplicar `firstKeptEntryId`. Ver `RESUMEN-38.md` y
+  `RESUMEN-39.md`.
 - `export_html` genera un transcript autocontenido de la rama activa con
   template/JS propio, tema claro/oscuro, Markdown, metadatos de sesión/modelos/
-  tools, renderers de las siete tools, `bashExecution`, compaction y branch
-  summary. No reproduce el DOM interactivo exacto de `pi` ni los renderers de
-  tools personalizados/extensiones. Las rutas relativas se resuelven contra el
+  tools, renderers de las siete tools, `bashExecution`, compaction, branch
+  summary y custom messages (texto e imágenes). No reproduce el DOM interactivo
+  exacto de `pi` ni los renderers de tools personalizados/extensiones. Las rutas relativas se resuelven contra el
   cwd del proceso y las sesiones en memoria o aún no escritas se rechazan con
   los mensajes de `pi`.
 - `switch_session` rechaza sesiones cuyo cwd guardado difiere del cwd del
@@ -326,8 +330,11 @@ proveedores.
 Orden propuesto para retomar:
 
 1. Ampliar la API C con steering/follow-up y acceso tipado a mensajes.
-2. Añadir `branch_summary`/`custom_message` a la proyección de contexto.
-3. TUI (M6), diferida hasta validar la paridad non-interactive.
+2. TUI (M6), diferida hasta validar la paridad non-interactive.
+
+`branch_summary`/`custom_message` ya están integrados en la proyección de
+contexto, `get_messages`, `messageCount` y `export_html` (ver
+`RESUMEN-39.md`).
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
 
@@ -571,8 +578,8 @@ procesamiento de controles durante un prompt. La API C estable está disponible
 en `include/tau/` y se instala/exporta con `find_package(tau)`. macOS compila y
 pasa los 66 tests en CI. El backpressure de stdout usa I/O bloqueante; stdin se
 drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
-`RESUMEN-36.md`, `RESUMEN-37.md` y `RESUMEN-38.md`). Ver `RESUMEN-27.md` a
-`RESUMEN-38.md` para el estado y los pendientes ordenados.
+`RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md` y `RESUMEN-39.md`). Ver
+`RESUMEN-27.md` a `RESUMEN-39.md` para el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
@@ -585,8 +592,8 @@ drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
 - Paridad de `bash`. (hecha: `bashExecution`, `bash_execution_update`, abort
   real y buffer rodante; ver `RESUMEN-36.md`)
 - Paridad HTML. (hecha: template autocontenido, temas, Markdown, metadatos,
-  renderers de tools, `bashExecution`, compaction y branch summary; ver
-  `RESUMEN-37.md`)
+  renderers de tools, `bashExecution`, compaction, branch summary y custom
+  messages; ver `RESUMEN-37.md` y `RESUMEN-39.md`)
 - API C estable en `include/tau/`. (hecha)
 - Cliente de prueba de `pi` apuntando a `tau`. (pendiente)
 
@@ -694,4 +701,6 @@ drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
     renderers de tools y `bashExecution`; ver `RESUMEN-37.md`).
 55. [x] Documentar el cierre de M5 y la verificación de la matriz en
     `RESUMEN-37.md`.
-56. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
+56. [x] Integrar `custom_message`/`branch_summary` en la proyección de
+    contexto, `get_messages`, `messageCount` y HTML (ver `RESUMEN-39.md`).
+57. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.

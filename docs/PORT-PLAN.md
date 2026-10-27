@@ -706,14 +706,15 @@ C está instalada/exportada. La paridad de `bash` está cerrada: registra
 `bashExecution`, emite `bash_execution_update`, soporta `abort_bash` real y
 proyecta el contexto con `excludeFromContext`. La paridad HTML también está
 cerrada: template autocontenido, temas claro/oscuro, Markdown server-side,
-metadatos, renderers de las siete tools, `bashExecution`, compaction y branch
-summary. Ver `RESUMEN-27.md` (bash), `RESUMEN-28.md` (export HTML inicial),
+metadatos, renderers de las siete tools, `bashExecution`, compaction, branch
+summary y custom messages. Ver `RESUMEN-27.md` (bash), `RESUMEN-28.md` (export HTML inicial),
 `RESUMEN-29.md` (API C embebida), `RESUMEN-30.md` (prompt preflight y señales),
 `RESUMEN-31.md` (cliente RPC externo en Python), `RESUMEN-32.md` (macOS y paths
 RPC canónicos), `RESUMEN-33.md` (cola idle de steering/follow-up),
 `RESUMEN-34.md` (backpressure), `RESUMEN-35.md` (concurrencia de control),
-`RESUMEN-36.md` (paridad de bash), `RESUMEN-37.md` (paridad HTML) y
-`RESUMEN-38.md` (consistencia de `messageCount`). En idle,
+`RESUMEN-36.md` (paridad de bash), `RESUMEN-37.md` (paridad HTML),
+`RESUMEN-38.md` (consistencia de `messageCount`) y `RESUMEN-39.md`
+(`custom_message`/`branch_summary`). En idle,
 `steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y
 se entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas
 listas. Durante un prompt, `steer`, `follow_up`, `abort`, `clear_queue` y
@@ -730,7 +731,8 @@ Entregables:
   `RESUMEN-36.md`)
 - Paridad de `export_html`: template autocontenido, temas claro/oscuro,
   Markdown server-side, metadatos, renderers de tools, `bashExecution`,
-  compaction y branch summary. (hecha; ver `RESUMEN-37.md`)
+  compaction, branch summary y custom messages. (hecha; ver `RESUMEN-37.md` y
+  `RESUMEN-39.md`)
 - Cola idle de `steer`/`follow_up`, evento `queue_update` y `clear_queue`.
   (hecha)
 - Backpressure en stdout. (hecha: `fwrite`/`fflush` bloqueantes; un pipe lleno
@@ -787,19 +789,20 @@ Divergencias de M5:
   el callback de eventos y aborta el agente en ese límite.
 - `bash` registra entradas `bashExecution` compatibles con `pi`, emite
   `bash_execution_update` con el `id` de la petición y usa un buffer rodante.
-  `get_messages` devuelve los mensajes crudos, incluidas las entradas excluidas;
-  el contexto del modelo omite las excluidas. `abort_bash` mata el grupo de
-  procesos y conserva la salida parcial. No hay un evento
-  `bash_execution_end` separado porque `pi` tampoco lo emite: la respuesta
-  `bash` contiene el resultado final.
-- `get_state.messageCount` usa la misma proyección cruda que `get_messages`:
-  incluye `bashExecution` (aunque esté excluido del contexto) y el resumen de
-  compactación. Ver `RESUMEN-38.md`.
+  `get_messages` devuelve mensajes con la forma de agente de `pi`, incluidas
+  las entradas `bashExecution` excluidas; el contexto del modelo omite las
+  excluidas. `abort_bash` mata el grupo de procesos y conserva la salida
+  parcial. No hay un evento `bash_execution_end` separado porque `pi` tampoco
+  lo emite: la respuesta `bash` contiene el resultado final.
+- `get_messages` y `get_state.messageCount` usan la misma proyección:
+  `message`, `bashExecution`, `custom`, `branchSummary` y
+  `compactionSummary`, tras aplicar `firstKeptEntryId`. Ver `RESUMEN-38.md` y
+  `RESUMEN-39.md`.
 - `export_html` genera un transcript autocontenido de la rama activa con
   template/JS propio, tema claro/oscuro, Markdown, metadatos de sesión/modelos/
-  tools, renderers de las siete tools, `bashExecution`, compaction y branch
-  summary. No reproduce el DOM interactivo exacto de `pi` ni los renderers de
-  tools personalizados/extensiones. Las rutas relativas se resuelven contra el
+  tools, renderers de las siete tools, `bashExecution`, compaction, branch
+  summary y custom messages (texto e imágenes). No reproduce el DOM interactivo
+  exacto de `pi` ni los renderers de tools personalizados/extensiones. Las rutas relativas se resuelven contra el
   cwd del proceso; las sesiones en memoria o no escritas se rechazan con los
   mensajes de `pi`.
 - `switch_session` rechaza sesiones cuyo cwd guardado difiere del cwd del
@@ -841,16 +844,17 @@ Follow-ups opcionales ordenados:
 
 1. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
    personalizados y carga opcional de recursos de proyecto.
-2. Añadir `branch_summary`/`custom_message` a la proyección de contexto.
-3. Retomar M6 (TUI).
+2. Retomar M6 (TUI).
+
+`branch_summary`/`custom_message` ya están integrados en contexto,
+`get_messages`, `messageCount` y HTML (ver `RESUMEN-39.md`).
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
 equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
 durante un prompt (hecho); paridad de `bash` (hecho); paridad HTML (hecho);
 compilación y suite verdes en Linux y macOS (hecho). El cliente Python propio
 funciona como prueba de interoperabilidad, pero el cliente TypeScript de `pi` y
-la suite equivalente siguen pendientes. Queda la ampliación de la API C y la
-proyección de `branch_summary`/`custom_message`.
+la suite equivalente siguen pendientes. Queda la ampliación de la API C y M6.
 
 ### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
 

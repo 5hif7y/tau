@@ -560,6 +560,30 @@ expect_line '"id":"messages"' '"command":"printf hello"'
 expect_line '"id":"messages"' '"command":"printf hidden"'
 expect_line '"id":"messages"' '"excludeFromContext":true'
 
+# custom_message and branch_summary entries are projected into get_messages
+# with pi's agent-message roles, and messageCount matches that projection.
+custom_session=$tmp/custom-branch.jsonl
+cat >"$custom_session" <<EOF
+{"type":"session","version":3,"id":"custom-branch","timestamp":"2026-01-01T00:00:00.000Z","cwd":"$project"}
+{"type":"message","id":"m1","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hello"}],"timestamp":1767225601000}}
+{"type":"custom_message","id":"c1","parentId":"m1","timestamp":"2026-01-01T00:00:02.000Z","customType":"note","content":"custom note","display":true}
+{"type":"branch_summary","id":"b1","parentId":"c1","timestamp":"2026-01-01T00:00:03.000Z","summary":"branch summary","fromId":"root"}
+EOF
+if ! out=$(run_rpc --session "$custom_session" <<'EOF'
+{"id":"messages","type":"get_messages"}
+{"id":"state","type":"get_state"}
+EOF
+); then
+	fail "custom/branch RPC failed"
+fi
+expect_line '"id":"messages"' '"role":"custom"'
+expect_line '"id":"messages"' '"customType":"note"'
+expect_line '"id":"messages"' '"content":"custom note"'
+expect_line '"id":"messages"' '"role":"branchSummary"'
+expect_line '"id":"messages"' '"summary":"branch summary"'
+expect_line '"id":"messages"' '"fromId":"root"'
+expect_line '"id":"state"' '"messageCount":3'
+
 # export_html writes a standalone HTML transcript and returns its path.
 export_session=$tmp/export.jsonl
 if ! out=$(run_rpc --session "$export_session" --faux-text "export response" <<EOF
