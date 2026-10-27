@@ -222,7 +222,10 @@ def main():
                     "command": "printf 'py'",
                 }
             )
-            bash = read_until(lambda obj: obj.get("id") == "bash")[-1]
+            bash = read_until(
+                lambda obj: obj.get("id") == "bash"
+                and obj.get("type") == "response"
+            )[-1]
             if not bash.get("success") or bash.get("data", {}).get("output") != "py":
                 fail("bash command failed")
 

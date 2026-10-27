@@ -73,6 +73,10 @@ if(Python3_Interpreter_FOUND)
 		${CMAKE_CURRENT_SOURCE_DIR}/rpc_client.py $<TARGET_FILE:tau>)
 	add_test(NAME cli_rpc_concurrency COMMAND ${Python3_EXECUTABLE}
 		${CMAKE_CURRENT_SOURCE_DIR}/rpc_concurrency.py $<TARGET_FILE:tau>)
+	add_test(NAME cli_rpc_bash_abort COMMAND ${Python3_EXECUTABLE}
+		${CMAKE_CURRENT_SOURCE_DIR}/rpc_bash_abort.py $<TARGET_FILE:tau>)
+	add_test(NAME cli_rpc_bash_context COMMAND ${Python3_EXECUTABLE}
+		${CMAKE_CURRENT_SOURCE_DIR}/rpc_bash_context.py $<TARGET_FILE:tau>)
 endif()
 
 add_test(NAME cli_prompts COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_prompts.sh

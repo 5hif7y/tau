@@ -130,6 +130,81 @@ static void test_byte_truncation(const char *dir) {
 	cleanup_result(&result);
 }
 
+typedef struct {
+	tau_str streamed;
+	bool abort_after_first;
+	bool abort_requested;
+} stream_ctx;
+
+static int stream_output(const char *text, size_t len, void *userdata) {
+	stream_ctx *ctx = (stream_ctx *)userdata;
+	tau_err err;
+	int rc;
+
+	tau_err_clear(&err);
+	rc = tau_str_append(&ctx->streamed, text, len, &err);
+	if (rc == TAU_OK && ctx->abort_after_first) {
+		ctx->abort_requested = true;
+	}
+	return rc;
+}
+
+static bool stream_should_abort(void *userdata) {
+	stream_ctx *ctx = (stream_ctx *)userdata;
+
+	return ctx->abort_requested;
+}
+
+static void test_streaming(const char *dir) {
+	tau_bash_result result;
+	tau_bash_options options;
+	stream_ctx ctx;
+	tau_err err;
+
+	memset(&ctx, 0, sizeof(ctx));
+	tau_str_init(&ctx.streamed);
+	memset(&options, 0, sizeof(options));
+	options.on_output = stream_output;
+	options.on_output_ctx = &ctx;
+	options.should_abort = stream_should_abort;
+	options.should_abort_ctx = &ctx;
+	tau_err_clear(&err);
+	TAU_CHECK_INT_EQ(tau_bash_execute_ex("printf first; sleep 0.1; printf second", dir,
+										 &options, &result, &err),
+					 TAU_OK);
+	TAU_CHECK_STR_EQ(result.output, "firstsecond");
+	TAU_CHECK_STR_EQ(ctx.streamed.data, "firstsecond");
+	TAU_CHECK(!result.cancelled);
+	tau_bash_result_free(&result);
+	tau_str_free(&ctx.streamed);
+}
+
+static void test_cancel(const char *dir) {
+	tau_bash_result result;
+	tau_bash_options options;
+	stream_ctx ctx;
+	tau_err err;
+
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.abort_after_first = true;
+	tau_str_init(&ctx.streamed);
+	memset(&options, 0, sizeof(options));
+	options.on_output = stream_output;
+	options.on_output_ctx = &ctx;
+	options.should_abort = stream_should_abort;
+	options.should_abort_ctx = &ctx;
+	tau_err_clear(&err);
+	TAU_CHECK_INT_EQ(tau_bash_execute_ex("printf started; sleep 5; printf done", dir,
+										 &options, &result, &err),
+					 TAU_OK);
+	TAU_CHECK(result.cancelled);
+	TAU_CHECK(!result.has_exit_code);
+	TAU_CHECK(strstr(result.output, "started") != NULL);
+	TAU_CHECK(strstr(result.output, "done") == NULL);
+	tau_bash_result_free(&result);
+	tau_str_free(&ctx.streamed);
+}
+
 static void test_empty_command(const char *dir) {
 	tau_bash_result result;
 	tau_err err;
@@ -170,6 +245,8 @@ int main(void) {
 	test_sanitize(dir.data);
 	test_line_truncation(dir.data);
 	test_byte_truncation(dir.data);
+	test_streaming(dir.data);
+	test_cancel(dir.data);
 	test_empty_command(dir.data);
 	test_invalid_cwd(dir.data);
 	(void)rmdir(dir.data);

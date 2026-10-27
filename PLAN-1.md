@@ -10,11 +10,13 @@ está disponible en `include/tau/` con `tau_client`, instalación/export y un te
 de consumidor. La respuesta de `prompt` se emite en preflight, el cierre por
 señales está implementado, hay un cliente RPC externo en Python y un lector de
 stdin que permite `steer`/`follow_up`/`abort`/`clear_queue` durante un prompt.
-Los demás comandos se difieren hasta que el run termina. macOS compila y pasa la
-suite completa en CI; queda la paridad opcional de `bashExecution`/HTML. El
-backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`,
+`bash` ya registra `bashExecution`, emite `bash_execution_update` y soporta
+`abort_bash` real; los demás comandos se difieren hasta que el run termina.
+macOS compila y pasa la suite completa en CI; queda la paridad opcional de HTML.
+El backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`,
 `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`,
-`RESUMEN-32.md`, `RESUMEN-33.md`, `RESUMEN-34.md` y `RESUMEN-35.md`. M4
+`RESUMEN-32.md`, `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md` y
+`RESUMEN-36.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -70,6 +72,8 @@ Documentos relacionados:
 - `RESUMEN-34.md`: política de backpressure RPC y prueba de 300 respuestas.
 - `RESUMEN-35.md`: lector de stdin, concurrencia de control y paridad opcional
   documentada.
+- `RESUMEN-36.md`: paridad de `bashExecution`, streaming, abort real y
+  proyección de contexto.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -130,16 +134,20 @@ proveedores.
   límites) y `bash` (stdout/stderr combinados, timeout y truncado por cola).
 - `src/coding/bash_exec.[ch]`: ejecución RPC en el cwd de la sesión, salida
   combinada, sanitización ANSI/control/UTF-8, normalización de CR, truncado por
-  cola a 2000 líneas/50 KiB y archivo temporal con la salida completa.
+  cola a 2000 líneas/50 KiB, archivo temporal con la salida completa, callback
+  de streaming y cancelación por `should_abort`; usa un buffer rodante y no
+  acumula toda la salida en memoria.
 - `src/coding/export_html.[ch]`: export estático de la rama activa a HTML
   autocontenido, escape de texto/argumentos, metadatos de sesión, resolución de
   rutas y rechazo de sesiones en memoria o aún no escritas.
 - `src/coding/session.[ch]`: sesiones JSONL v3 append-only con header,
-  `id`/`parentId`, mensajes, `model_change`, `thinking_level_change`,
-  `session_info` y `usage`; carga, escritura, flush, round-trip de mensajes,
-  branching, fork (incluido en memoria), directorio por defecto, nombres
-  generados, nombres de display, `parentSession`, búsqueda por cwd/ID,
-  historial de la rama activa, migración v1/v2 y extracción de ramas.
+  `id`/`parentId`, mensajes, `bashExecution`, `model_change`,
+  `thinking_level_change`, `session_info` y `usage`; carga, escritura, flush,
+  round-trip de mensajes, branching, fork (incluido en memoria), directorio por
+  defecto, nombres generados, nombres de display, `parentSession`, búsqueda por
+  cwd/ID, historial de la rama activa, migración v1/v2, extracción de ramas,
+  proyección de `bashExecution` a texto de usuario y array JSON crudo para
+  `get_messages`.
 - `src/coding/compaction.[ch]`: estimación de tokens, umbral de compactación,
   selección del punto de corte en límites de turno de usuario, resumen con una
   llamada one-shot al proveedor, append de la entrada `compaction`, ejecución
@@ -162,10 +170,11 @@ proveedores.
   mutex/cond y cola de comandos diferidos; comandos de prompt, abort, estado,
   mensajes, entradas/árbol, stats, comandos disponibles, modelos,
   creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels,
-  modos de cola, compactación, auto-retry, `bash` y `export_html`; durante un
-  prompt procesa controles en el callback de eventos y difiere el resto;
-  respuestas `success:false`, respuesta de `prompt` en preflight,
-  `agent_settled` y cierre por SIGINT/SIGTERM/SIGHUP.
+  modos de cola, compactación, auto-retry, `bash` y `export_html`; `bash`
+  emite `bash_execution_update`, registra `bashExecution` y atiende
+  `abort_bash` real; durante un prompt procesa controles en el callback de
+  eventos y difiere el resto; respuestas `success:false`, respuesta de
+  `prompt` en preflight, `agent_settled` y cierre por SIGINT/SIGTERM/SIGHUP.
 - `src/platform/thread.h` y `src/platform/posix/thread.c`: mutex, condición,
   hilo y join sobre pthreads para el lector RPC.
 - `src/coding/settings.[ch]`: capas `$TAU_CODING_AGENT_DIR/settings.json` y
@@ -188,16 +197,19 @@ proveedores.
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
 - 62 tests CTest base (43 unitarios + 19 CLI), verdes en Debug/Release GCC,
-  Debug Clang y ASan/UBSan+LSan; con Python 3 se agregan `cli_rpc_python` y
-  `cli_rpc_concurrency`, para 64 tests. macOS clang también compila y pasa los
-  64 tests en CI. `test_embedded` compila solo con headers públicos y cubre 32
-  checks. `test_signal` cubre instalación/restauración de handlers y `cli_rpc`
-  verifica el orden del prompt en preflight, el cierre por SIGTERM y las colas
-  idle de `steer`/`follow_up` con `queue_update`/`clear_queue`.
-  `rpc_concurrency.py` usa un servidor HTTP local con SSE pausado para probar
-  controles durante un prompt. `rpc_client.py` es un cliente externo que habla
-  el protocolo JSONL de punta a punta y verifica el
-  backpressure escribiendo 300 comandos antes de leer la salida.
+  Debug Clang y ASan/UBSan+LSan; con Python 3 se agregan `cli_rpc_python`,
+  `cli_rpc_concurrency`, `cli_rpc_bash_abort` y `cli_rpc_bash_context`, para 66
+  tests. macOS clang también compila y pasa los 66 tests en CI. `test_embedded`
+  compila solo con headers públicos y cubre 32 checks. `test_signal` cubre
+  instalación/restauración de handlers y `cli_rpc` verifica el orden del prompt
+  en preflight, el cierre por SIGTERM, las colas idle de
+  `steer`/`follow_up` con `queue_update`/`clear_queue`, el streaming de `bash`
+  y `bashExecution` en `get_messages`. `rpc_concurrency.py` usa un servidor HTTP
+  local con SSE pausado para probar controles durante un prompt.
+  `rpc_bash_abort.py` prueba la cancelación real y `rpc_bash_context.py` la
+  proyección incluida/excluida. `rpc_client.py` es un cliente externo que habla
+  el protocolo JSONL de punta a punta y verifica el backpressure escribiendo 300
+  comandos antes de leer la salida.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
   En Apple se define `_DARWIN_C_SOURCE` para exponer `mkdtemp()`.
 
@@ -258,10 +270,16 @@ proveedores.
   `sig_atomic_t`; `SIGPIPE` se ignora para detectar stdout cerrado como error de
   I/O. Una señal durante un prompt se comprueba en el callback de eventos y
   aborta el agente en ese límite.
-- `bash` no agrega un mensaje `bashExecution` a la sesión ni al contexto del
-  modelo; `get_messages` no lo incluye y `excludeFromContext` se acepta pero se
-  ignora. Tampoco hay streaming `bash_execution_update` ni `abort_bash` real.
-  `tau_proc_run` bufferiza toda la salida en memoria antes de truncar.
+- `bash` registra entradas `bashExecution` compatibles con `pi`, emite
+  `bash_execution_update` con el `id` de la petición y usa un buffer rodante.
+  `get_messages` devuelve los mensajes crudos, incluidas las entradas excluidas;
+  el contexto del modelo omite las excluidas y proyecta las demás a texto de
+  usuario. `abort_bash` mata el grupo de procesos y conserva la salida parcial.
+  No se emite un evento `bash_execution_end` separado porque `pi` tampoco lo
+  hace: la respuesta `bash` contiene el resultado final.
+- `get_state.messageCount` cuenta los mensajes proyectados, no las entradas
+  crudas, así que una entrada `bashExecution` excluida no incrementa el conteo.
+  `pi` usa `session.messages.length`; es una divergencia menor pendiente.
 - `export_html` genera un transcript estático y autocontenido de la rama activa,
   sin el template/JS interactivo de `pi`, temas, renderer Markdown, metadatos de
   system prompt/tools ni renderers de tools personalizados. Las rutas relativas
@@ -299,13 +317,10 @@ proveedores.
 
 Orden propuesto para retomar:
 
-1. Paridad opcional de `bash`: registrar `bashExecution` en la sesión y el
-   contexto, emitir `bash_execution_update`, implementar abort real y usar un
-   buffer rodante durante la ejecución.
-2. Paridad opcional de HTML: template/JS, temas, Markdown, metadatos de
+1. Paridad opcional de HTML: template/JS, temas, Markdown, metadatos de
    system prompt/tools y renderers personalizados.
-3. Ampliar la API C con steering/follow-up y acceso tipado a mensajes.
-4. TUI (M6), diferida hasta cerrar M5 y validar paridad non-interactive.
+2. Ampliar la API C con steering/follow-up y acceso tipado a mensajes.
+3. TUI (M6), diferida hasta cerrar M5 y validar paridad non-interactive.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
 
@@ -539,16 +554,17 @@ RPC y API C.
 
 ### M5 - RPC y API C
 
-Estado: en progreso (concurrencia completada; paridad opcional pendiente). El
-bucle JSONL y la superficie inicial de comandos están implementados, incluidos
-`bash`, `export_html`, la respuesta de `prompt` en preflight, el cierre por
-señales, un cliente RPC externo en Python, la cola idle de
-`steer`/`follow_up` con `queue_update`/`clear_queue` y el procesamiento de
-controles durante un prompt. La API C estable está disponible en
-`include/tau/` y se instala/exporta con `find_package(tau)`. macOS compila y
-pasa los 64 tests en CI. El backpressure de stdout usa I/O bloqueante; stdin se
-drena en un hilo lector (ver `RESUMEN-34.md` y `RESUMEN-35.md`). Ver
-`RESUMEN-27.md` a `RESUMEN-35.md` para el estado y los pendientes ordenados.
+Estado: en progreso (concurrencia y paridad de `bash` completadas; queda HTML).
+El bucle JSONL y la superficie inicial de comandos están implementados, incluidos
+`bash` con `bashExecution`/streaming/abort real, `export_html`, la respuesta de
+`prompt` en preflight, el cierre por señales, un cliente RPC externo en Python,
+la cola idle de `steer`/`follow_up` con `queue_update`/`clear_queue` y el
+procesamiento de controles durante un prompt. La API C estable está disponible
+en `include/tau/` y se instala/exporta con `find_package(tau)`. macOS compila y
+pasa los 66 tests en CI. El backpressure de stdout usa I/O bloqueante; stdin se
+drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md` y
+`RESUMEN-36.md`). Ver `RESUMEN-27.md` a `RESUMEN-36.md` para el estado y los
+pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
@@ -558,6 +574,8 @@ drena en un hilo lector (ver `RESUMEN-34.md` y `RESUMEN-35.md`). Ver
 - Concurrencia de control durante un prompt. (hecha: `steer`, `follow_up`,
   `abort`, `clear_queue` y `prompt` con `streamingBehavior`; ver
   `RESUMEN-35.md`)
+- Paridad de `bash`. (hecha: `bashExecution`, `bash_execution_update`, abort
+  real y buffer rodante; ver `RESUMEN-36.md`)
 - API C estable en `include/tau/`. (hecha)
 - Cliente de prueba de `pi` apuntando a `tau`. (pendiente)
 
@@ -659,6 +677,7 @@ drena en un hilo lector (ver `RESUMEN-34.md` y `RESUMEN-35.md`). Ver
     `clear_queue` (ver `RESUMEN-33.md`).
 52. [x] Documentar y probar el backpressure de stdout con I/O bloqueante; stdin
     se drena en un hilo lector (ver `RESUMEN-34.md` y `RESUMEN-35.md`).
-53. [ ] Paridad opcional de `bashExecution`/`bash_execution_update`/abort.
+53. [x] Paridad de `bashExecution`/`bash_execution_update`/abort y proyección
+    de contexto (ver `RESUMEN-36.md`).
 54. [ ] Paridad opcional de HTML (template, temas, Markdown, renderers).
 55. [ ] Retomar M6 (TUI) después de cerrar M5.

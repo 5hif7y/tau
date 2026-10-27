@@ -10,7 +10,8 @@ superficie inicial de comandos RPC está cubierta, la API C estable está
 disponible en `include/tau/` con instalación/export, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado, hay un cliente RPC
 externo en Python y un lector de stdin que permite controles durante un prompt.
-macOS compila y pasa la suite completa en CI; queda la paridad opcional y el
+La paridad de `bash` está cerrada (registro, streaming y abort real); macOS
+compila y pasa la suite completa en CI. Queda la paridad opcional de HTML y el
 backpressure de stdout sigue siendo bloqueante. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
@@ -694,15 +695,19 @@ al modelo destino.
 
 Estado actual (2026-10-27): los 62 tests CTest base pasan en Debug GCC, Release
 GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agregan
-`cli_rpc_python` y `cli_rpc_concurrency`, para 64 tests. macOS clang compila y
-pasa los 64 tests en CI. La superficie inicial de comandos RPC está cubierta, la
-respuesta de `prompt` se emite en preflight, el cierre por señales está
-implementado y la API C está instalada/exportada. Ver `RESUMEN-27.md` (bash),
+`cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort` y
+`cli_rpc_bash_context`, para 66 tests. macOS clang compila y pasa los 66 tests
+en CI. La superficie inicial de comandos RPC está cubierta, la respuesta de
+`prompt` se emite en preflight, el cierre por señales está implementado y la API
+C está instalada/exportada. La paridad de `bash` está cerrada: registra
+`bashExecution`, emite `bash_execution_update`, soporta `abort_bash` real y
+proyecta el contexto con `excludeFromContext`. Ver `RESUMEN-27.md` (bash),
 `RESUMEN-28.md` (export HTML), `RESUMEN-29.md` (API C embebida),
 `RESUMEN-30.md` (prompt preflight y señales), `RESUMEN-31.md` (cliente RPC
 externo en Python), `RESUMEN-32.md` (macOS y paths RPC canónicos),
 `RESUMEN-33.md` (cola idle de steering/follow-up), `RESUMEN-34.md`
-(backpressure) y `RESUMEN-35.md` (concurrencia de control). En idle,
+(backpressure), `RESUMEN-35.md` (concurrencia de control) y `RESUMEN-36.md`
+(paridad de bash). En idle,
 `steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y
 se entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas
 listas. Durante un prompt, `steer`, `follow_up`, `abort`, `clear_queue` y
@@ -714,6 +719,9 @@ Entregables:
 - `--mode rpc`: 33 comandos, respuestas, eventos, `extension_ui_*`. (parcial;
   `bash` y `export_html` hechos, `extension_ui_*` pendiente)
 - Comandos RPC `bash` y `export_html`. (hechos)
+- Paridad de `bash`: `bashExecution` en sesión y contexto,
+  `bash_execution_update`, abort real y buffer rodante. (hecha; ver
+  `RESUMEN-36.md`)
 - Cola idle de `steer`/`follow_up`, evento `queue_update` y `clear_queue`.
   (hecha)
 - Backpressure en stdout. (hecha: `fwrite`/`fflush` bloqueantes; un pipe lleno
@@ -731,7 +739,7 @@ Entregables:
 - Python 3 es una dependencia opcional sólo de test; no se enlaza con `tau` ni
   se instala con la biblioteca.
 - Verificación de compilación y suite en macOS. (hecha en CI: macOS clang,
-  64 tests; ver `RESUMEN-32.md` y `RESUMEN-35.md`)
+  66 tests; ver `RESUMEN-32.md`, `RESUMEN-35.md` y `RESUMEN-36.md`)
 
 API C embebida:
 
@@ -767,10 +775,16 @@ Divergencias de M5:
 - `SIGINT`/`SIGTERM`/`SIGHUP` se manejan con `sigaction` y un flag
   `sig_atomic_t`; `SIGPIPE` se ignora. Una señal durante un prompt se atiende en
   el callback de eventos y aborta el agente en ese límite.
-- `bash` no registra `bashExecution` en la sesión ni en el contexto;
-  `excludeFromContext` se acepta pero se ignora. No hay
-  `bash_execution_update`, abort real ni buffer rodante: `tau_proc_run` guarda
-  toda la salida en memoria antes de truncar.
+- `bash` registra entradas `bashExecution` compatibles con `pi`, emite
+  `bash_execution_update` con el `id` de la petición y usa un buffer rodante.
+  `get_messages` devuelve los mensajes crudos, incluidas las entradas excluidas;
+  el contexto del modelo omite las excluidas. `abort_bash` mata el grupo de
+  procesos y conserva la salida parcial. No hay un evento
+  `bash_execution_end` separado porque `pi` tampoco lo emite: la respuesta
+  `bash` contiene el resultado final.
+- `get_state.messageCount` cuenta los mensajes proyectados, no las entradas
+  crudas, así que una entrada `bashExecution` excluida no incrementa el conteo.
+  `pi` usa `session.messages.length`; es una divergencia menor pendiente.
 - `export_html` genera un transcript estático y autocontenido de la rama activa,
   sin template/JS, temas, Markdown, metadatos de system prompt/tools ni
   renderers personalizados. Las rutas relativas se resuelven contra el cwd del
@@ -813,17 +827,17 @@ Divergencias de M5:
 
 Pendientes ordenados para retomar:
 
-1. Paridad opcional de `bash`: registrar `bashExecution`, emitir
-   `bash_execution_update`, abort real y buffer rodante.
-2. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
-3. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
+1. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
+2. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
    personalizados y carga opcional de recursos de proyecto.
+3. Cerrar M5 y retomar M6 (TUI).
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
 equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
-durante un prompt (hecho); compilación y suite verdes en Linux y macOS (hecho).
-El cliente Python propio funciona como prueba de interoperabilidad, pero el
-cliente TypeScript de `pi` y la suite equivalente siguen pendientes.
+durante un prompt (hecho); paridad de `bash` (hecho); compilación y suite verdes
+en Linux y macOS (hecho). El cliente Python propio funciona como prueba de
+interoperabilidad, pero el cliente TypeScript de `pi` y la suite equivalente
+siguen pendientes. Queda la paridad opcional de HTML y la ampliación de la API C.
 
 ### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
 

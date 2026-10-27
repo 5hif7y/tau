@@ -527,6 +527,8 @@ if ! out=$(run_rpc --no-session <<'EOF'
 {"id":"missing","type":"bash"}
 {"id":"excluded","type":"bash","command":"printf hidden","excludeFromContext":true}
 {"id":"trunc","type":"bash","command":"i=0; while [ $i -lt 2101 ]; do echo line$i; i=$((i+1)); done"}
+{"id":"stream","type":"bash","command":"printf first; sleep 0.1; printf second"}
+{"id":"messages","type":"get_messages"}
 EOF
 ); then
 	fail "bash RPC failed"
@@ -551,6 +553,12 @@ full_path=$(printf '%s\n' "$trunc_line" | sed -n 's/.*"fullOutputPath":"\([^"]*\
 grep -q 'line0$' "$full_path" || fail "bash full output missing head"
 grep -q 'line2100$' "$full_path" || fail "bash full output missing tail"
 rm -rf "$(dirname "$full_path")"
+expect_line '"type":"bash_execution_update"' '"id":"stream"'
+printf '%s\n' "$out" | grep -F '"type":"bash_execution_update"' | grep -Fq '"delta":"first' || fail "bash stream update missing"
+expect_line '"id":"messages"' '"role":"bashExecution"'
+expect_line '"id":"messages"' '"command":"printf hello"'
+expect_line '"id":"messages"' '"command":"printf hidden"'
+expect_line '"id":"messages"' '"excludeFromContext":true'
 
 # export_html writes a standalone HTML transcript and returns its path.
 export_session=$tmp/export.jsonl

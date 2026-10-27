@@ -8,7 +8,8 @@ creation/switching/forking/cloning, naming, entries/tree inspection, stats,
 compaction, model and thinking-level switching, queue modes, command
 discovery, `bash` execution, and HTML session export. During a prompt, the RPC
 loop accepts `steer`, `follow_up`, `abort`, `clear_queue`, and `prompt` with
-`streamingBehavior`; other commands are deferred until the run settles. The
+`streamingBehavior`; `abort_bash` cancels a running RPC `bash`. Other commands
+are deferred until the run settles. The
 stable embedded C API is available in `include/tau/` as an opaque `tau_client` with install/export
 support. All seven built-in coding tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep`, and `bash`) are implemented, along with the JSONL v3 session core
@@ -46,26 +47,28 @@ composition, automatic and manual context compaction, session usage/cost
 aggregation, project trust gating, skill discovery and expansion,
 prompt-template discovery and expansion, and `--mode json`. RPC now covers the
 initial command surface, including `bash`, `export_html`, and idle
-`steer`/`follow_up` queueing with `queue_update` and `clear_queue`; prompt
-responses use pi's preflight timing and `SIGINT`/`SIGTERM`/`SIGHUP` shut the
-loop down cleanly. The embedded C API is available in `include/tau/`. An
-optional external Python RPC client and a delayed-SSE concurrency test exercise
-the protocol end-to-end. See [RESUMEN-27.md](RESUMEN-27.md),
-[RESUMEN-28.md](RESUMEN-28.md), [RESUMEN-29.md](RESUMEN-29.md),
-[RESUMEN-30.md](RESUMEN-30.md), [RESUMEN-31.md](RESUMEN-31.md),
-[RESUMEN-32.md](RESUMEN-32.md), [RESUMEN-33.md](RESUMEN-33.md),
-[RESUMEN-34.md](RESUMEN-34.md), and [RESUMEN-35.md](RESUMEN-35.md). macOS
-compiles and passes the full suite in CI; optional parity remains pending.
-stdout uses blocking pipe backpressure, while stdin is drained by a reader
-thread into an in-memory queue.
+`steer`/`follow_up` queueing with `queue_update` and `clear_queue`; `bash`
+records pi-compatible `bashExecution` entries, streams
+`bash_execution_update`, and supports real `abort_bash`. Prompt responses use
+pi's preflight timing and `SIGINT`/`SIGTERM`/`SIGHUP` shut the loop down
+cleanly. The embedded C API is available in `include/tau/`. An optional
+external Python RPC client, a delayed-SSE concurrency test, and dedicated
+`bash` abort/context tests exercise the protocol end-to-end. See
+[RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
+[RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
+[RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
+[RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md),
+[RESUMEN-35.md](RESUMEN-35.md), and [RESUMEN-36.md](RESUMEN-36.md). macOS
+compiles and passes the full suite in CI; only the optional HTML parity remains
+pending. stdout uses blocking pipe backpressure, while stdin is drained by a
+reader thread into an in-memory queue.
 
 Remaining M5 work, in proposed order:
 
-1. Optional parity: record `bashExecution` in sessions, stream
-   `bash_execution_update`, and implement real `abort_bash`.
-2. Optional parity: full HTML export template, themes, Markdown, and tool
+1. Optional parity: full HTML export template, themes, Markdown, and tool
    renderers.
-3. Broaden the embedded C API with steering/follow-up and typed message access.
+2. Broaden the embedded C API with steering/follow-up and typed message access.
+3. Close M5 and resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -88,8 +91,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
   [RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
   [RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
-  [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md), and
-  [RESUMEN-35.md](RESUMEN-35.md)
+  [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md),
+  [RESUMEN-35.md](RESUMEN-35.md), and [RESUMEN-36.md](RESUMEN-36.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -196,11 +199,14 @@ from the agent event callback, so `abort` is applied at the next event boundary
 errors and closed stdout become `TAU_ERR_IO`. `bash`
 runs in the session cwd, combines stdout/stderr, strips
 ANSI/control bytes, normalizes CR, replaces invalid UTF-8, and returns the last
-2000 lines or 50 KiB plus `fullOutputPath` when truncated. It currently does not
-record `bashExecution` entries or emit `bash_execution_update`;
-`excludeFromContext` is accepted but ignored. `export_html` writes a
-self-contained static transcript of the active branch; relative paths resolve
-against the process cwd and the default name is
+2000 lines or 50 KiB plus `fullOutputPath` when truncated. It streams sanitized
+chunks as `bash_execution_update` events, records a pi-compatible
+`bashExecution` message, and projects non-excluded entries to user text in the
+model context. `excludeFromContext` keeps the entry out of the context but
+still returns it from `get_messages`. `abort_bash` kills the process group,
+keeps partial output, and records `cancelled:true` without an `exitCode`.
+`export_html` writes a self-contained static transcript of the active branch;
+relative paths resolve against the process cwd and the default name is
 `tau-session-<session-basename>.html`. It does not yet bundle pi's interactive
 template, themes, Markdown renderer, or custom tool renderers. In-memory and
 not-yet-written sessions are rejected with the same errors as pi.
@@ -304,28 +310,32 @@ have the same cwd as the client.
 
 ## Current verification
 
-62 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
-ASan/UBSan+LSan. When Python 3 is available, CMake adds `cli_rpc_python` and
-`cli_rpc_concurrency`, for 64 tests. macOS clang also builds and passes all 64
-tests in CI, including `cli_rpc`, `cli_rpc_python`, and
-`cli_rpc_concurrency`. `test_agent` runs 401 checks, `test_coding_tools` runs
-248 checks, `test_session` runs 488 checks, `test_model` runs 62 checks,
+62 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+GCC/Clang ASan/UBSan+LSan. When Python 3 is available, CMake adds
+`cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`, and
+`cli_rpc_bash_context`, for 66 tests. macOS clang also builds and passes all 66
+tests in CI. `test_agent` runs 401 checks, `test_coding_tools` runs 248 checks,
+`test_session` runs 520 checks, `test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,
 `test_trust` runs 134 checks, `test_usage` runs 154 checks,
-`test_bash_exec` runs 44 checks, `test_export_html` runs 43 checks,
+`test_bash_exec` runs 53 checks, `test_export_html` runs 43 checks,
 `test_signal` runs 11 checks, and `test_embedded` runs 32 checks against the
 public headers only. A staged install was consumed by an external
 `find_package(tau)` project and ran a faux prompt successfully. The `cli_rpc`
 shell test covers the RPC command loop, events, prompt preflight ordering,
 compaction, model switching, thinking levels, session
 creation/switching/forking/cloning, session names and parent links, command
-discovery, idle steering/follow-up queues, `clear_queue`, `bash`, `export_html`,
-error responses, EOF shutdown, and clean SIGTERM shutdown. `test/rpc_client.py` spawns `tau --mode rpc` with the faux
-provider and checks `get_state`, prompt response ordering, messages, last text,
-`bash`, and clean EOF exit through a separate Python process. It also writes
-300 `get_state` commands before reading, then verifies all 300 responses after
-the stdout pipe fills, and closes the child's stdout to verify `tau` exits with
-an I/O error instead of dying from `SIGPIPE`. Tests use only local `127.0.0.1`
-servers and never contact external networks.
+discovery, idle steering/follow-up queues, `clear_queue`, `bash` streaming,
+`bashExecution` persistence and raw `get_messages`, `excludeFromContext`,
+`export_html`, error responses, EOF shutdown, and clean SIGTERM shutdown.
+`test/rpc_client.py` spawns `tau --mode rpc` with the faux provider and checks
+`get_state`, prompt response ordering, messages, last text, `bash`, and clean
+EOF exit through a separate Python process. It also writes 300 `get_state`
+commands before reading, then verifies all 300 responses after the stdout pipe
+fills, and closes the child's stdout to verify `tau` exits with an I/O error
+instead of dying from `SIGPIPE`. `rpc_bash_abort.py` verifies real cancellation
+and partial-output recording; `rpc_bash_context.py` verifies that included
+`bashExecution` text reaches the provider while excluded text does not. Tests
+use only local `127.0.0.1` servers and never contact external networks.

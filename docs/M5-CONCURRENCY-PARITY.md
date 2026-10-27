@@ -1,7 +1,7 @@
 # M5 - Concurrencia real y paridad opcional
 
 Fecha: 2026-10-27
-Estado: fase 1 completada; fases 2 y 3 pendientes (paridad opcional)
+Estado: fases 1 y 2 completadas; fase 3 pendiente (paridad opcional de HTML)
 
 Este documento fija el cambio de diseño para cerrar M5. Hasta ahora el bucle RPC
 era estrictamente síncrono: mientras `prompt` corría, `tau` no leía stdin, así
@@ -55,7 +55,7 @@ cliente RPC
 | `steer` | Expande skills/templates, encola en el agente, responde `queued`, emite `queue_update`. |
 | `follow_up` | Igual que `steer`, en la cola de follow-up. |
 | `clear_queue` | Vacía colas RPC y colas del agente, responde con los textos y emite `queue_update`. |
-| `abort_bash` | Se acepta; el abort real de `bash` queda para la fase de paridad. |
+| `abort_bash` | Marca el flag compartido que consulta el proceso en curso; `bash` mata el grupo de procesos y responde con `cancelled:true`. |
 | `prompt` con `streamingBehavior` | Se encola como steer/follow-up y responde `queued`. |
 | `prompt` sin `streamingBehavior` | Se difiere y arranca después de que el run actual termine. |
 | Cualquier otro comando (`get_state`, `get_messages`, `set_model`, `bash`, etc.) | Se difiere hasta después del prompt para conservar el orden de las respuestas. |
@@ -107,32 +107,41 @@ Entregables realizados:
 - Actualización de `README.md`, `PLAN-1.md`, `docs/PORT-PLAN.md` y
   `RESUMEN-35.md`.
 
-## 3. Fase 2 - Paridad opcional de `bash`
+## 3. Fase 2 - Paridad de `bash`
+
+Estado: completada.
 
 Objetivo: acercar `bash` a `pi` sin cambiar el contrato de las tools.
 
 1. **Entrada de sesión `bashExecution`**
    - Campos: `command`, `output`, `exitCode`, `cancelled`, `truncated`,
      `fullOutputPath`, `timestamp`, `excludeFromContext`.
-   - Serialización JSONL compatible con `pi`.
+   - Serialización JSONL compatible con `pi` (`type:"message"` con
+     `message.role:"bashExecution"`).
    - `convertToLlm`: un `bashExecution` no excluido se proyecta como mensaje
-     `user` con el texto formateado; excluido se omite.
+     `user` con el texto formateado; el excluido se omite del contexto.
+   - `get_messages` devuelve el array crudo, incluidas las entradas excluidas.
 2. **Eventos**
-   - `bash_execution_update` durante la ejecución con salida incremental.
-   - `bash_execution_end` con `exitCode`, `cancelled`, `truncated` y ruta del
-     archivo completo.
+   - `bash_execution_update` con `id` y `delta` sanitizado durante la ejecución.
+   - No hay `bash_execution_end` separado: `pi` tampoco lo emite; la respuesta
+     `bash` contiene `exitCode`, `cancelled`, `truncated` y `fullOutputPath`.
 3. **Abort real**
-   - `abort_bash` durante un `bash` en curso.
-   - Cancelación de proceso: `SIGTERM`, espera acotada, `SIGKILL` de respaldo.
-   - Resultado `cancelled:true` y salida parcial.
+   - `abort_bash` se detecta en el hilo lector y activa un flag protegido por
+     mutex que consulta el runner cada ~100 ms.
+   - El proceso se cancela con `SIGKILL` al grupo; se conserva la salida parcial
+     y el resultado queda con `cancelled:true` y sin `exitCode`.
 4. **Buffer rodante**
-   - Mantener en memoria una ventana de las últimas N líneas/bytes.
-   - Escribir el resto a un archivo temporal para `fullOutputPath`.
-   - No acumular toda la salida en memoria.
+   - Se mantiene en memoria una ventana de las últimas 2000 líneas/50 KiB.
+   - Al detectar truncado, la salida completa se escribe de forma perezosa a un
+     archivo temporal expuesto como `fullOutputPath`.
+   - `tau_proc_run_stream()` entrega chunks combinados de stdout/stderr y
+     permite cancelar sin acumular toda la salida en memoria.
 
-Pruebas: `test_bash_exec` para cancelación/truncado, `cli_rpc` para eventos y
-`get_messages` con `bashExecution`, y un test de regresión para
-`excludeFromContext`.
+Pruebas: `test_bash_exec` cubre streaming, cancelación y truncado;
+`test_session` cubre persistencia, proyección y JSON crudo; `cli_rpc` cubre
+eventos, `get_messages` y `excludeFromContext`; `rpc_bash_abort.py` prueba el
+abort real y `rpc_bash_context.py` verifica que el texto incluido llega al
+provider y el excluido no.
 
 ## 4. Fase 3 - Paridad opcional de HTML
 
@@ -156,8 +165,8 @@ Objetivo: que `export_html` se parezca al export de `pi`.
   La cola y el flag de cierre son los únicos objetos compartidos.
 - **Respuestas fuera de orden**: los comandos de control se ejecutan al vuelo;
   los demás se difieren. Se documenta y se prueba el orden de los controles.
-- **`bash` largo**: `abort_bash` no puede interrumpir hasta la fase 2; se
-  documenta como divergencia temporal.
+- **`bash` largo**: `abort_bash` se aplica en la siguiente consulta del flag
+  (hasta ~100 ms) y mata el grupo de procesos; no hay espera de `SIGTERM`.
 - **macOS**: `pthread` y `poll` son POSIX; CI macOS valida compilación y tests.
 
 ## 6. Criterio de cierre de M5
@@ -169,6 +178,6 @@ M5 se considera cerrado cuando:
   deliberada con pi, documentada arriba).
 - `pendingMessageCount` refleja las colas RPC; `get_state.isStreaming` se
   publica, aunque las lecturas enviadas durante el run se difieren.
-- La matriz de cinco builds y macOS pasan.
-- Las fases 2 y 3 quedan documentadas como paridad opcional, con sus pendientes
-  explícitos si no se implementan en esta iteración.
+- La matriz de cinco builds y macOS pasan (66/66 con Python 3).
+- La fase 2 está cerrada; la fase 3 (HTML) queda documentada como paridad
+  opcional con sus pendientes explícitos.

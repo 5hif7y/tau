@@ -6,6 +6,8 @@
 #include "platform/path.h"
 #include "test.h"
 
+#include "yyjson.h"
+
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -1072,6 +1074,97 @@ static void test_session_info_and_memory_branch(void) {
 	tau_str_free(&dir);
 }
 
+static void test_bash_execution_entries(void) {
+	tau_str dir;
+	tau_str path;
+	tau_str raw;
+	tau_session *session = NULL;
+	tau_session *loaded = NULL;
+	tau_session_entry_view view;
+	tau_bash_execution bash;
+	tau_ai_message *active = NULL;
+	size_t active_len = 0;
+	tau_err err;
+	char *first_id = NULL;
+	char *second_id = NULL;
+	yyjson_doc *doc = NULL;
+	yyjson_val *root;
+	yyjson_val *message;
+
+	tau_str_init(&dir);
+	tau_str_init(&path);
+	tau_str_init(&raw);
+	TAU_CHECK_INT_EQ(tau_fs_temp_dir(&dir, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_path_join(&path, dir.data, "bash.jsonl", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_new(dir.data, path.data, &session, &err), TAU_OK);
+	memset(&bash, 0, sizeof(bash));
+	bash.command = "printf hello";
+	bash.output = "hello\n";
+	bash.exit_code = 2;
+	bash.has_exit_code = true;
+	bash.truncated = true;
+	bash.full_output_path = "/tmp/full.log";
+	bash.timestamp_ms = 42;
+	TAU_CHECK_INT_EQ(tau_session_append_bash_execution(session, &bash, &first_id, &err),
+					 TAU_OK);
+	bash.command = "printf hidden";
+	bash.output = "hidden\n";
+	bash.exit_code = 0;
+	bash.has_exit_code = true;
+	bash.truncated = false;
+	bash.full_output_path = NULL;
+	bash.exclude_from_context = true;
+	TAU_CHECK_INT_EQ(tau_session_append_bash_execution(session, &bash, &second_id, &err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(session), 2);
+	TAU_CHECK_INT_EQ(tau_session_entry_at(session, 0, &view), TAU_OK);
+	TAU_CHECK_STR_EQ(view.type, "message");
+	TAU_CHECK(view.message == NULL);
+	TAU_CHECK(file_contains(path.data, "\"role\":\"bashExecution\""));
+	TAU_CHECK(file_contains(path.data, "\"command\":\"printf hello\""));
+	TAU_CHECK(file_contains(path.data, "\"excludeFromContext\":true"));
+	TAU_CHECK(file_contains(path.data, "\"fullOutputPath\":\"/tmp/full.log\""));
+
+	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_session_entry_count(loaded), 2);
+	TAU_CHECK_INT_EQ(tau_session_active_messages(loaded, &active, &active_len, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(active_len, 1);
+	TAU_CHECK_INT_EQ(active[0].role, TAU_AI_ROLE_USER);
+	TAU_CHECK(strstr(active[0].content[0].text, "Ran `printf hello`") != NULL);
+	TAU_CHECK(strstr(active[0].content[0].text, "hello\n") != NULL);
+	TAU_CHECK(strstr(active[0].content[0].text, "Command exited with code 2") != NULL);
+	TAU_CHECK(strstr(active[0].content[0].text, "[Output truncated. Full output: /tmp/full.log]") !=
+			  NULL);
+	TAU_CHECK(strstr(active[0].content[0].text, "hidden") == NULL);
+	tau_session_active_messages_free(active, active_len);
+	active = NULL;
+
+	TAU_CHECK_INT_EQ(tau_session_active_messages_json(loaded, &raw, &err), TAU_OK);
+	doc = yyjson_read(raw.data, raw.len, 0);
+	TAU_CHECK(doc != NULL);
+	if (doc != NULL) {
+		root = yyjson_doc_get_root(doc);
+		TAU_CHECK(yyjson_is_arr(root));
+		TAU_CHECK_INT_EQ((int)yyjson_arr_size(root), 2);
+		message = yyjson_arr_get(root, 0);
+		TAU_CHECK_STR_EQ(yyjson_get_str(yyjson_obj_get(message, "role")), "bashExecution");
+		TAU_CHECK_STR_EQ(yyjson_get_str(yyjson_obj_get(message, "command")), "printf hello");
+		message = yyjson_arr_get(root, 1);
+		TAU_CHECK(yyjson_get_bool(yyjson_obj_get(message, "excludeFromContext")));
+		yyjson_doc_free(doc);
+	}
+
+	tau_session_free(loaded);
+	tau_session_free(session);
+	free(first_id);
+	free(second_id);
+	tau_str_free(&raw);
+	TAU_CHECK_INT_EQ(tau_fs_remove_file(path.data, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(rmdir(dir.data), 0);
+	tau_str_free(&path);
+	tau_str_free(&dir);
+}
+
 int main(void) {
 	test_header_and_message_roundtrip();
 	test_tool_result_roundtrip();
@@ -1086,5 +1179,6 @@ int main(void) {
 	test_in_memory();
 	test_session_info_and_memory_branch();
 	test_compaction_entry();
+	test_bash_execution_entries();
 	TAU_TEST_REPORT("test_session");
 }

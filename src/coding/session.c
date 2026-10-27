@@ -31,6 +31,17 @@ typedef struct {
 	char *first_kept_entry_id;
 	char *name;
 	uint64_t tokens_before;
+	bool has_bash_execution;
+	char *bash_command;
+	char *bash_output;
+	size_t bash_output_len;
+	char *bash_full_output_path;
+	int bash_exit_code;
+	bool bash_has_exit_code;
+	bool bash_cancelled;
+	bool bash_truncated;
+	bool bash_exclude_from_context;
+	int64_t bash_timestamp;
 } session_entry;
 
 struct tau_session {
@@ -457,6 +468,9 @@ static void entry_free(session_entry *entry) {
 	free(entry->summary);
 	free(entry->first_kept_entry_id);
 	free(entry->name);
+	free(entry->bash_command);
+	free(entry->bash_output);
+	free(entry->bash_full_output_path);
 	if (entry->has_message) {
 		tau_ai_message_free(&entry->message);
 	}
@@ -478,11 +492,25 @@ static int entry_copy(session_entry *dst, const session_entry *src, tau_err *err
 	dst->tokens_before = src->tokens_before;
 	dst->usage = src->usage;
 	dst->has_usage = src->has_usage;
+	dst->has_bash_execution = src->has_bash_execution;
+	dst->bash_command = dup_cstr(src->bash_command, err);
+	dst->bash_output = dup_cstr(src->bash_output, err);
+	dst->bash_output_len = src->bash_output_len;
+	dst->bash_full_output_path = dup_cstr(src->bash_full_output_path, err);
+	dst->bash_exit_code = src->bash_exit_code;
+	dst->bash_has_exit_code = src->bash_has_exit_code;
+	dst->bash_cancelled = src->bash_cancelled;
+	dst->bash_truncated = src->bash_truncated;
+	dst->bash_exclude_from_context = src->bash_exclude_from_context;
+	dst->bash_timestamp = src->bash_timestamp;
 	if (dst->type == NULL || dst->id == NULL || dst->timestamp == NULL ||
 		dst->json == NULL || (src->parent_id != NULL && dst->parent_id == NULL) ||
 		(src->summary != NULL && dst->summary == NULL) ||
 		(src->first_kept_entry_id != NULL && dst->first_kept_entry_id == NULL) ||
-		(src->name != NULL && dst->name == NULL)) {
+		(src->name != NULL && dst->name == NULL) ||
+		(src->bash_command != NULL && dst->bash_command == NULL) ||
+		(src->bash_output != NULL && dst->bash_output == NULL) ||
+		(src->bash_full_output_path != NULL && dst->bash_full_output_path == NULL)) {
 		rc = err != NULL ? err->code : TAU_ERR_NOMEM;
 	}
 	if (rc == TAU_OK && src->has_message) {
@@ -1104,7 +1132,7 @@ static int persist_entry(tau_session *session, const session_entry *entry, tau_e
 		return TAU_OK;
 	}
 	if (!session->flushed) {
-		if (entry->has_message) {
+		if (entry->has_message || entry->has_bash_execution) {
 			return persist_all(session, true, err);
 		}
 		return TAU_OK;
@@ -1640,6 +1668,34 @@ static int parse_message(yyjson_val *root, tau_ai_message *out, tau_err *err) {
 	return TAU_OK;
 }
 
+static int parse_bash_execution_message(yyjson_val *message, session_entry *entry,
+										tau_err *err) {
+	const char *command = val_str(message, "command");
+	const char *output = val_str(message, "output");
+	const char *full_path = val_str(message, "fullOutputPath");
+	yyjson_val *exit_code = yyjson_obj_get(message, "exitCode");
+
+	entry->has_bash_execution = true;
+	entry->bash_command = dup_cstr(command, err);
+	entry->bash_output = dup_cstr(output, err);
+	entry->bash_output_len = output != NULL ? strlen(output) : 0;
+	entry->bash_full_output_path = dup_cstr(full_path, err);
+	if (exit_code != NULL && yyjson_is_int(exit_code)) {
+		entry->bash_exit_code = (int)yyjson_get_sint(exit_code);
+		entry->bash_has_exit_code = true;
+	}
+	entry->bash_cancelled = val_bool(message, "cancelled", false);
+	entry->bash_truncated = val_bool(message, "truncated", false);
+	entry->bash_exclude_from_context = val_bool(message, "excludeFromContext", false);
+	entry->bash_timestamp = val_int(message, "timestamp", 0);
+	if ((command != NULL && entry->bash_command == NULL) ||
+		(output != NULL && entry->bash_output == NULL) ||
+		(full_path != NULL && entry->bash_full_output_path == NULL)) {
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
 static int parse_entry(tau_session *session, yyjson_val *root, const char *line, tau_err *err) {
 	const char *type;
 	const char *id;
@@ -1671,13 +1727,22 @@ static int parse_entry(tau_session *session, yyjson_val *root, const char *line,
 	}
 	if (strcmp(type, "message") == 0) {
 		yyjson_val *message = yyjson_obj_get(root, "message");
+		const char *role = message != NULL ? val_str(message, "role") : NULL;
 
-		rc = parse_message(message, &entry.message, err);
-		if (rc != TAU_OK) {
-			entry_free(&entry);
-			return TAU_OK;
+		if (role != NULL && strcmp(role, "bashExecution") == 0) {
+			rc = parse_bash_execution_message(message, &entry, err);
+			if (rc != TAU_OK) {
+				entry_free(&entry);
+				return rc;
+			}
+		} else {
+			rc = parse_message(message, &entry.message, err);
+			if (rc != TAU_OK) {
+				entry_free(&entry);
+				return TAU_OK;
+			}
+			entry.has_message = true;
 		}
-		entry.has_message = true;
 	} else if (strcmp(type, "compaction") == 0) {
 		const char *summary = val_str(root, "summary");
 		const char *first_kept = val_str(root, "firstKeptEntryId");
@@ -2311,6 +2376,39 @@ static const char COMPACTION_SUMMARY_PREFIX[] =
 	"<summary>\n";
 static const char COMPACTION_SUMMARY_SUFFIX[] = "\n</summary>";
 
+static int bash_execution_to_text(const session_entry *entry, tau_str *out, tau_err *err) {
+	const char *command = entry->bash_command != NULL ? entry->bash_command : "";
+	const char *output = entry->bash_output != NULL ? entry->bash_output : "";
+	int rc;
+
+	rc = tau_str_appendf(out, err, "Ran `%s`\n", command);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	if (entry->bash_output_len != 0) {
+		rc = tau_str_appendf(out, err, "```\n%s\n```", output);
+	} else {
+		rc = tau_str_append_cstr(out, "(no output)", err);
+	}
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	if (entry->bash_cancelled) {
+		rc = tau_str_append_cstr(out, "\n\n(command cancelled)", err);
+	} else if (entry->bash_has_exit_code && entry->bash_exit_code != 0) {
+		rc = tau_str_appendf(out, err, "\n\nCommand exited with code %d",
+							 entry->bash_exit_code);
+	}
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	if (entry->bash_truncated && entry->bash_full_output_path != NULL) {
+		rc = tau_str_appendf(out, err, "\n\n[Output truncated. Full output: %s]",
+							 entry->bash_full_output_path);
+	}
+	return rc;
+}
+
 int tau_session_active_messages(const tau_session *session, tau_ai_message **out,
 								size_t *out_len, tau_err *err) {
 	size_t *path = NULL;
@@ -2407,6 +2505,35 @@ int tau_session_active_messages(const tau_session *session, tau_ai_message **out
 			if (entry->type != NULL && strcmp(entry->type, "compaction") == 0) {
 				continue;
 			}
+			if (entry->has_bash_execution) {
+				tau_str text;
+				tau_ai_content *content;
+
+				if (entry->bash_exclude_from_context) {
+					continue;
+				}
+				tau_str_init(&text);
+				rc = bash_execution_to_text(entry, &text, err);
+				if (rc == TAU_OK) {
+					tau_ai_message_init(&messages[message_count], TAU_AI_ROLE_USER,
+										entry->bash_timestamp != 0
+											? entry->bash_timestamp
+											: (int64_t)tau_wall_ms());
+					message_count++;
+					content = tau_ai_message_add(&messages[message_count - 1],
+												 TAU_AI_CONTENT_TEXT, err);
+					if (content == NULL) {
+						rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+					} else {
+						rc = tau_ai_content_set_text(content, text.data, text.len, err);
+					}
+				}
+				tau_str_free(&text);
+				if (rc != TAU_OK) {
+					goto fail;
+				}
+				continue;
+			}
 			if (entry->has_message) {
 				rc = tau_ai_message_copy(&messages[message_count], &entry->message, err);
 				if (rc != TAU_OK) {
@@ -2444,6 +2571,157 @@ void tau_session_active_messages_free(tau_ai_message *messages, size_t len) {
 		tau_ai_message_free(&messages[i]);
 	}
 	free(messages);
+}
+
+static int append_raw_message(yyjson_mut_doc *doc, yyjson_mut_val *array, const char *json,
+							  tau_err *err) {
+	yyjson_doc *parsed;
+	yyjson_val *message;
+	char *raw;
+	size_t raw_len = 0;
+	yyjson_mut_val *value;
+	int rc = TAU_OK;
+
+	parsed = yyjson_read(json, strlen(json), 0);
+	if (parsed == NULL) {
+		tau_err_set(err, TAU_ERR_PARSE, "session", "failed to parse stored message");
+		return TAU_ERR_PARSE;
+	}
+	message = yyjson_obj_get(yyjson_doc_get_root(parsed), "message");
+	if (message == NULL || !yyjson_is_obj(message)) {
+		yyjson_doc_free(parsed);
+		tau_err_set(err, TAU_ERR_PARSE, "session", "stored message is missing");
+		return TAU_ERR_PARSE;
+	}
+	raw = yyjson_val_write(message, YYJSON_WRITE_NOFLAG, &raw_len);
+	yyjson_doc_free(parsed);
+	if (raw == NULL) {
+		tau_err_set(err, TAU_ERR_JSON, "session", "failed to serialize stored message");
+		return TAU_ERR_JSON;
+	}
+	value = yyjson_mut_rawncpy(doc, raw, raw_len);
+	free(raw);
+	if (value == NULL || !yyjson_mut_arr_append(array, value)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building messages");
+		rc = TAU_ERR_NOMEM;
+	}
+	return rc;
+}
+
+int tau_session_active_messages_json(const tau_session *session, tau_str *out, tau_err *err) {
+	size_t *path = NULL;
+	size_t depth = 0;
+	size_t i;
+	size_t latest_compaction = SIZE_MAX;
+	size_t start = 0;
+	yyjson_mut_doc *doc = NULL;
+	yyjson_mut_val *array;
+	char *json;
+	size_t json_len = 0;
+	int rc;
+
+	if (session == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null session or output");
+		return TAU_ERR_INVALID;
+	}
+	rc = collect_branch_indices(session, NULL, &path, &depth, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	doc = yyjson_mut_doc_new(NULL);
+	array = doc != NULL ? yyjson_mut_arr(doc) : NULL;
+	if (doc == NULL || array == NULL) {
+		yyjson_mut_doc_free(doc);
+		free(path);
+		tau_err_set(err, TAU_ERR_NOMEM, "session", "out of memory building messages");
+		return TAU_ERR_NOMEM;
+	}
+	yyjson_mut_doc_set_root(doc, array);
+	for (i = 0; i < depth; i++) {
+		if (session->entries[path[i]].type != NULL &&
+			strcmp(session->entries[path[i]].type, "compaction") == 0) {
+			latest_compaction = i;
+		}
+	}
+	if (latest_compaction != SIZE_MAX) {
+		const char *first_kept =
+			session->entries[path[latest_compaction]].first_kept_entry_id;
+		const char *summary_text = session->entries[path[latest_compaction]].summary;
+		tau_str summary;
+		tau_ai_message message;
+		yyjson_mut_val *message_value = NULL;
+		tau_ai_content *content;
+
+		start = latest_compaction + 1;
+		if (first_kept != NULL) {
+			for (i = 0; i < latest_compaction; i++) {
+				const char *id = session->entries[path[i]].id;
+
+				if (id != NULL && strcmp(id, first_kept) == 0) {
+					start = i;
+					break;
+				}
+			}
+		}
+		tau_str_init(&summary);
+		rc = tau_str_append_cstr(&summary, COMPACTION_SUMMARY_PREFIX, err);
+		if (rc == TAU_OK) {
+			rc = tau_str_append_cstr(&summary, summary_text != NULL ? summary_text : "", err);
+		}
+		if (rc == TAU_OK) {
+			rc = tau_str_append_cstr(&summary, COMPACTION_SUMMARY_SUFFIX, err);
+		}
+		if (rc == TAU_OK) {
+			tau_ai_message_init(&message, TAU_AI_ROLE_USER, (int64_t)tau_wall_ms());
+			content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, err);
+			if (content == NULL) {
+				rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+			} else {
+				rc = tau_ai_content_set_text(content, summary.data, summary.len, err);
+			}
+			if (rc == TAU_OK) {
+				rc = message_to_json_value(doc, &message, &message_value, err);
+			}
+			if (rc == TAU_OK && !yyjson_mut_arr_append(array, message_value)) {
+				tau_err_set(err, TAU_ERR_NOMEM, "session",
+							"out of memory building messages");
+				rc = TAU_ERR_NOMEM;
+			}
+			tau_ai_message_free(&message);
+		}
+		tau_str_free(&summary);
+		if (rc != TAU_OK) {
+			yyjson_mut_doc_free(doc);
+			free(path);
+			return rc;
+		}
+	}
+	for (i = start; i < depth; i++) {
+		const session_entry *entry = &session->entries[path[i]];
+
+		if (latest_compaction != SIZE_MAX && i == latest_compaction) {
+			continue;
+		}
+		if (entry->type == NULL || strcmp(entry->type, "message") != 0) {
+			continue;
+		}
+		rc = append_raw_message(doc, array, entry->json, err);
+		if (rc != TAU_OK) {
+			yyjson_mut_doc_free(doc);
+			free(path);
+			return rc;
+		}
+	}
+	json = yyjson_mut_write(doc, YYJSON_WRITE_NOFLAG, &json_len);
+	yyjson_mut_doc_free(doc);
+	free(path);
+	if (json == NULL) {
+		tau_err_set(err, TAU_ERR_JSON, "session", "failed to serialize messages");
+		return TAU_ERR_JSON;
+	}
+	rc = tau_str_set(out, json, json_len, err);
+	free(json);
+	return rc;
 }
 
 int tau_session_entry_at(const tau_session *session, size_t index,
@@ -2667,6 +2945,117 @@ int tau_session_append_message(tau_session *session, const tau_ai_message *messa
 	yyjson_mut_doc_free(doc);
 	free(id);
 	free(timestamp);
+	return rc;
+}
+
+int tau_session_append_bash_execution(tau_session *session, const tau_bash_execution *bash,
+									  char **out_id, tau_err *err) {
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	yyjson_mut_val *message;
+	char *id = NULL;
+	char *timestamp = NULL;
+	char *command_copy = NULL;
+	char *output_copy = NULL;
+	char *full_path_copy = NULL;
+	const char *command;
+	const char *output;
+	int64_t timestamp_ms;
+	int rc;
+
+	if (session == NULL || bash == NULL || bash->command == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "invalid bash execution entry");
+		return TAU_ERR_INVALID;
+	}
+	if (out_id != NULL) {
+		*out_id = NULL;
+	}
+	command = bash->command;
+	output = bash->output != NULL ? bash->output : "";
+	timestamp_ms = bash->timestamp_ms != 0 ? bash->timestamp_ms : (int64_t)tau_wall_ms();
+	command_copy = dup_cstr(command, err);
+	output_copy = dup_cstr(output, err);
+	full_path_copy = dup_cstr(bash->full_output_path, err);
+	if (command_copy == NULL || output_copy == NULL ||
+		(bash->full_output_path != NULL && full_path_copy == NULL)) {
+		free(command_copy);
+		free(output_copy);
+		free(full_path_copy);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	rc = build_entry(session, "message", &doc, &root, &id, &timestamp, err);
+	if (rc != TAU_OK) {
+		free(command_copy);
+		free(output_copy);
+		free(full_path_copy);
+		return rc;
+	}
+	message = yyjson_mut_obj(doc);
+	if (message == NULL) {
+		rc = TAU_ERR_NOMEM;
+		tau_err_set(err, rc, "session", "out of memory building bash execution");
+	} else {
+		rc = add_str(doc, message, "role", "bashExecution", err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_str(doc, message, "command", command, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_str(doc, message, "output", output, err);
+	}
+	if (rc == TAU_OK && bash->has_exit_code) {
+		rc = add_int(doc, message, "exitCode", bash->exit_code, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_bool(doc, message, "cancelled", bash->cancelled, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_bool(doc, message, "truncated", bash->truncated, err);
+	}
+	if (rc == TAU_OK && bash->full_output_path != NULL) {
+		rc = add_str(doc, message, "fullOutputPath", bash->full_output_path, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_int(doc, message, "timestamp", timestamp_ms, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_bool(doc, message, "excludeFromContext", bash->exclude_from_context, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_val(doc, root, "message", message, err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_entry(session, "message", doc, root, id, timestamp, NULL, out_id, err);
+	}
+	if (rc == TAU_OK && session->len != 0 && id != NULL &&
+		session->entries[session->len - 1].id != NULL &&
+		strcmp(session->entries[session->len - 1].id, id) == 0) {
+		session_entry *entry = &session->entries[session->len - 1];
+
+		entry->has_bash_execution = true;
+		entry->bash_command = command_copy;
+		entry->bash_output = output_copy;
+		entry->bash_output_len = strlen(output);
+		entry->bash_full_output_path = full_path_copy;
+		entry->bash_exit_code = bash->exit_code;
+		entry->bash_has_exit_code = bash->has_exit_code;
+		entry->bash_cancelled = bash->cancelled;
+		entry->bash_truncated = bash->truncated;
+		entry->bash_exclude_from_context = bash->exclude_from_context;
+		entry->bash_timestamp = timestamp_ms;
+		command_copy = NULL;
+		output_copy = NULL;
+		full_path_copy = NULL;
+		if (!session->flushed) {
+			rc = persist_all(session, true, err);
+		}
+	}
+	yyjson_mut_doc_free(doc);
+	free(id);
+	free(timestamp);
+	free(command_copy);
+	free(output_copy);
+	free(full_path_copy);
 	return rc;
 }
 

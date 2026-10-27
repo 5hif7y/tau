@@ -22,6 +22,18 @@
 typedef struct tau_session tau_session;
 
 typedef struct {
+	const char *command;
+	const char *output;
+	int exit_code;
+	bool has_exit_code;
+	bool cancelled;
+	bool truncated;
+	const char *full_output_path;
+	int64_t timestamp_ms;
+	bool exclude_from_context;
+} tau_bash_execution;
+
+typedef struct {
 	const char *type;
 	const char *id;
 	const char *parent_id;
@@ -86,6 +98,14 @@ int tau_session_active_messages(const tau_session *session, tau_ai_message **out
 void tau_session_active_messages_free(tau_ai_message *messages, size_t len);
 
 /*
+ * Serialize the active context as a JSON array of raw message objects. Unlike
+ * tau_session_active_messages(), bashExecution messages are kept in their
+ * stored shape instead of being projected to user text. The result is a single
+ * JSON array (without a newline) and is used by RPC get_messages.
+ */
+int tau_session_active_messages_json(const tau_session *session, tau_str *out, tau_err *err);
+
+/*
  * Serialize the session header as a single JSON object (without a newline).
  * The result is the first JSONL line emitted by --mode json.
  */
@@ -98,6 +118,12 @@ int tau_session_header_json(const tau_session *session, tau_str *out, tau_err *e
  */
 int tau_session_append_message(tau_session *session, const tau_ai_message *message,
 							   char **out_id, tau_err *err);
+/*
+ * Append a pi-compatible bashExecution message entry (type "message" with
+ * message.role == "bashExecution"). The entry is persisted immediately.
+ */
+int tau_session_append_bash_execution(tau_session *session, const tau_bash_execution *bash,
+									  char **out_id, tau_err *err);
 int tau_session_append_model_change(tau_session *session, const char *provider,
 									const char *model_id, char **out_id, tau_err *err);
 int tau_session_append_thinking_level_change(tau_session *session, const char *level,

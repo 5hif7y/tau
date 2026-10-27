@@ -41,6 +41,7 @@ typedef struct {
 	bool eof;
 	bool stopped;
 	bool has_error;
+	bool bash_abort;
 	tau_err error;
 } rpc_input;
 
@@ -196,6 +197,36 @@ static bool rpc_input_should_stop(rpc_input *input) {
 	return stopped;
 }
 
+static void rpc_input_set_bash_abort(rpc_input *input) {
+	if (input == NULL || input->mutex == NULL) {
+		return;
+	}
+	tau_mutex_lock(input->mutex);
+	input->bash_abort = true;
+	tau_mutex_unlock(input->mutex);
+}
+
+static bool rpc_input_bash_abort_requested(rpc_input *input) {
+	bool requested;
+
+	if (input == NULL || input->mutex == NULL) {
+		return false;
+	}
+	tau_mutex_lock(input->mutex);
+	requested = input->bash_abort;
+	tau_mutex_unlock(input->mutex);
+	return requested;
+}
+
+static void rpc_input_clear_bash_abort(rpc_input *input) {
+	if (input == NULL || input->mutex == NULL) {
+		return;
+	}
+	tau_mutex_lock(input->mutex);
+	input->bash_abort = false;
+	tau_mutex_unlock(input->mutex);
+}
+
 static int rpc_reader_append(char **buf, size_t *len, size_t *cap, const char *data, size_t n,
 							 tau_err *err) {
 	size_t need;
@@ -230,6 +261,26 @@ static int rpc_reader_append(char **buf, size_t *len, size_t *cap, const char *d
 	return TAU_OK;
 }
 
+static bool rpc_line_is_abort_bash(const char *line) {
+	tau_json json;
+	tau_err parse_err;
+	const char *type;
+	bool match = false;
+
+	if (line == NULL || strstr(line, "abort_bash") == NULL) {
+		return false;
+	}
+	tau_json_init(&json);
+	tau_err_clear(&parse_err);
+	if (tau_json_parse(&json, line, strlen(line), &parse_err) == TAU_OK &&
+		tau_json_is_object(&json)) {
+		type = tau_json_get_str(&json, "type");
+		match = type != NULL && strcmp(type, "abort_bash") == 0;
+	}
+	tau_json_free(&json);
+	return match;
+}
+
 static int rpc_reader_process_lines(rpc_input *input, char *buf, size_t *len, tau_err *err) {
 	size_t start = 0;
 
@@ -253,6 +304,9 @@ static int rpc_reader_process_lines(rpc_input *input, char *buf, size_t *len, ta
 			}
 			memcpy(line, buf + start, line_len);
 			line[line_len] = '\0';
+			if (rpc_line_is_abort_bash(line)) {
+				rpc_input_set_bash_abort(input);
+			}
 			if (rpc_input_push(input, line, err) != TAU_OK) {
 				return err != NULL ? err->code : TAU_ERR_NOMEM;
 			}
@@ -329,6 +383,9 @@ static void *rpc_reader_main(void *arg) {
 			} else {
 				memcpy(line, buf, len);
 				line[len] = '\0';
+				if (rpc_line_is_abort_bash(line)) {
+					rpc_input_set_bash_abort(input);
+				}
 				if (rpc_input_push(input, line, &err) != TAU_OK) {
 					rpc_input_set_error(input, &err);
 				}
@@ -502,6 +559,34 @@ static int send_doc(yyjson_mut_doc *doc, tau_err *err) {
 	}
 	rc = write_line(text, len, err);
 	free(text);
+	return rc;
+}
+
+static int send_bash_execution_update(const char *id, const char *delta, size_t len,
+									  tau_err *err) {
+	yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+	yyjson_mut_val *root = doc != NULL ? yyjson_mut_obj(doc) : NULL;
+	int rc;
+
+	if (doc == NULL || root == NULL) {
+		yyjson_mut_doc_free(doc);
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building bash update");
+		return TAU_ERR_NOMEM;
+	}
+	yyjson_mut_doc_set_root(doc, root);
+	rc = add_str(doc, root, "type", "bash_execution_update", err);
+	if (rc == TAU_OK && id != NULL) {
+		rc = add_str(doc, root, "id", id, err);
+	}
+	if (rc == TAU_OK &&
+		!yyjson_mut_obj_add_strn(doc, root, "delta", delta != NULL ? delta : "", len)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building bash update");
+		rc = TAU_ERR_NOMEM;
+	}
+	if (rc == TAU_OK) {
+		rc = send_doc(doc, err);
+	}
+	yyjson_mut_doc_free(doc);
 	return rc;
 }
 
@@ -1642,10 +1727,7 @@ static int rpc_get_messages(rpc_state *state, const char *id, tau_err *err) {
 	yyjson_mut_doc *doc = response_new(id, "get_messages", true, err);
 	yyjson_mut_val *root;
 	yyjson_mut_val *data;
-	yyjson_mut_val *array;
-	tau_ai_message *messages = NULL;
-	size_t message_len = 0;
-	size_t i;
+	tau_str messages_json;
 	int rc;
 
 	if (doc == NULL) {
@@ -1653,32 +1735,25 @@ static int rpc_get_messages(rpc_state *state, const char *id, tau_err *err) {
 	}
 	root = yyjson_mut_doc_get_root(doc);
 	data = yyjson_mut_obj(doc);
-	array = yyjson_mut_arr(doc);
-	if (data == NULL || array == NULL) {
+	if (data == NULL) {
 		yyjson_mut_doc_free(doc);
 		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building messages");
 		return TAU_ERR_NOMEM;
 	}
-	rc = tau_session_active_messages(state->runtime->session, &messages, &message_len, err);
-	for (i = 0; rc == TAU_OK && i < message_len; i++) {
-		tau_str message_json;
-		yyjson_mut_val *raw;
-
-		tau_str_init(&message_json);
-		rc = tau_session_message_to_json(&messages[i], &message_json, err);
-		if (rc == TAU_OK) {
-			raw = yyjson_mut_rawncpy(doc, message_json.data, message_json.len);
-			if (raw == NULL || !yyjson_mut_arr_append(array, raw)) {
-				tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building messages");
-				rc = TAU_ERR_NOMEM;
-			}
-		}
-		tau_str_free(&message_json);
-	}
-	tau_session_active_messages_free(messages, message_len);
+	tau_str_init(&messages_json);
+	rc = tau_session_active_messages_json(state->runtime->session, &messages_json, err);
 	if (rc == TAU_OK) {
-		rc = add_val(doc, data, "messages", array, err);
+		yyjson_mut_val *raw =
+			yyjson_mut_rawncpy(doc, messages_json.data, messages_json.len);
+
+		if (raw == NULL) {
+			tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building messages");
+			rc = TAU_ERR_NOMEM;
+		} else {
+			rc = add_val(doc, data, "messages", raw, err);
+		}
 	}
+	tau_str_free(&messages_json);
 	if (rc == TAU_OK) {
 		rc = add_val(doc, root, "data", data, err);
 	}
@@ -2993,10 +3068,31 @@ static int rpc_set_session_name(rpc_state *state, const char *id, const char *na
 	return send_ok(id, "set_session_name", err);
 }
 
-static int rpc_bash(rpc_state *state, const char *id, const char *command, tau_err *err) {
+typedef struct {
+	const char *id;
+	tau_err *err;
+} rpc_bash_stream;
+
+static int rpc_bash_on_output(const char *text, size_t len, void *ctx) {
+	rpc_bash_stream *stream = (rpc_bash_stream *)ctx;
+
+	return send_bash_execution_update(stream->id, text, len, stream->err);
+}
+
+static bool rpc_bash_should_abort(void *ctx) {
+	return rpc_input_bash_abort_requested((rpc_input *)ctx);
+}
+
+static int rpc_bash(rpc_state *state, const char *id, const char *command,
+					bool exclude_from_context, tau_err *err) {
 	tau_bash_result result;
+	tau_bash_options options;
+	tau_bash_execution bash_entry;
+	rpc_bash_stream stream;
 	tau_err run_err;
+	tau_err record_err;
 	const char *cwd;
+	char *entry_id = NULL;
 	yyjson_mut_doc *doc;
 	yyjson_mut_val *root;
 	yyjson_mut_val *data;
@@ -3011,9 +3107,40 @@ static int rpc_bash(rpc_state *state, const char *id, const char *command, tau_e
 	}
 	tau_bash_result_init(&result);
 	tau_err_clear(&run_err);
-	rc = tau_bash_execute(command, cwd, &result, &run_err);
+	tau_err_clear(&record_err);
+	memset(&options, 0, sizeof(options));
+	stream.id = id;
+	stream.err = &run_err;
+	options.on_output = rpc_bash_on_output;
+	options.on_output_ctx = &stream;
+	options.should_abort = rpc_bash_should_abort;
+	options.should_abort_ctx = state->input;
+	rpc_input_clear_bash_abort(state->input);
+	rc = tau_bash_execute_ex(command, cwd, &options, &result, &run_err);
 	if (rc != TAU_OK) {
 		const char *message = error_text(&run_err, "failed to run command");
+
+		tau_bash_result_free(&result);
+		if (rc == TAU_ERR_IO) {
+			return rc;
+		}
+		return send_error(id, "bash", message, err);
+	}
+	memset(&bash_entry, 0, sizeof(bash_entry));
+	bash_entry.command = command;
+	bash_entry.output = result.output;
+	bash_entry.exit_code = result.exit_code;
+	bash_entry.has_exit_code = result.has_exit_code;
+	bash_entry.cancelled = result.cancelled;
+	bash_entry.truncated = result.truncated;
+	bash_entry.full_output_path = result.full_output_path;
+	bash_entry.timestamp_ms = (int64_t)tau_wall_ms();
+	bash_entry.exclude_from_context = exclude_from_context;
+	rc = tau_session_append_bash_execution(state->runtime->session, &bash_entry, &entry_id,
+										   &record_err);
+	free(entry_id);
+	if (rc != TAU_OK) {
+		const char *message = error_text(&record_err, "failed to record bash execution");
 
 		tau_bash_result_free(&result);
 		return send_error(id, "bash", message, err);
@@ -3416,10 +3543,9 @@ static int rpc_dispatch(rpc_state *state, const tau_json *json, const char *id,
 	if (strcmp(type, "bash") == 0) {
 		bool exclude_from_context = false;
 
-		/* Accepted for wire compatibility; bash results are not recorded yet. */
 		(void)tau_json_get_bool(json, "excludeFromContext", &exclude_from_context);
-		(void)exclude_from_context;
-		return rpc_bash(state, id, tau_json_get_str(json, "command"), err);
+		return rpc_bash(state, id, tau_json_get_str(json, "command"), exclude_from_context,
+						err);
 	}
 	if (strcmp(type, "export_html") == 0) {
 		return rpc_export_html(state, id, tau_json_get_str(json, "outputPath"), err);

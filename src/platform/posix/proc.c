@@ -180,24 +180,32 @@ static unsigned elapsed_ms(const struct timespec *start) {
 	return (unsigned)(seconds * 1000 + nanos / 1000000);
 }
 
-int tau_proc_run(const char *command, const char *cwd, unsigned timeout_ms, tau_buf *output,
-				 int *exit_code, tau_err *err) {
+static int proc_run_impl(const char *command, const char *cwd, unsigned timeout_ms,
+						 tau_buf *output, tau_proc_output_fn on_output, void *output_ctx,
+						 tau_proc_abort_fn should_abort, void *abort_ctx, int *exit_code,
+						 bool *cancelled, tau_err *err) {
 	int fds[2];
 	pid_t pid;
 	int status = 0;
 	int code = -1;
 	bool timed_out = false;
+	bool was_cancelled = false;
 	bool read_failed = false;
 	struct timespec started;
 	unsigned char chunk[65536];
 	int rc = TAU_OK;
 
-	if (command == NULL || cwd == NULL || output == NULL || exit_code == NULL) {
-		tau_err_set(err, TAU_ERR_INVALID, "proc", "null command, cwd, or output");
+	if (command == NULL || cwd == NULL || exit_code == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "proc", "null command, cwd, or exit code");
 		return TAU_ERR_INVALID;
 	}
-	tau_buf_clear(output);
+	if (output != NULL) {
+		tau_buf_clear(output);
+	}
 	*exit_code = -1;
+	if (cancelled != NULL) {
+		*cancelled = false;
+	}
 	if (pipe(fds) != 0) {
 		tau_err_set_errno(err, "proc", "pipe");
 		return TAU_ERR_IO;
@@ -243,6 +251,10 @@ int tau_proc_run(const char *command, const char *cwd, unsigned timeout_ms, tau_
 		int poll_result;
 		ssize_t n;
 
+		if (should_abort != NULL && should_abort(abort_ctx)) {
+			was_cancelled = true;
+			break;
+		}
 		if (timeout_ms != 0) {
 			unsigned elapsed = elapsed_ms(&started);
 
@@ -255,6 +267,9 @@ int tau_proc_run(const char *command, const char *cwd, unsigned timeout_ms, tau_
 
 				poll_timeout = remaining > 2147483647u ? 2147483647 : (int)remaining;
 			}
+		}
+		if (should_abort != NULL && (poll_timeout < 0 || poll_timeout > 100)) {
+			poll_timeout = 100;
 		}
 		pfd.fd = fds[0];
 		pfd.events = POLLIN;
@@ -269,14 +284,24 @@ int tau_proc_run(const char *command, const char *cwd, unsigned timeout_ms, tau_
 			break;
 		}
 		if (poll_result == 0) {
-			timed_out = true;
-			break;
+			if (timeout_ms != 0 && elapsed_ms(&started) >= timeout_ms) {
+				timed_out = true;
+				break;
+			}
+			continue;
 		}
 		n = read(fds[0], chunk, sizeof(chunk));
 		if (n > 0) {
-			if (tau_buf_append(output, chunk, (size_t)n, err) != TAU_OK) {
+			if (output != NULL &&
+				tau_buf_append(output, chunk, (size_t)n, err) != TAU_OK) {
 				rc = TAU_ERR_NOMEM;
 				break;
+			}
+			if (on_output != NULL) {
+				rc = on_output(chunk, (size_t)n, output_ctx);
+				if (rc != TAU_OK) {
+					break;
+				}
 			}
 			continue;
 		}
@@ -290,7 +315,7 @@ int tau_proc_run(const char *command, const char *cwd, unsigned timeout_ms, tau_
 		read_failed = true;
 		break;
 	}
-	if (timed_out || rc != TAU_OK || read_failed) {
+	if (timed_out || was_cancelled || rc != TAU_OK || read_failed) {
 		if (kill(-pid, SIGKILL) != 0) {
 			(void)kill(pid, SIGKILL);
 		}
@@ -317,6 +342,9 @@ int tau_proc_run(const char *command, const char *cwd, unsigned timeout_ms, tau_
 		code = 128 + WTERMSIG(status);
 	}
 	*exit_code = code;
+	if (cancelled != NULL) {
+		*cancelled = was_cancelled;
+	}
 	if (timed_out) {
 		tau_err_set(err, TAU_ERR_TIMEOUT, "proc", "command timed out after %u ms", timeout_ms);
 		return TAU_ERR_TIMEOUT;
@@ -328,4 +356,22 @@ int tau_proc_run(const char *command, const char *cwd, unsigned timeout_ms, tau_
 		return err != NULL ? err->code : TAU_ERR_IO;
 	}
 	return TAU_OK;
+}
+
+int tau_proc_run(const char *command, const char *cwd, unsigned timeout_ms, tau_buf *output,
+				 int *exit_code, tau_err *err) {
+	if (output == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "proc", "null output");
+		return TAU_ERR_INVALID;
+	}
+	return proc_run_impl(command, cwd, timeout_ms, output, NULL, NULL, NULL, NULL, exit_code,
+						 NULL, err);
+}
+
+int tau_proc_run_stream(const char *command, const char *cwd, unsigned timeout_ms,
+						tau_proc_output_fn on_output, void *output_ctx,
+						tau_proc_abort_fn should_abort, void *abort_ctx,
+						int *exit_code, bool *cancelled, tau_err *err) {
+	return proc_run_impl(command, cwd, timeout_ms, NULL, on_output, output_ctx, should_abort,
+						 abort_ctx, exit_code, cancelled, err);
 }
