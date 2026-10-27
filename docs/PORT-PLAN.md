@@ -2,17 +2,18 @@
 
 Fecha: 2026-10-27
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
-Estado: M2, M3 y M4 completados (2026-10-25); M5 (RPC y API C) en progreso con
-el bucle RPC JSONL, prompt/eventos, inspección de sesión, stats, compactación,
-model switching, creación/cambio/fork/clone y nombres de sesión, thinking
-levels, modos de cola, descubrimiento de comandos, `bash` y `export_html`. La
-superficie inicial de comandos RPC está cubierta, la API C estable está
+Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive
+(2026-10-27); quedan follow-ups opcionales. El bucle RPC JSONL cubre
+prompt/eventos, inspección de sesión, stats, compactación, model switching,
+creación/cambio/fork/clone y nombres de sesión, thinking levels, modos de cola,
+descubrimiento de comandos, `bash` y `export_html`. La API C estable está
 disponible en `include/tau/` con instalación/export, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado, hay un cliente RPC
 externo en Python y un lector de stdin que permite controles durante un prompt.
-La paridad de `bash` está cerrada (registro, streaming y abort real); macOS
-compila y pasa la suite completa en CI. Queda la paridad opcional de HTML y el
-backpressure de stdout sigue siendo bloqueante. M4
+La paridad de `bash` está cerrada (registro, streaming y abort real) y la
+paridad HTML también (template autocontenido, temas, Markdown, metadatos y
+renderers). macOS compila y pasa la suite completa en CI. El backpressure de
+stdout sigue siendo bloqueante. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
@@ -133,7 +134,8 @@ No se considera contrato:
 
 - La implementación interna de extensiones TS (ver sección 12).
 - El bundle de npm, `pi update`, instaladores y binarios standalone de Bun.
-- El HTML export en M0-M6 (se puede posponer).
+- La apariencia exacta del HTML export (el contrato es el contenido y que sea
+  autocontenido).
 - Mensajes de error internos y logs de diagnóstico.
 
 ## 5. Arquitectura
@@ -677,8 +679,9 @@ decisión de trust.
 
 ### M5 - RPC y API C (3-4 semanas)
 
-Estado: en progreso (2026-10-26). `--mode rpc` lee comandos JSONL por stdin y
-escribe respuestas/eventos por stdout. Comandos soportados:
+Estado: completado para el alcance inicial (2026-10-27); quedan follow-ups
+opcionales. `--mode rpc` lee comandos JSONL por stdin y escribe
+respuestas/eventos por stdout. Comandos soportados:
 `prompt`, `abort`, `get_state`, `get_messages`, `get_last_assistant_text`,
 `get_session_stats`, `get_entries`, `get_tree`, `get_commands`,
 `get_available_models`, `set_model`, `cycle_model`, `new_session`,
@@ -701,13 +704,15 @@ en CI. La superficie inicial de comandos RPC está cubierta, la respuesta de
 `prompt` se emite en preflight, el cierre por señales está implementado y la API
 C está instalada/exportada. La paridad de `bash` está cerrada: registra
 `bashExecution`, emite `bash_execution_update`, soporta `abort_bash` real y
-proyecta el contexto con `excludeFromContext`. Ver `RESUMEN-27.md` (bash),
-`RESUMEN-28.md` (export HTML), `RESUMEN-29.md` (API C embebida),
-`RESUMEN-30.md` (prompt preflight y señales), `RESUMEN-31.md` (cliente RPC
-externo en Python), `RESUMEN-32.md` (macOS y paths RPC canónicos),
-`RESUMEN-33.md` (cola idle de steering/follow-up), `RESUMEN-34.md`
-(backpressure), `RESUMEN-35.md` (concurrencia de control) y `RESUMEN-36.md`
-(paridad de bash). En idle,
+proyecta el contexto con `excludeFromContext`. La paridad HTML también está
+cerrada: template autocontenido, temas claro/oscuro, Markdown server-side,
+metadatos, renderers de las siete tools, `bashExecution`, compaction y branch
+summary. Ver `RESUMEN-27.md` (bash), `RESUMEN-28.md` (export HTML inicial),
+`RESUMEN-29.md` (API C embebida), `RESUMEN-30.md` (prompt preflight y señales),
+`RESUMEN-31.md` (cliente RPC externo en Python), `RESUMEN-32.md` (macOS y paths
+RPC canónicos), `RESUMEN-33.md` (cola idle de steering/follow-up),
+`RESUMEN-34.md` (backpressure), `RESUMEN-35.md` (concurrencia de control),
+`RESUMEN-36.md` (paridad de bash) y `RESUMEN-37.md` (paridad HTML). En idle,
 `steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y
 se entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas
 listas. Durante un prompt, `steer`, `follow_up`, `abort`, `clear_queue` y
@@ -722,6 +727,9 @@ Entregables:
 - Paridad de `bash`: `bashExecution` en sesión y contexto,
   `bash_execution_update`, abort real y buffer rodante. (hecha; ver
   `RESUMEN-36.md`)
+- Paridad de `export_html`: template autocontenido, temas claro/oscuro,
+  Markdown server-side, metadatos, renderers de tools, `bashExecution`,
+  compaction y branch summary. (hecha; ver `RESUMEN-37.md`)
 - Cola idle de `steer`/`follow_up`, evento `queue_update` y `clear_queue`.
   (hecha)
 - Backpressure en stdout. (hecha: `fwrite`/`fflush` bloqueantes; un pipe lleno
@@ -739,7 +747,8 @@ Entregables:
 - Python 3 es una dependencia opcional sólo de test; no se enlaza con `tau` ni
   se instala con la biblioteca.
 - Verificación de compilación y suite en macOS. (hecha en CI: macOS clang,
-  66 tests; ver `RESUMEN-32.md`, `RESUMEN-35.md` y `RESUMEN-36.md`)
+  66 tests; ver `RESUMEN-32.md`, `RESUMEN-35.md`, `RESUMEN-36.md` y
+  `RESUMEN-37.md`)
 
 API C embebida:
 
@@ -785,11 +794,13 @@ Divergencias de M5:
 - `get_state.messageCount` cuenta los mensajes proyectados, no las entradas
   crudas, así que una entrada `bashExecution` excluida no incrementa el conteo.
   `pi` usa `session.messages.length`; es una divergencia menor pendiente.
-- `export_html` genera un transcript estático y autocontenido de la rama activa,
-  sin template/JS, temas, Markdown, metadatos de system prompt/tools ni
-  renderers personalizados. Las rutas relativas se resuelven contra el cwd del
-  proceso; las sesiones en memoria o no escritas se rechazan con los mensajes de
-  `pi`.
+- `export_html` genera un transcript autocontenido de la rama activa con
+  template/JS propio, tema claro/oscuro, Markdown, metadatos de sesión/modelos/
+  tools, renderers de las siete tools, `bashExecution`, compaction y branch
+  summary. No reproduce el DOM interactivo exacto de `pi` ni los renderers de
+  tools personalizados/extensiones. Las rutas relativas se resuelven contra el
+  cwd del proceso; las sesiones en memoria o no escritas se rechazan con los
+  mensajes de `pi`.
 - `switch_session` rechaza sesiones cuyo cwd guardado difiere del cwd del
   proceso porque el runtime C no rebindea tools ni system prompt; `pi` sí
   reconstruye el runtime para el nuevo cwd.
@@ -825,19 +836,21 @@ Divergencias de M5:
 - `tau_client_prompt` trata `stop_reason` `error`, `aborted` y `pending` como
   fallo; `length` se considera una respuesta válida truncada.
 
-Pendientes ordenados para retomar:
+Follow-ups opcionales ordenados:
 
-1. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
-2. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
+1. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
    personalizados y carga opcional de recursos de proyecto.
-3. Cerrar M5 y retomar M6 (TUI).
+2. Alinear `get_state.messageCount` con `session.messages.length` de `pi`
+   (mensajes custom como `bashExecution` y branch summaries).
+3. Retomar M6 (TUI).
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
 equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
-durante un prompt (hecho); paridad de `bash` (hecho); compilación y suite verdes
-en Linux y macOS (hecho). El cliente Python propio funciona como prueba de
-interoperabilidad, pero el cliente TypeScript de `pi` y la suite equivalente
-siguen pendientes. Queda la paridad opcional de HTML y la ampliación de la API C.
+durante un prompt (hecho); paridad de `bash` (hecho); paridad HTML (hecho);
+compilación y suite verdes en Linux y macOS (hecho). El cliente Python propio
+funciona como prueba de interoperabilidad, pero el cliente TypeScript de `pi` y
+la suite equivalente siguen pendientes. Quedan la ampliación de la API C y el
+ajuste opcional de `messageCount`.
 
 ### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
 

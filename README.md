@@ -2,9 +2,10 @@
 
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
-Status: M2, M3, and M4 complete. M5 (RPC and embedded C API) is in progress:
-`--mode rpc` now provides a JSONL command/event loop for prompts, session
-creation/switching/forking/cloning, naming, entries/tree inspection, stats,
+Status: M2, M3, M4, and M5 are complete for the initial non-interactive scope;
+optional follow-ups remain. `--mode rpc` now provides a JSONL command/event
+loop for prompts, session creation/switching/forking/cloning, naming,
+entries/tree inspection, stats,
 compaction, model and thinking-level switching, queue modes, command
 discovery, `bash` execution, and HTML session export. During a prompt, the RPC
 loop accepts `steer`, `follow_up`, `abort`, `clear_queue`, and `prompt` with
@@ -58,17 +59,16 @@ external Python RPC client, a delayed-SSE concurrency test, and dedicated
 [RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
 [RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
 [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md),
-[RESUMEN-35.md](RESUMEN-35.md), and [RESUMEN-36.md](RESUMEN-36.md). macOS
-compiles and passes the full suite in CI; only the optional HTML parity remains
-pending. stdout uses blocking pipe backpressure, while stdin is drained by a
-reader thread into an in-memory queue.
+[RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md), and
+[RESUMEN-37.md](RESUMEN-37.md). macOS compiles and passes the full suite in CI.
+stdout uses blocking pipe backpressure, while stdin is drained by a reader
+thread into an in-memory queue.
 
-Remaining M5 work, in proposed order:
+Optional follow-ups, in proposed order:
 
-1. Optional parity: full HTML export template, themes, Markdown, and tool
-   renderers.
-2. Broaden the embedded C API with steering/follow-up and typed message access.
-3. Close M5 and resume M6 (TUI).
+1. Broaden the embedded C API with steering/follow-up and typed message access.
+2. Make `get_state.messageCount` count raw session messages, matching pi.
+3. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -205,10 +205,11 @@ chunks as `bash_execution_update` events, records a pi-compatible
 model context. `excludeFromContext` keeps the entry out of the context but
 still returns it from `get_messages`. `abort_bash` kills the process group,
 keeps partial output, and records `cancelled:true` without an `exitCode`.
-`export_html` writes a self-contained static transcript of the active branch;
-relative paths resolve against the process cwd and the default name is
-`tau-session-<session-basename>.html`. It does not yet bundle pi's interactive
-template, themes, Markdown renderer, or custom tool renderers. In-memory and
+`export_html` writes a self-contained transcript of the active branch with
+inline CSS/JavaScript, a light/dark theme toggle, server-side Markdown, session
+metadata, model/tool summaries, per-tool renderers for the seven built-in tools,
+and `bashExecution` cards. Relative paths resolve against the process cwd and
+the default name is `tau-session-<session-basename>.html`. In-memory and
 not-yet-written sessions are rejected with the same errors as pi.
 `AGENTS.md`/`CLAUDE.md` files are loaded from the agent directory and every
 ancestor of the cwd; `SYSTEM.md`/`APPEND_SYSTEM.md` are loaded from `.pi` or the
@@ -284,9 +285,10 @@ have the same cwd as the client.
   regex/literal search, context lines, glob filters, limits), and `bash`
   (combined output, timeout, tail truncation). Also `bash_exec` for RPC shell
   execution (ANSI/control sanitization, 2000-line/50-KiB tail, full-output temp
-  file), `export_html` for static active-branch HTML, JSONL v3 sessions
-  (branching, fork, branch extraction, default-directory discovery, recent/ID
-  lookup, session CLI flags, active-branch history, v1/v2 migration),
+  file), `export_html` for self-contained active-branch HTML with themes,
+  Markdown, metadata, tool renderers, and `bashExecution` cards, JSONL v3
+  sessions (branching, fork, branch extraction, default-directory discovery,
+  recent/ID lookup, session CLI flags, active-branch history, v1/v2 migration),
   automatic and manual context compaction, session usage/cost aggregation,
   project trust gating, skill discovery and expansion, prompt-template
   discovery and expansion, layered settings,
@@ -320,7 +322,7 @@ tests in CI. `test_agent` runs 401 checks, `test_coding_tools` runs 248 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,
 `test_trust` runs 134 checks, `test_usage` runs 154 checks,
-`test_bash_exec` runs 53 checks, `test_export_html` runs 43 checks,
+`test_bash_exec` runs 53 checks, `test_export_html` runs 116 checks,
 `test_signal` runs 11 checks, and `test_embedded` runs 32 checks against the
 public headers only. A staged install was consumed by an external
 `find_package(tau)` project and ran a faux prompt successfully. The `cli_rpc`

@@ -1,7 +1,7 @@
 # M5 - Concurrencia real y paridad opcional
 
 Fecha: 2026-10-27
-Estado: fases 1 y 2 completadas; fase 3 pendiente (paridad opcional de HTML)
+Estado: fases 1, 2 y 3 completadas; M5 cerrado para el alcance inicial
 
 Este documento fija el cambio de diseño para cerrar M5. Hasta ahora el bucle RPC
 era estrictamente síncrono: mientras `prompt` corría, `tau` no leía stdin, así
@@ -143,17 +143,32 @@ eventos, `get_messages` y `excludeFromContext`; `rpc_bash_abort.py` prueba el
 abort real y `rpc_bash_context.py` verifica que el texto incluido llega al
 provider y el excluido no.
 
-## 4. Fase 3 - Paridad opcional de HTML
+## 4. Fase 3 - Paridad de HTML
 
-Objetivo: que `export_html` se parezca al export de `pi`.
+Estado: completada.
 
-1. Template autocontenido con CSS/JS y tema claro/oscuro.
-2. Render de Markdown para mensajes, thinking y resultados de tools.
-3. Metadatos de system prompt, tools, modelo y sesión.
-4. Renderers por tool (`bash`, `read`, `write`, `edit`, `ls`, `find`, `grep`).
-5. Entradas `bashExecution`, compaction y branch summary.
-6. Pruebas de snapshot mínimas y verificación de que el HTML no referencia
-   recursos externos.
+Objetivo: que `export_html` se parezca al export de `pi` sin depender de
+recursos externos.
+
+Entregables realizados:
+
+1. Template autocontenido con CSS/JS inline y tema claro/oscuro persistido en
+   `localStorage`; el tema inicial respeta `prefers-color-scheme`.
+2. Render de Markdown server-side para mensajes, thinking, compaction y branch
+   summary: encabezados, énfasis, tachado, código inline, bloques cercados,
+   listas, citas, enlaces, reglas horizontales y código indentado.
+3. Metadatos de sesión, modelos y tools usados, con conteos de mensajes, tool
+   calls, ejecuciones bash, compactaciones y entradas.
+4. Renderers por tool (`bash`, `read`, `write`, `edit`, `ls`, `find`, `grep`) y
+   fallback con argumentos JSON crudos.
+5. Tarjetas `bashExecution` con comando, salida, estado, truncado, ruta de
+   salida completa y badge de exclusión de contexto; eventos de model/thinking
+   change y branch summary.
+6. `test_export_html` cubre 116 checks: Markdown, temas, metadatos, renderers,
+   tool results, `bashExecution` y ausencia de `<script src>`/stylesheet
+   externos. `tau_export_html()` no referencia ningún recurso externo.
+
+Ver `RESUMEN-37.md` para el detalle de implementación y verificación.
 
 ## 5. Riesgos y mitigaciones
 
@@ -179,5 +194,7 @@ M5 se considera cerrado cuando:
 - `pendingMessageCount` refleja las colas RPC; `get_state.isStreaming` se
   publica, aunque las lecturas enviadas durante el run se difieren.
 - La matriz de cinco builds y macOS pasan (66/66 con Python 3).
-- La fase 2 está cerrada; la fase 3 (HTML) queda documentada como paridad
-  opcional con sus pendientes explícitos.
+- Las fases 2 (bash) y 3 (HTML) están cerradas y documentadas en
+  `RESUMEN-36.md` y `RESUMEN-37.md`.
+- Quedan como follow-ups opcionales la ampliación de la API C y el ajuste de
+  `get_state.messageCount`; ninguno bloquea el cierre de M5 non-interactive.

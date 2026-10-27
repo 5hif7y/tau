@@ -10,8 +10,9 @@
  * tau-session-<session-basename>.html in cwd. Relative output paths are
  * resolved against cwd. On success *out_path receives a malloc'd absolute path.
  *
- * This first slice renders the transcript server-side. It does not yet bundle
- * pi's interactive template, themes, Markdown renderer, or tool renderers.
+ * The document is fully self-contained: inline CSS/JavaScript, a light/dark
+ * theme toggle, server-side Markdown rendering, session metadata, custom
+ * renderers for the built-in tools, and bashExecution cards.
  */
 int tau_export_html(const tau_session *session, const char *output_path, const char *cwd,
 					char **out_path, tau_err *err);

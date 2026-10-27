@@ -2743,6 +2743,16 @@ int tau_session_entry_at(const tau_session *session, size_t index,
 	out->summary = session->entries[index].summary;
 	out->first_kept_entry_id = session->entries[index].first_kept_entry_id;
 	out->tokens_before = session->entries[index].tokens_before;
+	out->has_bash_execution = session->entries[index].has_bash_execution;
+	out->bash_command = session->entries[index].bash_command;
+	out->bash_output = session->entries[index].bash_output;
+	out->bash_exit_code = session->entries[index].bash_exit_code;
+	out->bash_has_exit_code = session->entries[index].bash_has_exit_code;
+	out->bash_cancelled = session->entries[index].bash_cancelled;
+	out->bash_truncated = session->entries[index].bash_truncated;
+	out->bash_full_output_path = session->entries[index].bash_full_output_path;
+	out->bash_timestamp_ms = session->entries[index].bash_timestamp;
+	out->bash_exclude_from_context = session->entries[index].bash_exclude_from_context;
 	return TAU_OK;
 }
 

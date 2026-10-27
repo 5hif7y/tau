@@ -50,6 +50,17 @@ typedef struct {
 	const char *summary;
 	const char *first_kept_entry_id;
 	uint64_t tokens_before;
+	/* Set when the entry is a stored bashExecution message. */
+	bool has_bash_execution;
+	const char *bash_command;
+	const char *bash_output;
+	int bash_exit_code;
+	bool bash_has_exit_code;
+	bool bash_cancelled;
+	bool bash_truncated;
+	const char *bash_full_output_path;
+	int64_t bash_timestamp_ms;
+	bool bash_exclude_from_context;
 } tau_session_entry_view;
 
 int tau_session_new(const char *cwd, const char *path, tau_session **out, tau_err *err);

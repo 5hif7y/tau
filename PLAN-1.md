@@ -1,8 +1,9 @@
 # PLAN-1 - Plan de acción inmediato
 
 Fecha: 2026-10-27
-Estado: M2, M3 y M4 completados. M5 (RPC y API C) en progreso: `--mode rpc`
-implementa el bucle JSONL, prompt/eventos, inspección de sesión, stats,
+Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive;
+quedan follow-ups opcionales. `--mode rpc` implementa el bucle JSONL,
+prompt/eventos, inspección de sesión, stats,
 compactación manual/automática, model switching (`set_model`/`cycle_model`),
 creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels, modos
 de cola, descubrimiento de comandos, `bash` y `export_html`. La API C estable
@@ -12,11 +13,11 @@ señales está implementado, hay un cliente RPC externo en Python y un lector de
 stdin que permite `steer`/`follow_up`/`abort`/`clear_queue` durante un prompt.
 `bash` ya registra `bashExecution`, emite `bash_execution_update` y soporta
 `abort_bash` real; los demás comandos se difieren hasta que el run termina.
-macOS compila y pasa la suite completa en CI; queda la paridad opcional de HTML.
-El backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`,
+macOS compila y pasa la suite completa en CI; la paridad opcional de HTML está
+cerrada. El backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`,
 `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`,
-`RESUMEN-32.md`, `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md` y
-`RESUMEN-36.md`. M4
+`RESUMEN-32.md`, `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`,
+`RESUMEN-36.md` y `RESUMEN-37.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -74,6 +75,8 @@ Documentos relacionados:
   documentada.
 - `RESUMEN-36.md`: paridad de `bashExecution`, streaming, abort real y
   proyección de contexto.
+- `RESUMEN-37.md`: paridad HTML autocontenida, temas, Markdown, metadatos y
+  renderers de tools.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -90,7 +93,7 @@ La compatibilidad objetivo es el comportamiento observable de `pi`: sesiones
 JSONL v3, eventos de sesión, comandos RPC, CLI, configuración `.pi/` y wire de
 proveedores.
 
-## 2. Estado actual (M2-M4 completados; M5 en progreso)
+## 2. Estado actual (M2-M5 completados para el alcance inicial)
 
 ### Implementado y verificado
 
@@ -137,9 +140,11 @@ proveedores.
   cola a 2000 líneas/50 KiB, archivo temporal con la salida completa, callback
   de streaming y cancelación por `should_abort`; usa un buffer rodante y no
   acumula toda la salida en memoria.
-- `src/coding/export_html.[ch]`: export estático de la rama activa a HTML
-  autocontenido, escape de texto/argumentos, metadatos de sesión, resolución de
-  rutas y rechazo de sesiones en memoria o aún no escritas.
+- `src/coding/export_html.[ch]`: export de la rama activa a un HTML
+  autocontenido con CSS/JS inline, tema claro/oscuro, Markdown server-side,
+  metadatos de sesión/modelos/tools, renderers para las siete tools,
+  `bashExecution`, compaction y branch summary, resolución de rutas y rechazo de
+  sesiones en memoria o aún no escritas.
 - `src/coding/session.[ch]`: sesiones JSONL v3 append-only con header,
   `id`/`parentId`, mensajes, `bashExecution`, `model_change`,
   `thinking_level_change`, `session_info` y `usage`; carga, escritura, flush,
@@ -280,11 +285,13 @@ proveedores.
 - `get_state.messageCount` cuenta los mensajes proyectados, no las entradas
   crudas, así que una entrada `bashExecution` excluida no incrementa el conteo.
   `pi` usa `session.messages.length`; es una divergencia menor pendiente.
-- `export_html` genera un transcript estático y autocontenido de la rama activa,
-  sin el template/JS interactivo de `pi`, temas, renderer Markdown, metadatos de
-  system prompt/tools ni renderers de tools personalizados. Las rutas relativas
-  se resuelven contra el cwd del proceso y las sesiones en memoria o aún no
-  escritas se rechazan con los mensajes de `pi`.
+- `export_html` genera un transcript autocontenido de la rama activa con
+  template/JS propio, tema claro/oscuro, Markdown, metadatos de sesión/modelos/
+  tools, renderers de las siete tools, `bashExecution`, compaction y branch
+  summary. No reproduce el DOM interactivo exacto de `pi` ni los renderers de
+  tools personalizados/extensiones. Las rutas relativas se resuelven contra el
+  cwd del proceso y las sesiones en memoria o aún no escritas se rechazan con
+  los mensajes de `pi`.
 - `switch_session` rechaza sesiones cuyo cwd guardado difiere del cwd del
   proceso, porque el runtime C no rebindea tools ni system prompt a otro cwd.
   `pi` sí permite el cambio y reconstruye el runtime.
@@ -317,10 +324,10 @@ proveedores.
 
 Orden propuesto para retomar:
 
-1. Paridad opcional de HTML: template/JS, temas, Markdown, metadatos de
-   system prompt/tools y renderers personalizados.
-2. Ampliar la API C con steering/follow-up y acceso tipado a mensajes.
-3. TUI (M6), diferida hasta cerrar M5 y validar paridad non-interactive.
+1. Ampliar la API C con steering/follow-up y acceso tipado a mensajes.
+2. Alinear `get_state.messageCount` con `session.messages.length` de `pi`
+   (incluye mensajes custom como `bashExecution` y branch summaries).
+3. TUI (M6), diferida hasta validar la paridad non-interactive.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
 
@@ -554,17 +561,18 @@ RPC y API C.
 
 ### M5 - RPC y API C
 
-Estado: en progreso (concurrencia y paridad de `bash` completadas; queda HTML).
-El bucle JSONL y la superficie inicial de comandos están implementados, incluidos
-`bash` con `bashExecution`/streaming/abort real, `export_html`, la respuesta de
+Estado: completado para el alcance inicial (2026-10-27); quedan follow-ups
+opcionales. El bucle JSONL y la superficie inicial de comandos están
+implementados, incluidos `bash` con `bashExecution`/streaming/abort real,
+`export_html` autocontenido con temas/Markdown/renderers, la respuesta de
 `prompt` en preflight, el cierre por señales, un cliente RPC externo en Python,
 la cola idle de `steer`/`follow_up` con `queue_update`/`clear_queue` y el
 procesamiento de controles durante un prompt. La API C estable está disponible
 en `include/tau/` y se instala/exporta con `find_package(tau)`. macOS compila y
 pasa los 66 tests en CI. El backpressure de stdout usa I/O bloqueante; stdin se
-drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md` y
-`RESUMEN-36.md`). Ver `RESUMEN-27.md` a `RESUMEN-36.md` para el estado y los
-pendientes ordenados.
+drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
+`RESUMEN-36.md` y `RESUMEN-37.md`). Ver `RESUMEN-27.md` a `RESUMEN-37.md` para
+el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
@@ -576,6 +584,9 @@ pendientes ordenados.
   `RESUMEN-35.md`)
 - Paridad de `bash`. (hecha: `bashExecution`, `bash_execution_update`, abort
   real y buffer rodante; ver `RESUMEN-36.md`)
+- Paridad HTML. (hecha: template autocontenido, temas, Markdown, metadatos,
+  renderers de tools, `bashExecution`, compaction y branch summary; ver
+  `RESUMEN-37.md`)
 - API C estable en `include/tau/`. (hecha)
 - Cliente de prueba de `pi` apuntando a `tau`. (pendiente)
 
@@ -679,5 +690,8 @@ pendientes ordenados.
     se drena en un hilo lector (ver `RESUMEN-34.md` y `RESUMEN-35.md`).
 53. [x] Paridad de `bashExecution`/`bash_execution_update`/abort y proyección
     de contexto (ver `RESUMEN-36.md`).
-54. [ ] Paridad opcional de HTML (template, temas, Markdown, renderers).
-55. [ ] Retomar M6 (TUI) después de cerrar M5.
+54. [x] Paridad opcional de HTML (template, temas, Markdown, metadatos,
+    renderers de tools y `bashExecution`; ver `RESUMEN-37.md`).
+55. [x] Documentar el cierre de M5 y la verificación de la matriz en
+    `RESUMEN-37.md`.
+56. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
