@@ -179,6 +179,48 @@ def main():
                 fail("tau did not exit after stdin EOF")
             if status != 0:
                 fail(f"tau exited with status {status}")
+
+            closed = subprocess.Popen(
+                [
+                    tau,
+                    "--mode",
+                    "rpc",
+                    "--no-session",
+                    "--model",
+                    "faux/faux",
+                    "--faux-text",
+                    "python client",
+                ],
+                cwd=project,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            if closed.stdout is None or closed.stdin is None:
+                fail("closed-stdout probe could not create pipes")
+            closed.stdout.close()
+            try:
+                closed.stdin.write(
+                    json.dumps({"id": "closed", "type": "get_state"}) + "\n"
+                )
+                closed.stdin.flush()
+            except BrokenPipeError:
+                fail("tau exited before reading the closed-stdout probe")
+            try:
+                closed_status = closed.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                closed.kill()
+                closed.wait()
+                fail("tau did not exit after stdout was closed")
+            closed_stderr = (
+                closed.stderr.read() if closed.stderr is not None else ""
+            )
+            if closed_status == 0:
+                fail("tau reported success after stdout was closed")
+            if "stdout" not in closed_stderr.lower():
+                fail(f"closed-stdout probe reported: {closed_stderr!r}")
         finally:
             if proc.poll() is None:
                 proc.kill()
