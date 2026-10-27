@@ -16,6 +16,61 @@ def fail(message):
     raise SystemExit(1)
 
 
+def check_backpressure(tau, project, env):
+    """Write more output than a pipe buffer holds before reading it."""
+    count = 300
+    proc = subprocess.Popen(
+        [
+            tau,
+            "--mode",
+            "rpc",
+            "--no-session",
+            "--model",
+            "faux/faux",
+            "--faux-text",
+            "python client",
+        ],
+        cwd=project,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if proc.stdin is None:
+        fail("backpressure probe could not create stdin")
+    try:
+        for index in range(count):
+            proc.stdin.write(
+                json.dumps({"id": f"bp{index}", "type": "get_state"}) + "\n"
+            )
+        proc.stdin.flush()
+        proc.stdin.close()
+        # Let the child fill the stdout pipe and block in write_line().
+        time.sleep(0.2)
+        out, err = proc.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        fail("tau did not drain backpressured stdout")
+    except BrokenPipeError:
+        fail("tau exited before the backpressure probe finished")
+    if proc.returncode != 0:
+        fail(f"backpressure probe exited with status {proc.returncode}: {err!r}")
+    responses = 0
+    for line in out.splitlines():
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            fail(f"backpressure probe produced invalid JSON: {line!r}")
+        if obj.get("type") == "response" and obj.get("command") == "get_state":
+            responses += 1
+    if responses != count:
+        fail(f"backpressure probe returned {responses} of {count} responses")
+    if err:
+        fail(f"backpressure probe wrote stderr: {err!r}")
+
+
 def main():
     if len(sys.argv) != 2:
         fail("usage: rpc_client.py /path/to/tau")
