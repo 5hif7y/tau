@@ -24,6 +24,8 @@ cliente es propio y verifica el contrato observable del servidor.
   - `get_last_assistant_text` devuelve el texto del proveedor faux.
   - `bash` ejecuta `printf 'py'` y devuelve `output:"py"`.
   - Al cerrar stdin, el proceso termina con estado 0.
+  - Con stdout cerrado, el proceso no reporta éxito: sale con error de I/O
+    (`stdout` en stderr) en lugar de terminar por `SIGPIPE`.
 - El lector de stdout usa un hilo y una `queue.Queue`. `select` sobre el stream
   de texto de Python no es suficiente porque `readline()` puede dejar líneas ya
   leídas en el buffer de usuarios mientras el fd aparece sin datos.
@@ -37,6 +39,8 @@ cliente es propio y verifica el contrato observable del servidor.
 ## Verificación
 
 - `python3 test/rpc_client.py "$PWD/build/tau"` imprime `rpc_client: ok`.
+- El cliente también cierra el stdout del proceso hijo y verifica que `tau` sale
+  con error de I/O en vez de morir por `SIGPIPE`.
 - `ctest --test-dir build -R cli_rpc_python --output-on-failure` pasa.
 - La matriz completa pasa con 63 tests cuando Python 3 está disponible:
   Debug GCC, Release GCC, Debug Clang, GCC ASan/UBSan+LSan y Clang

@@ -308,5 +308,7 @@ creation/switching/forking/cloning, session names and parent links, command
 discovery, `bash`, `export_html`, error responses, EOF shutdown, and clean
 SIGTERM shutdown. `test/rpc_client.py` spawns `tau --mode rpc` with the faux
 provider and checks `get_state`, prompt response ordering, messages, last text,
-`bash`, and clean EOF exit through a separate Python process. Tests use only
-local `127.0.0.1` servers and never contact external networks.
+`bash`, and clean EOF exit through a separate Python process. It also closes
+the child's stdout and verifies `tau` exits with an I/O error instead of dying
+from `SIGPIPE`. Tests use only local `127.0.0.1` servers and never contact
+external networks.
