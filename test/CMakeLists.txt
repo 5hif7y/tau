@@ -71,6 +71,8 @@ add_test(NAME cli_rpc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_rpc.sh
 if(Python3_Interpreter_FOUND)
 	add_test(NAME cli_rpc_python COMMAND ${Python3_EXECUTABLE}
 		${CMAKE_CURRENT_SOURCE_DIR}/rpc_client.py $<TARGET_FILE:tau>)
+	add_test(NAME cli_rpc_concurrency COMMAND ${Python3_EXECUTABLE}
+		${CMAKE_CURRENT_SOURCE_DIR}/rpc_concurrency.py $<TARGET_FILE:tau>)
 endif()
 
 add_test(NAME cli_prompts COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_prompts.sh

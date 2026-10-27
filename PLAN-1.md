@@ -8,12 +8,13 @@ creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels, mod
 de cola, descubrimiento de comandos, `bash` y `export_html`. La API C estable
 está disponible en `include/tau/` con `tau_client`, instalación/export y un test
 de consumidor. La respuesta de `prompt` se emite en preflight, el cierre por
-señales está implementado, hay un cliente RPC externo en Python y
-`steer`/`follow_up` en idle se encolan para el siguiente prompt. macOS compila y
-pasa la suite completa en CI; queda la concurrencia durante un prompt y la
-paridad opcional de `bashExecution`/HTML. El backpressure usa I/O bloqueante.
-Ver `RESUMEN-27.md`, `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md`,
-`RESUMEN-31.md`, `RESUMEN-32.md`, `RESUMEN-33.md` y `RESUMEN-34.md`. M4
+señales está implementado, hay un cliente RPC externo en Python y un lector de
+stdin que permite `steer`/`follow_up`/`abort`/`clear_queue` durante un prompt.
+Los demás comandos se difieren hasta que el run termina. macOS compila y pasa la
+suite completa en CI; queda la paridad opcional de `bashExecution`/HTML. El
+backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`,
+`RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`,
+`RESUMEN-32.md`, `RESUMEN-33.md`, `RESUMEN-34.md` y `RESUMEN-35.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -67,6 +68,8 @@ Documentos relacionados:
 - `RESUMEN-33.md`: cola idle de `steer`/`follow_up`, `queue_update` y
   `clear_queue`.
 - `RESUMEN-34.md`: política de backpressure RPC y prueba de 300 respuestas.
+- `RESUMEN-35.md`: lector de stdin, concurrencia de control y paridad opcional
+  documentada.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -155,12 +158,16 @@ proveedores.
   sesión/tools, callback de eventos JSON, prompt síncrono, abort, último texto
   y acceso a la sesión. Crea el agente, las siete tools y el provider (faux o
   wire) internamente; persiste cada `message_end` en la sesión.
-- `src/cli/rpc.[ch]`: bucle RPC JSONL síncrono; comandos de prompt, abort,
-  estado, mensajes, entradas/árbol, stats, comandos disponibles, modelos,
+- `src/cli/rpc.[ch]`: bucle RPC JSONL con hilo lector de stdin, cola
+  mutex/cond y cola de comandos diferidos; comandos de prompt, abort, estado,
+  mensajes, entradas/árbol, stats, comandos disponibles, modelos,
   creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels,
-  modos de cola, compactación, auto-retry, `bash` y `export_html`; respuestas
-  `success:false`, respuesta de `prompt` en preflight, `agent_settled` y cierre
-  por SIGINT/SIGTERM/SIGHUP.
+  modos de cola, compactación, auto-retry, `bash` y `export_html`; durante un
+  prompt procesa controles en el callback de eventos y difiere el resto;
+  respuestas `success:false`, respuesta de `prompt` en preflight,
+  `agent_settled` y cierre por SIGINT/SIGTERM/SIGHUP.
+- `src/platform/thread.h` y `src/platform/posix/thread.c`: mutex, condición,
+  hilo y join sobre pthreads para el lector RPC.
 - `src/coding/settings.[ch]`: capas `$TAU_CODING_AGENT_DIR/settings.json` y
   `<cwd>/.pi/settings.json`; `defaultProvider`, `defaultModel`,
   `defaultThinkingLevel`, `defaultTools` (resueltos contra las siete tools),
@@ -181,13 +188,15 @@ proveedores.
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
 - 62 tests CTest base (43 unitarios + 19 CLI), verdes en Debug/Release GCC,
-  Debug Clang y ASan/UBSan+LSan; con Python 3 se agrega `cli_rpc_python` como
-  test 63. macOS clang también compila y pasa los 63 tests en CI.
-  `test_embedded` compila solo con headers públicos y cubre 32 checks.
-  `test_signal` cubre instalación/restauración de handlers y `cli_rpc` verifica
-  el orden del prompt en preflight, el cierre por SIGTERM y las colas idle de
-  `steer`/`follow_up` con `queue_update`/`clear_queue`. `rpc_client.py` es un
-  cliente externo que habla el protocolo JSONL de punta a punta y verifica el
+  Debug Clang y ASan/UBSan+LSan; con Python 3 se agregan `cli_rpc_python` y
+  `cli_rpc_concurrency`, para 64 tests. macOS clang también compila y pasa los
+  64 tests en CI. `test_embedded` compila solo con headers públicos y cubre 32
+  checks. `test_signal` cubre instalación/restauración de handlers y `cli_rpc`
+  verifica el orden del prompt en preflight, el cierre por SIGTERM y las colas
+  idle de `steer`/`follow_up` con `queue_update`/`clear_queue`.
+  `rpc_concurrency.py` usa un servidor HTTP local con SSE pausado para probar
+  controles durante un prompt. `rpc_client.py` es un cliente externo que habla
+  el protocolo JSONL de punta a punta y verifica el
   backpressure escribiendo 300 comandos antes de leer la salida.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
   En Apple se define `_DARWIN_C_SOURCE` para exponer `mkdtemp()`.
@@ -235,18 +244,20 @@ proveedores.
 
 ### Divergencias de M5
 
-- El bucle RPC es síncrono: lee un comando, lo ejecuta hasta terminar y recién
-  entonces lee el siguiente. No hay procesamiento concurrente de `steer`,
-  `follow_up` ni `abort` mientras un prompt está en curso; esos comandos se
-  rechazan o son no-ops según el caso.
+- Durante un prompt, `steer`, `follow_up`, `abort`, `clear_queue` y `prompt`
+  con `streamingBehavior` se atienden en el siguiente callback de evento del
+  agente. Los demás comandos se difieren hasta que el run termina para
+  conservar el orden. `pi` rechaza un `prompt` sin `streamingBehavior` mientras
+  el agente está ocupado; `tau` lo difiere (divergencia deliberada). Si el
+  provider aún no envió el primer evento SSE, `abort` espera a ese evento.
 - La respuesta de `prompt` se emite en preflight, antes de `agent_start`, y
   `agent_settled` se emite después del run (también si falla o se aborta). Si el
   run falla después de aceptar el prompt, no se envía una segunda respuesta de
   error; los eventos del agente llevan el fallo.
 - `SIGINT`, `SIGTERM` y `SIGHUP` se manejan con `sigaction` y un flag
   `sig_atomic_t`; `SIGPIPE` se ignora para detectar stdout cerrado como error de
-  I/O. Una señal durante un prompt no aborta el agente de inmediato: se atiende
-  al volver al loop.
+  I/O. Una señal durante un prompt se comprueba en el callback de eventos y
+  aborta el agente en ese límite.
 - `bash` no agrega un mensaje `bashExecution` a la sesión ni al contexto del
   modelo; `get_messages` no lo incluye y `excludeFromContext` se acepta pero se
   ignora. Tampoco hay streaming `bash_execution_update` ni `abort_bash` real.
@@ -273,9 +284,10 @@ proveedores.
   `origin:"top-level"` porque el runtime no conserva la procedencia detallada.
 - `set_auto_retry` guarda el flag, pero el agente no configura reintentos
   automáticos a nivel de loop en esta rebanada.
-- `get_state` reporta `isStreaming:false`, `isCompacting:false` y
-  `pendingMessageCount` como la suma de las colas idle. Durante un prompt no se
-  pueden ejecutar comandos, así que el estado en vuelo no es observable.
+- `get_state` publica `isStreaming` según el run activo y
+  `pendingMessageCount` como la suma de las colas RPC. Como las lecturas se
+  difieren durante un prompt, el estado en vuelo normalmente se observa sólo
+  desde fuera del run.
 - La API C embebida (`include/tau/`) expone un `tau_client` opaco con prompt
   síncrono, eventos JSON y sesión opcional. No expone steering/follow-up,
   acceso tipado a mensajes, streaming incremental propio ni providers
@@ -287,15 +299,12 @@ proveedores.
 
 Orden propuesto para retomar:
 
-1. Concurrencia RPC durante un prompt: procesar `steer`, `follow_up`, `abort` y
-   `abort_bash` mientras el agente corre. La cola idle, el cierre por señales,
-   la entrega en el siguiente `prompt` y el backpressure por I/O bloqueante ya
-   están implementados.
-2. Paridad opcional de `bash`: registrar `bashExecution` en la sesión y el
+1. Paridad opcional de `bash`: registrar `bashExecution` en la sesión y el
    contexto, emitir `bash_execution_update`, implementar abort real y usar un
    buffer rodante durante la ejecución.
-3. Paridad opcional de HTML: template/JS, temas, Markdown, metadatos de
+2. Paridad opcional de HTML: template/JS, temas, Markdown, metadatos de
    system prompt/tools y renderers personalizados.
+3. Ampliar la API C con steering/follow-up y acceso tipado a mensajes.
 4. TUI (M6), diferida hasta cerrar M5 y validar paridad non-interactive.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
@@ -530,30 +539,35 @@ RPC y API C.
 
 ### M5 - RPC y API C
 
-Estado: en progreso. El bucle JSONL y la superficie inicial de comandos están
-implementados, incluidos `bash`, `export_html`, la respuesta de `prompt` en
-preflight, el cierre por señales, un cliente RPC externo en Python y la cola
-idle de `steer`/`follow_up` con `queue_update`/`clear_queue`. La API C estable
-está disponible en `include/tau/` y se instala/exporta con `find_package(tau)`.
-macOS compila y pasa los 63 tests en CI. Falta la concurrencia durante un
-prompt; el backpressure usa I/O bloqueante (ver `RESUMEN-34.md`). Ver
-`RESUMEN-27.md`, `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md`,
-`RESUMEN-31.md`, `RESUMEN-32.md`, `RESUMEN-33.md` y `RESUMEN-34.md` para el
-estado y los pendientes ordenados.
+Estado: en progreso (concurrencia completada; paridad opcional pendiente). El
+bucle JSONL y la superficie inicial de comandos están implementados, incluidos
+`bash`, `export_html`, la respuesta de `prompt` en preflight, el cierre por
+señales, un cliente RPC externo en Python, la cola idle de
+`steer`/`follow_up` con `queue_update`/`clear_queue` y el procesamiento de
+controles durante un prompt. La API C estable está disponible en
+`include/tau/` y se instala/exporta con `find_package(tau)`. macOS compila y
+pasa los 64 tests en CI. El backpressure de stdout usa I/O bloqueante; stdin se
+drena en un hilo lector (ver `RESUMEN-34.md` y `RESUMEN-35.md`). Ver
+`RESUMEN-27.md` a `RESUMEN-35.md` para el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
-- Backpressure stdin/stdout. (hecha: I/O bloqueante con `fwrite`/`fflush` y
-  prueba de 300 respuestas; ver `RESUMEN-34.md`)
+- Backpressure stdout. (hecha: I/O bloqueante con `fwrite`/`fflush` y prueba de
+  300 respuestas; stdin usa una cola con hilo lector; ver `RESUMEN-34.md` y
+  `RESUMEN-35.md`)
+- Concurrencia de control durante un prompt. (hecha: `steer`, `follow_up`,
+  `abort`, `clear_queue` y `prompt` con `streamingBehavior`; ver
+  `RESUMEN-35.md`)
 - API C estable en `include/tau/`. (hecha)
 - Cliente de prueba de `pi` apuntando a `tau`. (pendiente)
 
 ## 5. Decisiones y supuestos
 
 1. **C99 + POSIX.1-2008**, no C11. Sin `stdatomic.h` ni `threads.h`.
-2. **Un solo hilo/reactor** para I/O. `pthread` solo en fixtures de test. El
-   backpressure de stdin/stdout es el bloqueo natural del pipe, sin hilo
-   escritor ni buffer ilimitado.
+2. **Un hilo dueño del agente** para I/O. El hilo principal conserva agente,
+   sesión, providers, tools y stdout; un hilo lector sólo drena stdin a una
+   cola mutex/cond. `pthread` se usa en RPC y en fixtures de test. El
+   backpressure de stdout es el bloqueo natural del pipe; no hay hilo escritor.
 3. **libcurl** es la única dependencia dinámica obligatoria.
 4. **yyjson** se usa para lectura/escritura hasta M4.
 5. **`tau_json` requiere `tau_json_init`** (o `= {0}`) antes del primer uso.
@@ -637,14 +651,14 @@ estado y los pendientes ordenados.
     (ver `RESUMEN-29.md`).
 47. [x] Emitir la respuesta de `prompt` en preflight y cerrar el bucle RPC
     ordenadamente ante SIGINT/SIGTERM/SIGHUP (ver `RESUMEN-30.md`).
-48. [ ] Añadir concurrencia real RPC durante un prompt.
+48. [x] Añadir concurrencia real RPC durante un prompt (`RESUMEN-35.md`).
 49. [x] Añadir un cliente RPC externo (`test/rpc_client.py`) y registrarlo como
     test opcional `cli_rpc_python` (ver `RESUMEN-31.md`).
-50. [x] Verificar macOS: compilación y 63 tests en CI (ver `RESUMEN-32.md`).
+50. [x] Verificar macOS: compilación y suite completa en CI (ver `RESUMEN-32.md` y `RESUMEN-35.md`).
 51. [x] Encolar `steer`/`follow_up` en idle, emitir `queue_update` y devolver
     `clear_queue` (ver `RESUMEN-33.md`).
-52. [x] Documentar y probar el backpressure de stdin/stdout con I/O bloqueante
-    (ver `RESUMEN-34.md`).
+52. [x] Documentar y probar el backpressure de stdout con I/O bloqueante; stdin
+    se drena en un hilo lector (ver `RESUMEN-34.md` y `RESUMEN-35.md`).
 53. [ ] Paridad opcional de `bashExecution`/`bash_execution_update`/abort.
 54. [ ] Paridad opcional de HTML (template, temas, Markdown, renderers).
 55. [ ] Retomar M6 (TUI) después de cerrar M5.

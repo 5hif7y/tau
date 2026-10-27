@@ -6,8 +6,10 @@ Status: M2, M3, and M4 complete. M5 (RPC and embedded C API) is in progress:
 `--mode rpc` now provides a JSONL command/event loop for prompts, session
 creation/switching/forking/cloning, naming, entries/tree inspection, stats,
 compaction, model and thinking-level switching, queue modes, command
-discovery, `bash` execution, and HTML session export. The stable embedded C API
-is available in `include/tau/` as an opaque `tau_client` with install/export
+discovery, `bash` execution, and HTML session export. During a prompt, the RPC
+loop accepts `steer`, `follow_up`, `abort`, `clear_queue`, and `prompt` with
+`streamingBehavior`; other commands are deferred until the run settles. The
+stable embedded C API is available in `include/tau/` as an opaque `tau_client` with install/export
 support. All seven built-in coding tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep`, and `bash`) are implemented, along with the JSONL v3 session core
 (branch/fork/clone, storage discovery, session CLI flags, and v1/v2 migration),
@@ -47,22 +49,23 @@ initial command surface, including `bash`, `export_html`, and idle
 `steer`/`follow_up` queueing with `queue_update` and `clear_queue`; prompt
 responses use pi's preflight timing and `SIGINT`/`SIGTERM`/`SIGHUP` shut the
 loop down cleanly. The embedded C API is available in `include/tau/`. An
-optional external Python RPC client exercises the protocol end-to-end. See
-[RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
-[RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
-[RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
-[RESUMEN-33.md](RESUMEN-33.md), and [RESUMEN-34.md](RESUMEN-34.md). macOS
-compiles and passes the full suite in CI; in-prompt RPC concurrency and optional
-parity remain pending. stdin/stdout use blocking pipe backpressure.
+optional external Python RPC client and a delayed-SSE concurrency test exercise
+the protocol end-to-end. See [RESUMEN-27.md](RESUMEN-27.md),
+[RESUMEN-28.md](RESUMEN-28.md), [RESUMEN-29.md](RESUMEN-29.md),
+[RESUMEN-30.md](RESUMEN-30.md), [RESUMEN-31.md](RESUMEN-31.md),
+[RESUMEN-32.md](RESUMEN-32.md), [RESUMEN-33.md](RESUMEN-33.md),
+[RESUMEN-34.md](RESUMEN-34.md), and [RESUMEN-35.md](RESUMEN-35.md). macOS
+compiles and passes the full suite in CI; optional parity remains pending.
+stdout uses blocking pipe backpressure, while stdin is drained by a reader
+thread into an in-memory queue.
 
 Remaining M5 work, in proposed order:
 
-1. RPC concurrency during a prompt (`steer`/`follow_up`/`abort`); idle
-   queueing, signal shutdown, and blocking stdin/stdout backpressure are done.
-2. Optional parity: record `bashExecution` in sessions, stream
+1. Optional parity: record `bashExecution` in sessions, stream
    `bash_execution_update`, and implement real `abort_bash`.
-3. Optional parity: full HTML export template, themes, Markdown, and tool
+2. Optional parity: full HTML export template, themes, Markdown, and tool
    renderers.
+3. Broaden the embedded C API with steering/follow-up and typed message access.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -84,7 +87,9 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-25.md](RESUMEN-25.md), [RESUMEN-26.md](RESUMEN-26.md),
   [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
   [RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
-  [RESUMEN-31.md](RESUMEN-31.md)
+  [RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
+  [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md), and
+  [RESUMEN-35.md](RESUMEN-35.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -119,7 +124,7 @@ Requirements:
   `libcurl4-openssl-dev`. On macOS, use the Homebrew `curl` formula if the
   system SDK headers are unavailable.
 - Python 3 is optional; when found, CMake registers the `cli_rpc_python`
-  external-client test.
+  external-client test and the `cli_rpc_concurrency` delayed-SSE test.
 
 ## Usage
 
@@ -172,17 +177,23 @@ commands include `prompt`, `abort`, `get_state`, `get_messages`,
 `new_session`, `switch_session`, `fork`, `clone`, `get_fork_messages`,
 `set_session_name`, thinking-level get/set/cycle, steering/follow-up modes,
 `clear_queue`, `compact`, `set_auto_compaction`, `set_auto_retry`, `abort_retry`,
-`abort_bash`, `bash`, and `export_html`. `get_available_models` lists catalog
-models whose provider has
+`abort_bash`, `bash`, and `export_html`. During a prompt, `steer`,
+`follow_up`, `abort`, `clear_queue`, and `prompt` with `streamingBehavior` are
+handled at agent event boundaries; every other command, including read-only
+queries and a `prompt` without `streamingBehavior`, is deferred until the run
+settles. `get_available_models` lists catalog models whose provider has
 credentials, plus the current model and `faux`; model switches validate
 credentials, persist a `model_change` entry, and carry or clamp the thinking
 level. Session commands create in-memory sessions when the current session is
 in-memory, persist file-backed sessions in the current session directory, and
 store display names as `session_info` entries. `switch_session` currently
 rejects sessions whose stored cwd differs from the process cwd. The loop exits
-cleanly on EOF. The prompt response is sent in preflight, and steering/abort
-commands are not processed concurrently with a running prompt. Writes block on
-a full stdout pipe; read errors and closed stdout become `TAU_ERR_IO`. `bash`
+cleanly on EOF. The prompt response is sent in preflight. A reader thread
+drains stdin into a mutex-protected queue; the main thread remains the sole
+owner of the agent, session, providers, tools, and stdout. Controls are drained
+from the agent event callback, so `abort` is applied at the next event boundary
+(including during SSE streaming). Writes block on a full stdout pipe; read
+errors and closed stdout become `TAU_ERR_IO`. `bash`
 runs in the session cwd, combines stdout/stderr, strips
 ANSI/control bytes, normalizes CR, replaces invalid UTF-8, and returns the last
 2000 lines or 50 KiB plus `fullOutputPath` when truncated. It currently does not
@@ -294,11 +305,11 @@ have the same cwd as the client.
 ## Current verification
 
 62 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
-ASan/UBSan+LSan. When Python 3 is available, CMake adds `cli_rpc_python` as a
-63rd test. macOS clang also builds and passes all 63 tests in CI, including
-`cli_rpc` and `cli_rpc_python`. `test_agent` runs 389 checks,
-`test_coding_tools` runs 248 checks, `test_session` runs 488 checks,
-`test_model` runs 62 checks,
+ASan/UBSan+LSan. When Python 3 is available, CMake adds `cli_rpc_python` and
+`cli_rpc_concurrency`, for 64 tests. macOS clang also builds and passes all 64
+tests in CI, including `cli_rpc`, `cli_rpc_python`, and
+`cli_rpc_concurrency`. `test_agent` runs 401 checks, `test_coding_tools` runs
+248 checks, `test_session` runs 488 checks, `test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,

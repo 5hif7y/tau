@@ -9,9 +9,9 @@ levels, modos de cola, descubrimiento de comandos, `bash` y `export_html`. La
 superficie inicial de comandos RPC está cubierta, la API C estable está
 disponible en `include/tau/` con instalación/export, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado, hay un cliente RPC
-externo en Python y `steer`/`follow_up` en idle se encolan para el siguiente
-prompt. macOS compila y pasa la suite completa en CI; la concurrencia durante
-un prompt sigue pendiente y el backpressure usa I/O bloqueante. M4
+externo en Python y un lector de stdin que permite controles durante un prompt.
+macOS compila y pasa la suite completa en CI; queda la paridad opcional y el
+backpressure de stdout sigue siendo bloqueante. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
@@ -693,17 +693,21 @@ resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
 
 Estado actual (2026-10-27): los 62 tests CTest base pasan en Debug GCC, Release
-GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agrega
-`cli_rpc_python` como test 63. macOS clang compila y pasa los 63 tests en CI.
-La superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` se
-emite en preflight, el cierre por señales está implementado y la API C está
-instalada/exportada. Ver `RESUMEN-27.md` (bash), `RESUMEN-28.md` (export HTML),
-`RESUMEN-29.md` (API C embebida), `RESUMEN-30.md` (prompt preflight y señales),
-`RESUMEN-31.md` (cliente RPC externo en Python), `RESUMEN-32.md` (macOS y paths
-RPC canónicos), `RESUMEN-33.md` (cola idle de steering/follow-up) y
-`RESUMEN-34.md` (backpressure). En idle, `steer`/`follow_up` responden
-`disposition:"queued"`, emiten `queue_update` y se entregan en el siguiente
-`prompt`; `clear_queue` devuelve y vacía ambas listas.
+GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agregan
+`cli_rpc_python` y `cli_rpc_concurrency`, para 64 tests. macOS clang compila y
+pasa los 64 tests en CI. La superficie inicial de comandos RPC está cubierta, la
+respuesta de `prompt` se emite en preflight, el cierre por señales está
+implementado y la API C está instalada/exportada. Ver `RESUMEN-27.md` (bash),
+`RESUMEN-28.md` (export HTML), `RESUMEN-29.md` (API C embebida),
+`RESUMEN-30.md` (prompt preflight y señales), `RESUMEN-31.md` (cliente RPC
+externo en Python), `RESUMEN-32.md` (macOS y paths RPC canónicos),
+`RESUMEN-33.md` (cola idle de steering/follow-up), `RESUMEN-34.md`
+(backpressure) y `RESUMEN-35.md` (concurrencia de control). En idle,
+`steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y
+se entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas
+listas. Durante un prompt, `steer`, `follow_up`, `abort`, `clear_queue` y
+`prompt` con `streamingBehavior` se procesan en el callback de eventos; el
+resto se difiere.
 
 Entregables:
 
@@ -712,19 +716,22 @@ Entregables:
 - Comandos RPC `bash` y `export_html`. (hechos)
 - Cola idle de `steer`/`follow_up`, evento `queue_update` y `clear_queue`.
   (hecha)
-- Backpressure en stdin/stdout. (hecha: `getline` de una línea y
-  `fwrite`/`fflush` bloqueantes; un pipe lleno bloquea al productor/consumidor,
-  EPIPE y errores de flush se convierten en `TAU_ERR_IO`; prueba de 300
-  respuestas en `RESUMEN-34.md`)
+- Backpressure en stdout. (hecha: `fwrite`/`fflush` bloqueantes; un pipe lleno
+  bloquea al productor/consumidor, EPIPE y errores de flush se convierten en
+  `TAU_ERR_IO`; prueba de 300 respuestas en `RESUMEN-34.md`. stdin se drena en
+  un hilo lector con cola mutex/cond; ver `RESUMEN-35.md`)
 - Cierre ordenado por SIGINT/SIGTERM/SIGHUP y respuesta de `prompt` en
   preflight. (hecho)
 - API C estable (`include/tau/`) para SDK embebido. (hecha)
 - Cliente RPC externo de interoperabilidad. (hecho: `test/rpc_client.py` y test
   opcional `cli_rpc_python` cuando hay Python 3)
+- Concurrencia de control durante un prompt. (hecha: `steer`, `follow_up`,
+  `abort`, `clear_queue` y `prompt` con `streamingBehavior`; prueba
+  `cli_rpc_concurrency` con SSE local pausado; ver `RESUMEN-35.md`)
 - Python 3 es una dependencia opcional sólo de test; no se enlaza con `tau` ni
   se instala con la biblioteca.
 - Verificación de compilación y suite en macOS. (hecha en CI: macOS clang,
-  63 tests; ver `RESUMEN-32.md`)
+  64 tests; ver `RESUMEN-32.md` y `RESUMEN-35.md`)
 
 API C embebida:
 
@@ -744,19 +751,22 @@ API C embebida:
 
 Divergencias de M5:
 
-- El bucle es síncrono. No procesa `steer`, `follow_up` ni `abort` mientras un
-  prompt está en curso. En idle, `steer`/`follow_up` se encolan y se entregan en
-  el siguiente `prompt`; `abort` sigue siendo un no-op.
-- RPC usa stdio bloqueante (`getline` y `fwrite`/`fflush`) en lugar del reactor
-  `poll` del núcleo. Un pipe lleno aplica backpressure bloqueando al
-  productor/consumidor; no hay hilo escritor ni cola ilimitada. Ver
-  `RESUMEN-34.md`.
+- Durante un prompt, sólo los controles (`steer`, `follow_up`, `abort`,
+  `clear_queue`, `prompt` con `streamingBehavior`) se procesan en el callback
+  de eventos. El resto, incluidas lecturas y `prompt` sin `streamingBehavior`,
+  se difiere para conservar el orden. `pi` rechaza ese `prompt`; `tau` lo
+  difiere (divergencia deliberada). Si el provider aún no envió un evento SSE,
+  `abort` espera a ese evento.
+- RPC usa un hilo lector de stdin y un hilo principal dueño del agente, la
+  sesión y stdout. El lector encola líneas en una cola mutex/cond; no hay
+  backpressure de entrada, sólo el bloqueo del pipe de stdout. Ver
+  `RESUMEN-34.md` y `RESUMEN-35.md`.
 - La respuesta de `prompt` se envía en preflight, antes de `agent_start`, y
   `agent_settled` después del run (también si falla o se aborta). Un fallo
   posterior a la respuesta no genera una segunda respuesta de error.
 - `SIGINT`/`SIGTERM`/`SIGHUP` se manejan con `sigaction` y un flag
-  `sig_atomic_t`; `SIGPIPE` se ignora. Una señal durante un prompt se atiende al
-  volver al loop, no aborta el agente de inmediato.
+  `sig_atomic_t`; `SIGPIPE` se ignora. Una señal durante un prompt se atiende en
+  el callback de eventos y aborta el agente en ese límite.
 - `bash` no registra `bashExecution` en la sesión ni en el contexto;
   `excludeFromContext` se acepta pero se ignora. No hay
   `bash_execution_update`, abort real ni buffer rodante: `tau_proc_run` guarda
@@ -780,9 +790,10 @@ Divergencias de M5:
 - `get_commands` usa `scope:"project"`/`origin:"top-level"` para todos los
   recursos.
 - `set_auto_retry` sólo guarda el flag; el loop no configura retries.
-- `get_state` reporta `isStreaming:false`, `isCompacting:false` y
-  `pendingMessageCount` como la suma de las colas idle. Durante un prompt no se
-  pueden ejecutar comandos, así que el estado en vuelo no es observable.
+- `get_state` publica `isStreaming` según el run activo y
+  `pendingMessageCount` como la suma de las colas RPC. Las lecturas enviadas
+  durante un prompt se difieren, así que el estado en vuelo normalmente no se
+  observa desde dentro del run.
 - Las entradas idle se transfieren al agente antes de emitir la respuesta de
   `prompt`; si el run falla después, se consideran consumidas. `new_session`,
   `switch_session`, `fork` y `clone` vacían las colas sin emitir
@@ -802,20 +813,17 @@ Divergencias de M5:
 
 Pendientes ordenados para retomar:
 
-1. Concurrencia real de steering/abort durante un prompt; la cola idle, el
-   cierre por señales y el backpressure por I/O bloqueante ya están
-   implementados.
-2. Paridad opcional de `bash`: registrar `bashExecution`, emitir
+1. Paridad opcional de `bash`: registrar `bashExecution`, emitir
    `bash_execution_update`, abort real y buffer rodante.
-3. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
-4. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
+2. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
+3. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
    personalizados y carga opcional de recursos de proyecto.
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
-equivalente; cierre ordenado por EOF y señales (hecho); compilación y suite
-verdes en Linux y macOS (hecho). El cliente Python propio funciona como prueba
-de interoperabilidad, pero el cliente TypeScript de `pi` y la suite equivalente
-siguen pendientes.
+equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
+durante un prompt (hecho); compilación y suite verdes en Linux y macOS (hecho).
+El cliente Python propio funciona como prueba de interoperabilidad, pero el
+cliente TypeScript de `pi` y la suite equivalente siguen pendientes.
 
 ### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
 

@@ -47,6 +47,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 find_package(CURL REQUIRED)
+find_package(Threads REQUIRED)
 
 add_library(tau_yyjson STATIC third_party/yyjson/yyjson.c)
 target_include_directories(tau_yyjson SYSTEM PUBLIC
@@ -104,13 +105,14 @@ add_library(tau_core STATIC
 	src/platform/posix/proc.c
 	src/platform/posix/random.c
 	src/platform/posix/signal.c
+	src/platform/posix/thread.c
 	src/platform/posix/time.c
 )
 target_include_directories(tau_core PUBLIC
 	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
 	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 	$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-target_link_libraries(tau_core PUBLIC tau_yyjson tau_utf8proc CURL::libcurl)
+target_link_libraries(tau_core PUBLIC tau_yyjson tau_utf8proc CURL::libcurl Threads::Threads)
 target_link_libraries(tau_core PRIVATE $<BUILD_INTERFACE:tau_warnings>)
 
 add_executable(tau src/cli/main.c src/cli/rpc.c)

@@ -490,6 +490,23 @@ int tau_agent_follow_up(tau_agent *agent, const tau_ai_message *message, tau_err
 	return push_queue(&agent->follow_up, message, err);
 }
 
+static void clear_queue(tau_vec *queue) {
+	size_t i;
+
+	for (i = 0; i < queue->len; i++) {
+		free_message_at((tau_ai_message *)tau_vec_at(queue, i));
+	}
+	tau_vec_clear(queue);
+}
+
+void tau_agent_clear_queues(tau_agent *agent) {
+	if (agent == NULL) {
+		return;
+	}
+	clear_queue(&agent->steering);
+	clear_queue(&agent->follow_up);
+}
+
 int tau_agent_append_messages(tau_agent *agent, const tau_ai_message *messages, size_t count,
 							  tau_err *err) {
 	size_t i;

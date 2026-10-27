@@ -78,18 +78,28 @@ if ! out=$(run_rpc --session "$basic_session" --faux-text "rpc response" <<'EOF'
 {"id":"cycle","type":"cycle_model"}
 {"id":"commands","type":"get_commands"}
 {"id":"prompt","type":"prompt","message":"hello"}
+{"id":"bad","type":"nope"}
+not-json
+EOF
+); then
+	fail "basic RPC session failed"
+fi
+# Read-only commands sent while a prompt is running are deferred until it
+# settles, so query the persisted session in a second run instead of batching
+# them with the prompt.
+if ! out2=$(run_rpc --session "$basic_session" <<'EOF'
 {"id":"messages","type":"get_messages"}
 {"id":"last","type":"get_last_assistant_text"}
 {"id":"stats","type":"get_session_stats"}
 {"id":"entries","type":"get_entries"}
 {"id":"tree","type":"get_tree"}
-{"id":"bad","type":"nope"}
-not-json
 {"id":"state2","type":"get_state"}
 EOF
 ); then
-	fail "basic RPC session failed"
+	fail "basic RPC follow-up failed"
 fi
+out="$out
+$out2"
 
 expect '"id":"state","type":"response","command":"get_state","success":true'
 expect '"model":{"provider":"faux","id":"faux"'

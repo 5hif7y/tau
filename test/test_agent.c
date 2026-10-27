@@ -1220,6 +1220,38 @@ static void test_follow_up(void) {
 	tau_agent_free(agent);
 }
 
+static void test_clear_queues(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_err err;
+	tau_ai_message steer;
+	tau_ai_message follow;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TEXT;
+	script.first_text = "answer";
+	agent = make_agent(&script, &rec, NULL, 0, &err);
+	TAU_CHECK(agent != NULL);
+	init_message(&steer, TAU_AI_ROLE_USER, "steer");
+	init_message(&follow, TAU_AI_ROLE_USER, "follow");
+	TAU_CHECK_INT_EQ(tau_agent_steer(agent, &steer, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_follow_up(agent, &follow, &err), TAU_OK);
+	tau_agent_clear_queues(agent);
+	tau_agent_clear_queues(NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "hi", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 1);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 2);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[0].content[0].text, "hi");
+	TAU_CHECK_STR_EQ(messages[1].content[0].text, "answer");
+	tau_ai_message_free(&steer);
+	tau_ai_message_free(&follow);
+	tau_agent_free(agent);
+}
+
 static void test_queue_one_at_a_time(void) {
 	script_ctx script;
 	agent_ctx rec;
@@ -2046,6 +2078,7 @@ int main(void) {
 	test_structured_tool_result();
 	test_steering();
 	test_follow_up();
+	test_clear_queues();
 	test_queue_one_at_a_time();
 	test_continue_with_queued_steering();
 	test_parallel_tool_events();

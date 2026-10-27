@@ -25,6 +25,8 @@ bool tau_agent_is_streaming(const tau_agent *agent);
 
 int tau_agent_steer(tau_agent *agent, const tau_ai_message *message, tau_err *err);
 int tau_agent_follow_up(tau_agent *agent, const tau_ai_message *message, tau_err *err);
+/* Drop pending steering and follow-up messages. Safe from an event callback. */
+void tau_agent_clear_queues(tau_agent *agent);
 
 /*
  * Full, append-only event transcript. prepare_next_turn context replacement
