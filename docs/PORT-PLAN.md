@@ -10,8 +10,8 @@ superficie inicial de comandos RPC está cubierta, la API C estable está
 disponible en `include/tau/` con instalación/export, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado, hay un cliente RPC
 externo en Python y `steer`/`follow_up` en idle se encolan para el siguiente
-prompt. macOS compila y pasa la suite completa en CI; la
-concurrencia/backpressure sigue pendiente. M4
+prompt. macOS compila y pasa la suite completa en CI; la concurrencia durante
+un prompt sigue pendiente y el backpressure usa I/O bloqueante. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
@@ -686,7 +686,8 @@ escribe respuestas/eventos por stdout. Comandos soportados:
 `set_steering_mode`, `set_follow_up_mode`, `compact`, `set_auto_compaction`,
 `set_auto_retry`, `abort_retry`, `abort_bash`, `clear_queue`, `bash` y
 `export_html`. También emite eventos de agente, `agent_settled`,
-`thinking_level_changed` y compactación manual/automática. `get_entries` acepta
+`thinking_level_changed`, `queue_update` y compactación manual/automática.
+`get_entries` acepta
 `since`; `compact` acepta `customInstructions`. `set_model`/`cycle_model`
 resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
@@ -699,9 +700,10 @@ emite en preflight, el cierre por señales está implementado y la API C está
 instalada/exportada. Ver `RESUMEN-27.md` (bash), `RESUMEN-28.md` (export HTML),
 `RESUMEN-29.md` (API C embebida), `RESUMEN-30.md` (prompt preflight y señales),
 `RESUMEN-31.md` (cliente RPC externo en Python), `RESUMEN-32.md` (macOS y paths
-RPC canónicos) y `RESUMEN-33.md` (cola idle de steering/follow-up). En idle,
-`steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y se
-entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas listas.
+RPC canónicos), `RESUMEN-33.md` (cola idle de steering/follow-up) y
+`RESUMEN-34.md` (backpressure). En idle, `steer`/`follow_up` responden
+`disposition:"queued"`, emiten `queue_update` y se entregan en el siguiente
+`prompt`; `clear_queue` devuelve y vacía ambas listas.
 
 Entregables:
 
@@ -710,8 +712,10 @@ Entregables:
 - Comandos RPC `bash` y `export_html`. (hechos)
 - Cola idle de `steer`/`follow_up`, evento `queue_update` y `clear_queue`.
   (hecha)
-- Backpressure real en stdin/stdout. (pendiente; se usa `fwrite` + `fflush`
-  bloqueante y se detecta EPIPE)
+- Backpressure en stdin/stdout. (hecha: `getline` de una línea y
+  `fwrite`/`fflush` bloqueantes; un pipe lleno bloquea al productor/consumidor,
+  EPIPE y errores de flush se convierten en `TAU_ERR_IO`; prueba de 300
+  respuestas en `RESUMEN-34.md`)
 - Cierre ordenado por SIGINT/SIGTERM/SIGHUP y respuesta de `prompt` en
   preflight. (hecho)
 - API C estable (`include/tau/`) para SDK embebido. (hecha)
@@ -743,6 +747,10 @@ Divergencias de M5:
 - El bucle es síncrono. No procesa `steer`, `follow_up` ni `abort` mientras un
   prompt está en curso. En idle, `steer`/`follow_up` se encolan y se entregan en
   el siguiente `prompt`; `abort` sigue siendo un no-op.
+- RPC usa stdio bloqueante (`getline` y `fwrite`/`fflush`) en lugar del reactor
+  `poll` del núcleo. Un pipe lleno aplica backpressure bloqueando al
+  productor/consumidor; no hay hilo escritor ni cola ilimitada. Ver
+  `RESUMEN-34.md`.
 - La respuesta de `prompt` se envía en preflight, antes de `agent_start`, y
   `agent_settled` después del run (también si falla o se aborta). Un fallo
   posterior a la respuesta no genera una segunda respuesta de error.
@@ -794,8 +802,9 @@ Divergencias de M5:
 
 Pendientes ordenados para retomar:
 
-1. Concurrencia real de steering/abort durante un prompt y backpressure RPC; la
-   cola idle y el cierre por señales ya están implementados.
+1. Concurrencia real de steering/abort durante un prompt; la cola idle, el
+   cierre por señales y el backpressure por I/O bloqueante ya están
+   implementados.
 2. Paridad opcional de `bash`: registrar `bashExecution`, emitir
    `bash_execution_update`, abort real y buffer rodante.
 3. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.

@@ -50,15 +50,15 @@ loop down cleanly. The embedded C API is available in `include/tau/`. An
 optional external Python RPC client exercises the protocol end-to-end. See
 [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
 [RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
-[RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md), and
-[RESUMEN-33.md](RESUMEN-33.md). macOS compiles and passes the full suite in CI;
-RPC concurrency/backpressure and optional parity remain pending.
+[RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
+[RESUMEN-33.md](RESUMEN-33.md), and [RESUMEN-34.md](RESUMEN-34.md). macOS
+compiles and passes the full suite in CI; in-prompt RPC concurrency and optional
+parity remain pending. stdin/stdout use blocking pipe backpressure.
 
 Remaining M5 work, in proposed order:
 
-1. RPC concurrency during a prompt (`steer`/`follow_up`/`abort`) and an
-   explicit stdin/stdout backpressure policy; idle queueing and signal shutdown
-   are done.
+1. RPC concurrency during a prompt (`steer`/`follow_up`/`abort`); idle
+   queueing, signal shutdown, and blocking stdin/stdout backpressure are done.
 2. Optional parity: record `bashExecution` in sessions, stream
    `bash_execution_update`, and implement real `abort_bash`.
 3. Optional parity: full HTML export template, themes, Markdown, and tool
@@ -180,9 +180,10 @@ level. Session commands create in-memory sessions when the current session is
 in-memory, persist file-backed sessions in the current session directory, and
 store display names as `session_info` entries. `switch_session` currently
 rejects sessions whose stored cwd differs from the process cwd. The loop exits
-cleanly on EOF. The prompt response is currently sent after the prompt
-completes, and steering/abort commands are not processed concurrently with a
-running prompt. `bash` runs in the session cwd, combines stdout/stderr, strips
+cleanly on EOF. The prompt response is sent in preflight, and steering/abort
+commands are not processed concurrently with a running prompt. Writes block on
+a full stdout pipe; read errors and closed stdout become `TAU_ERR_IO`. `bash`
+runs in the session cwd, combines stdout/stderr, strips
 ANSI/control bytes, normalizes CR, replaces invalid UTF-8, and returns the last
 2000 lines or 50 KiB plus `fullOutputPath` when truncated. It currently does not
 record `bashExecution` entries or emit `bash_execution_update`;
@@ -312,7 +313,8 @@ creation/switching/forking/cloning, session names and parent links, command
 discovery, idle steering/follow-up queues, `clear_queue`, `bash`, `export_html`,
 error responses, EOF shutdown, and clean SIGTERM shutdown. `test/rpc_client.py` spawns `tau --mode rpc` with the faux
 provider and checks `get_state`, prompt response ordering, messages, last text,
-`bash`, and clean EOF exit through a separate Python process. It also closes
-the child's stdout and verifies `tau` exits with an I/O error instead of dying
-from `SIGPIPE`. Tests use only local `127.0.0.1` servers and never contact
-external networks.
+`bash`, and clean EOF exit through a separate Python process. It also writes
+300 `get_state` commands before reading, then verifies all 300 responses after
+the stdout pipe fills, and closes the child's stdout to verify `tau` exits with
+an I/O error instead of dying from `SIGPIPE`. Tests use only local `127.0.0.1`
+servers and never contact external networks.
