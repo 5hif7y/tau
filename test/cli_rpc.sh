@@ -3,6 +3,9 @@ set -eu
 
 tau=${1:?usage: cli_rpc.sh /path/to/tau}
 tmp=$(mktemp -d)
+# Canonicalize the temporary root: on macOS /var is a symlink to /private/var,
+# while the RPC process reports paths from its physical working directory.
+tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 
 agent=$tmp/agent
