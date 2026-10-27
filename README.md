@@ -43,20 +43,22 @@ layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
 composition, automatic and manual context compaction, session usage/cost
 aggregation, project trust gating, skill discovery and expansion,
 prompt-template discovery and expansion, and `--mode json`. RPC now covers the
-initial command surface, including `bash` and `export_html`; prompt responses
-use pi's preflight timing and `SIGINT`/`SIGTERM`/`SIGHUP` shut the loop down
-cleanly. The embedded C API is available in `include/tau/`. An optional external
-Python RPC client exercises the protocol end-to-end. See
+initial command surface, including `bash`, `export_html`, and idle
+`steer`/`follow_up` queueing with `queue_update` and `clear_queue`; prompt
+responses use pi's preflight timing and `SIGINT`/`SIGTERM`/`SIGHUP` shut the
+loop down cleanly. The embedded C API is available in `include/tau/`. An
+optional external Python RPC client exercises the protocol end-to-end. See
 [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
 [RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
-[RESUMEN-31.md](RESUMEN-31.md), and [RESUMEN-32.md](RESUMEN-32.md). macOS
-compiles and passes the full suite in CI; RPC concurrency/backpressure and
-optional parity remain pending.
+[RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md), and
+[RESUMEN-33.md](RESUMEN-33.md). macOS compiles and passes the full suite in CI;
+RPC concurrency/backpressure and optional parity remain pending.
 
 Remaining M5 work, in proposed order:
 
-1. RPC concurrency and an explicit stdin/stdout backpressure policy
-   (`steer`/`follow_up`/`abort` during a prompt); signal shutdown is done.
+1. RPC concurrency during a prompt (`steer`/`follow_up`/`abort`) and an
+   explicit stdin/stdout backpressure policy; idle queueing and signal shutdown
+   are done.
 2. Optional parity: record `bashExecution` in sessions, stream
    `bash_execution_update`, and implement real `abort_bash`.
 3. Optional parity: full HTML export template, themes, Markdown, and tool
@@ -307,8 +309,8 @@ public headers only. A staged install was consumed by an external
 shell test covers the RPC command loop, events, prompt preflight ordering,
 compaction, model switching, thinking levels, session
 creation/switching/forking/cloning, session names and parent links, command
-discovery, `bash`, `export_html`, error responses, EOF shutdown, and clean
-SIGTERM shutdown. `test/rpc_client.py` spawns `tau --mode rpc` with the faux
+discovery, idle steering/follow-up queues, `clear_queue`, `bash`, `export_html`,
+error responses, EOF shutdown, and clean SIGTERM shutdown. `test/rpc_client.py` spawns `tau --mode rpc` with the faux
 provider and checks `get_state`, prompt response ordering, messages, last text,
 `bash`, and clean EOF exit through a separate Python process. It also closes
 the child's stdout and verifies `tau` exits with an I/O error instead of dying

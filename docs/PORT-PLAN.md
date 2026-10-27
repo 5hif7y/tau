@@ -8,8 +8,9 @@ model switching, creación/cambio/fork/clone y nombres de sesión, thinking
 levels, modos de cola, descubrimiento de comandos, `bash` y `export_html`. La
 superficie inicial de comandos RPC está cubierta, la API C estable está
 disponible en `include/tau/` con instalación/export, la respuesta de `prompt` se
-emite en preflight, el cierre por señales está implementado y hay un cliente RPC
-externo en Python. macOS compila y pasa la suite completa en CI; la
+emite en preflight, el cierre por señales está implementado, hay un cliente RPC
+externo en Python y `steer`/`follow_up` en idle se encolan para el siguiente
+prompt. macOS compila y pasa la suite completa en CI; la
 concurrencia/backpressure sigue pendiente. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
@@ -697,14 +698,18 @@ La superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` s
 emite en preflight, el cierre por señales está implementado y la API C está
 instalada/exportada. Ver `RESUMEN-27.md` (bash), `RESUMEN-28.md` (export HTML),
 `RESUMEN-29.md` (API C embebida), `RESUMEN-30.md` (prompt preflight y señales),
-`RESUMEN-31.md` (cliente RPC externo en Python) y `RESUMEN-32.md` (macOS y paths
-RPC canónicos).
+`RESUMEN-31.md` (cliente RPC externo en Python), `RESUMEN-32.md` (macOS y paths
+RPC canónicos) y `RESUMEN-33.md` (cola idle de steering/follow-up). En idle,
+`steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y se
+entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas listas.
 
 Entregables:
 
 - `--mode rpc`: 33 comandos, respuestas, eventos, `extension_ui_*`. (parcial;
   `bash` y `export_html` hechos, `extension_ui_*` pendiente)
 - Comandos RPC `bash` y `export_html`. (hechos)
+- Cola idle de `steer`/`follow_up`, evento `queue_update` y `clear_queue`.
+  (hecha)
 - Backpressure real en stdin/stdout. (pendiente; se usa `fwrite` + `fflush`
   bloqueante y se detecta EPIPE)
 - Cierre ordenado por SIGINT/SIGTERM/SIGHUP y respuesta de `prompt` en
@@ -736,8 +741,8 @@ API C embebida:
 Divergencias de M5:
 
 - El bucle es síncrono. No procesa `steer`, `follow_up` ni `abort` mientras un
-  prompt está en curso; `steer`/`follow_up` en idle devuelven error y `abort`
-  es un no-op.
+  prompt está en curso. En idle, `steer`/`follow_up` se encolan y se entregan en
+  el siguiente `prompt`; `abort` sigue siendo un no-op.
 - La respuesta de `prompt` se envía en preflight, antes de `agent_start`, y
   `agent_settled` después del run (también si falla o se aborta). Un fallo
   posterior a la respuesta no genera una segunda respuesta de error.
@@ -768,7 +773,12 @@ Divergencias de M5:
   recursos.
 - `set_auto_retry` sólo guarda el flag; el loop no configura retries.
 - `get_state` reporta `isStreaming:false`, `isCompacting:false` y
-  `pendingMessageCount:0` por el diseño síncrono.
+  `pendingMessageCount` como la suma de las colas idle. Durante un prompt no se
+  pueden ejecutar comandos, así que el estado en vuelo no es observable.
+- Las entradas idle se transfieren al agente antes de emitir la respuesta de
+  `prompt`; si el run falla después, se consideran consumidas. `new_session`,
+  `switch_session`, `fork` y `clone` vacían las colas sin emitir
+  `queue_update`.
 - La API C ejecuta un prompt a la vez y sólo devuelve el texto final del
   assistant; no expone steering/follow-up, acceso tipado a mensajes ni
   providers personalizados. Los eventos se entregan como JSON con los nombres
@@ -784,8 +794,8 @@ Divergencias de M5:
 
 Pendientes ordenados para retomar:
 
-1. Concurrencia real de steering/abort y backpressure RPC; el cierre por señales
-   ya está implementado.
+1. Concurrencia real de steering/abort durante un prompt y backpressure RPC; la
+   cola idle y el cierre por señales ya están implementados.
 2. Paridad opcional de `bash`: registrar `bashExecution`, emitir
    `bash_execution_update`, abort real y buffer rodante.
 3. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
