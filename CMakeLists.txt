@@ -24,6 +24,11 @@ endif()
 
 add_library(tau_warnings INTERFACE)
 target_compile_definitions(tau_warnings INTERFACE _POSIX_C_SOURCE=200809L)
+if(APPLE)
+	# macOS hides mkdtemp() and other Darwin extensions behind this macro even
+	# when _POSIX_C_SOURCE requests POSIX.1-2008.
+	target_compile_definitions(tau_warnings INTERFACE _DARWIN_C_SOURCE)
+endif()
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 	target_compile_options(tau_warnings INTERFACE
 		-Wall
