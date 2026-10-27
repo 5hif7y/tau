@@ -48,18 +48,18 @@ use pi's preflight timing and `SIGINT`/`SIGTERM`/`SIGHUP` shut the loop down
 cleanly. The embedded C API is available in `include/tau/`. An optional external
 Python RPC client exercises the protocol end-to-end. See
 [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
-[RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md), and
-[RESUMEN-31.md](RESUMEN-31.md). RPC concurrency/backpressure and macOS
-verification remain pending.
+[RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
+[RESUMEN-31.md](RESUMEN-31.md), and [RESUMEN-32.md](RESUMEN-32.md). macOS
+compiles and passes the full suite in CI; RPC concurrency/backpressure and
+optional parity remain pending.
 
 Remaining M5 work, in proposed order:
 
 1. RPC concurrency and an explicit stdin/stdout backpressure policy
    (`steer`/`follow_up`/`abort` during a prompt); signal shutdown is done.
-2. macOS compilation and test-suite verification.
-3. Optional parity: record `bashExecution` in sessions, stream
+2. Optional parity: record `bashExecution` in sessions, stream
    `bash_execution_update`, and implement real `abort_bash`.
-4. Optional parity: full HTML export template, themes, Markdown, and tool
+3. Optional parity: full HTML export template, themes, Markdown, and tool
    renderers.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
@@ -292,8 +292,10 @@ have the same cwd as the client.
 
 62 CTest tests pass in Debug GCC, Release GCC, Debug Clang, and GCC/Clang
 ASan/UBSan+LSan. When Python 3 is available, CMake adds `cli_rpc_python` as a
-63rd test. `test_agent` runs 389 checks, `test_coding_tools` runs
-248 checks, `test_session` runs 488 checks, `test_model` runs 62 checks,
+63rd test. macOS clang also builds and passes all 63 tests in CI, including
+`cli_rpc` and `cli_rpc_python`. `test_agent` runs 389 checks,
+`test_coding_tools` runs 248 checks, `test_session` runs 488 checks,
+`test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,

@@ -1,6 +1,6 @@
 # PLAN-1 - Plan de acción inmediato
 
-Fecha: 2026-10-26
+Fecha: 2026-10-27
 Estado: M2, M3 y M4 completados. M5 (RPC y API C) en progreso: `--mode rpc`
 implementa el bucle JSONL, prompt/eventos, inspección de sesión, stats,
 compactación manual/automática, model switching (`set_model`/`cycle_model`),
@@ -8,10 +8,10 @@ creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels, mod
 de cola, descubrimiento de comandos, `bash` y `export_html`. La API C estable
 está disponible en `include/tau/` con `tau_client`, instalación/export y un test
 de consumidor. La respuesta de `prompt` se emite en preflight, el cierre por
-señales está implementado y hay un cliente RPC externo en Python; quedan
-concurrencia real/backpressure, macOS y paridad opcional de
-`bashExecution`/HTML. Ver `RESUMEN-27.md`, `RESUMEN-28.md`, `RESUMEN-29.md`,
-`RESUMEN-30.md` y `RESUMEN-31.md`. M4
+señales está implementado y hay un cliente RPC externo en Python. macOS compila
+y pasa la suite completa en CI; quedan concurrencia real/backpressure y paridad
+opcional de `bashExecution`/HTML. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
+`RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md` y `RESUMEN-32.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -61,6 +61,7 @@ Documentos relacionados:
   consumidor de prueba.
 - `RESUMEN-30.md`: RPC prompt preflight, `agent_settled` y cierre por señales.
 - `RESUMEN-31.md`: cliente RPC externo en Python y test opcional.
+- `RESUMEN-32.md`: verificación macOS, `_DARWIN_C_SOURCE` y paths RPC canónicos.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -176,11 +177,13 @@ proveedores.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`.
 - 62 tests CTest base (43 unitarios + 19 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan; con Python 3 se agrega `cli_rpc_python` como
-  test 63. `test_embedded` compila solo con headers públicos y cubre 32 checks.
+  test 63. macOS clang también compila y pasa los 63 tests en CI.
+  `test_embedded` compila solo con headers públicos y cubre 32 checks.
   `test_signal` cubre instalación/restauración de handlers y `cli_rpc` verifica
   el orden del prompt en preflight y el cierre por SIGTERM. `rpc_client.py` es
   un cliente externo que habla el protocolo JSONL de punta a punta.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
+  En Apple se define `_DARWIN_C_SOURCE` para exponer `mkdtemp()`.
 
 ### Divergencia aceptada de M3
 
@@ -279,13 +282,12 @@ Orden propuesto para retomar:
 1. Concurrencia y backpressure RPC: procesar `steer`, `follow_up`, `abort` y
    `abort_bash` durante un prompt; backpressure explícito de stdin/stdout. El
    cierre ordenado por señales ya está implementado.
-2. Verificación de compilación y suite en macOS con Clang.
-3. Paridad opcional de `bash`: registrar `bashExecution` en la sesión y el
+2. Paridad opcional de `bash`: registrar `bashExecution` en la sesión y el
    contexto, emitir `bash_execution_update`, implementar abort real y usar un
    buffer rodante durante la ejecución.
-4. Paridad opcional de HTML: template/JS, temas, Markdown, metadatos de
+3. Paridad opcional de HTML: template/JS, temas, Markdown, metadatos de
    system prompt/tools y renderers personalizados.
-5. TUI (M6), diferida hasta cerrar M5 y validar paridad non-interactive.
+4. TUI (M6), diferida hasta cerrar M5 y validar paridad non-interactive.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
 
@@ -523,9 +525,10 @@ Estado: en progreso. El bucle JSONL y la superficie inicial de comandos están
 implementados, incluidos `bash`, `export_html`, la respuesta de `prompt` en
 preflight, el cierre por señales y un cliente RPC externo en Python. La API C
 estable está disponible en `include/tau/` y se instala/exporta con
-`find_package(tau)`. Faltan la concurrencia real y el backpressure explícito.
-Ver `RESUMEN-27.md`, `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md` y
-`RESUMEN-31.md` para el estado y los pendientes ordenados.
+`find_package(tau)`. macOS compila y pasa los 63 tests en CI. Faltan la
+concurrencia real y el backpressure explícito. Ver `RESUMEN-27.md`,
+`RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md` y
+`RESUMEN-32.md` para el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
@@ -540,7 +543,7 @@ Ver `RESUMEN-27.md`, `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md` y
 3. **libcurl** es la única dependencia dinámica obligatoria.
 4. **yyjson** se usa para lectura/escritura hasta M4.
 5. **`tau_json` requiere `tau_json_init`** (o `= {0}`) antes del primer uso.
-6. **Linux primero**, macOS se mantiene compilando. Windows en M9.
+6. **Linux primero**, macOS compila y pasa la suite en CI. Windows en M9.
 7. **Sin TUI** en el alcance inicial.
 8. **Sin red externa en tests**.
 9. **Handles HTTP caller-owned**: liberar antes de `tau_http_free`.
@@ -623,7 +626,7 @@ Ver `RESUMEN-27.md`, `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md` y
 48. [ ] Añadir concurrencia real y backpressure RPC.
 49. [x] Añadir un cliente RPC externo (`test/rpc_client.py`) y registrarlo como
     test opcional `cli_rpc_python` (ver `RESUMEN-31.md`).
-50. [ ] Verificar macOS.
+50. [x] Verificar macOS: compilación y 63 tests en CI (ver `RESUMEN-32.md`).
 51. [ ] Paridad opcional de `bashExecution`/`bash_execution_update`/abort.
 52. [ ] Paridad opcional de HTML (template, temas, Markdown, renderers).
 53. [ ] Retomar M6 (TUI) después de cerrar M5.

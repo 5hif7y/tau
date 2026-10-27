@@ -1,6 +1,6 @@
 # Plan de port: pi (TypeScript) a tau (C99)
 
-Fecha: 2026-10-25
+Fecha: 2026-10-27
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2, M3 y M4 completados (2026-10-25); M5 (RPC y API C) en progreso con
 el bucle RPC JSONL, prompt/eventos, inspección de sesión, stats, compactación,
@@ -9,8 +9,8 @@ levels, modos de cola, descubrimiento de comandos, `bash` y `export_html`. La
 superficie inicial de comandos RPC está cubierta, la API C estable está
 disponible en `include/tau/` con instalación/export, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado y hay un cliente RPC
-externo en Python; la concurrencia/backpressure y la verificación macOS siguen
-pendientes. M4
+externo en Python. macOS compila y pasa la suite completa en CI; la
+concurrencia/backpressure sigue pendiente. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
@@ -690,14 +690,15 @@ escribe respuestas/eventos por stdout. Comandos soportados:
 resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
 
-Estado actual (2026-10-26): los 62 tests CTest base pasan en Debug GCC, Release
+Estado actual (2026-10-27): los 62 tests CTest base pasan en Debug GCC, Release
 GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agrega
-`cli_rpc_python` como test 63. La superficie inicial de comandos RPC está
-cubierta, la respuesta de `prompt` se emite en preflight, el cierre por señales
-está implementado y la API C está instalada/exportada. Ver `RESUMEN-27.md`
-(bash), `RESUMEN-28.md` (export HTML), `RESUMEN-29.md` (API C embebida),
-`RESUMEN-30.md` (prompt preflight y señales) y `RESUMEN-31.md` (cliente RPC
-externo en Python).
+`cli_rpc_python` como test 63. macOS clang compila y pasa los 63 tests en CI.
+La superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` se
+emite en preflight, el cierre por señales está implementado y la API C está
+instalada/exportada. Ver `RESUMEN-27.md` (bash), `RESUMEN-28.md` (export HTML),
+`RESUMEN-29.md` (API C embebida), `RESUMEN-30.md` (prompt preflight y señales),
+`RESUMEN-31.md` (cliente RPC externo en Python) y `RESUMEN-32.md` (macOS y paths
+RPC canónicos).
 
 Entregables:
 
@@ -713,7 +714,8 @@ Entregables:
   opcional `cli_rpc_python` cuando hay Python 3)
 - Python 3 es una dependencia opcional sólo de test; no se enlaza con `tau` ni
   se instala con la biblioteca.
-- Verificación de compilación y suite en macOS. (pendiente)
+- Verificación de compilación y suite en macOS. (hecha en CI: macOS clang,
+  63 tests; ver `RESUMEN-32.md`)
 
 API C embebida:
 
@@ -784,17 +786,17 @@ Pendientes ordenados para retomar:
 
 1. Concurrencia real de steering/abort y backpressure RPC; el cierre por señales
    ya está implementado.
-2. Verificación en macOS.
-3. Paridad opcional de `bash`: registrar `bashExecution`, emitir
+2. Paridad opcional de `bash`: registrar `bashExecution`, emitir
    `bash_execution_update`, abort real y buffer rodante.
-4. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
-5. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
+3. Paridad opcional de HTML: template/JS, temas, Markdown y renderers.
+4. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
    personalizados y carga opcional de recursos de proyecto.
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
-equivalente; cierre ordenado por EOF y señales (hecho). El cliente Python propio
-funciona como prueba de interoperabilidad, pero el cliente TypeScript de `pi` y
-la suite equivalente siguen pendientes.
+equivalente; cierre ordenado por EOF y señales (hecho); compilación y suite
+verdes en Linux y macOS (hecho). El cliente Python propio funciona como prueba
+de interoperabilidad, pero el cliente TypeScript de `pi` y la suite equivalente
+siguen pendientes.
 
 ### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
 
