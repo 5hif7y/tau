@@ -196,5 +196,8 @@ M5 se considera cerrado cuando:
 - La matriz de cinco builds y macOS pasan (66/66 con Python 3).
 - Las fases 2 (bash) y 3 (HTML) están cerradas y documentadas en
   `RESUMEN-36.md` y `RESUMEN-37.md`.
-- Quedan como follow-ups opcionales la ampliación de la API C y el ajuste de
-  `get_state.messageCount`; ninguno bloquea el cierre de M5 non-interactive.
+- `get_state.messageCount` comparte la proyección de `get_messages`
+  (`RESUMEN-38.md`).
+- Queda como follow-up opcional la ampliación de la API C y la proyección de
+  `branch_summary`/`custom_message`; no bloquea el cierre de M5
+  non-interactive.

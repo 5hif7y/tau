@@ -226,6 +226,18 @@ def main():
             if bash_entries[1].get("excludeFromContext") is not True:
                 fail(f"excluded bashExecution has wrong exclusion: {bash_entries[1]!r}")
 
+            send({"id": "state", "type": "get_state"})
+            state_response = read_until(
+                lambda obj: obj.get("id") == "state"
+                and obj.get("type") == "response"
+            )[-1]
+            message_count = state_response.get("data", {}).get("messageCount")
+            if message_count != len(entries):
+                fail(
+                    f"get_state.messageCount {message_count!r} does not match "
+                    f"get_messages length {len(entries)}"
+                )
+
             if proc.stdin is not None:
                 proc.stdin.close()
             try:

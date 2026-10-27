@@ -17,7 +17,7 @@ macOS compila y pasa la suite completa en CI; la paridad opcional de HTML está
 cerrada. El backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`,
 `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`,
 `RESUMEN-32.md`, `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`,
-`RESUMEN-36.md` y `RESUMEN-37.md`. M4
+`RESUMEN-36.md`, `RESUMEN-37.md` y `RESUMEN-38.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -77,6 +77,7 @@ Documentos relacionados:
   proyección de contexto.
 - `RESUMEN-37.md`: paridad HTML autocontenida, temas, Markdown, metadatos y
   renderers de tools.
+- `RESUMEN-38.md`: consistencia de `get_state.messageCount` con `get_messages`.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -282,9 +283,9 @@ proveedores.
   usuario. `abort_bash` mata el grupo de procesos y conserva la salida parcial.
   No se emite un evento `bash_execution_end` separado porque `pi` tampoco lo
   hace: la respuesta `bash` contiene el resultado final.
-- `get_state.messageCount` cuenta los mensajes proyectados, no las entradas
-  crudas, así que una entrada `bashExecution` excluida no incrementa el conteo.
-  `pi` usa `session.messages.length`; es una divergencia menor pendiente.
+- `get_state.messageCount` usa la misma proyección cruda que `get_messages`:
+  incluye `bashExecution` (aunque esté excluido del contexto) y el resumen de
+  compactación. Ver `RESUMEN-38.md`.
 - `export_html` genera un transcript autocontenido de la rama activa con
   template/JS propio, tema claro/oscuro, Markdown, metadatos de sesión/modelos/
   tools, renderers de las siete tools, `bashExecution`, compaction y branch
@@ -325,8 +326,7 @@ proveedores.
 Orden propuesto para retomar:
 
 1. Ampliar la API C con steering/follow-up y acceso tipado a mensajes.
-2. Alinear `get_state.messageCount` con `session.messages.length` de `pi`
-   (incluye mensajes custom como `bashExecution` y branch summaries).
+2. Añadir `branch_summary`/`custom_message` a la proyección de contexto.
 3. TUI (M6), diferida hasta validar la paridad non-interactive.
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
@@ -571,8 +571,8 @@ procesamiento de controles durante un prompt. La API C estable está disponible
 en `include/tau/` y se instala/exporta con `find_package(tau)`. macOS compila y
 pasa los 66 tests en CI. El backpressure de stdout usa I/O bloqueante; stdin se
 drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
-`RESUMEN-36.md` y `RESUMEN-37.md`). Ver `RESUMEN-27.md` a `RESUMEN-37.md` para
-el estado y los pendientes ordenados.
+`RESUMEN-36.md`, `RESUMEN-37.md` y `RESUMEN-38.md`). Ver `RESUMEN-27.md` a
+`RESUMEN-38.md` para el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)

@@ -55,7 +55,7 @@ renderers específicos para las tools, incluidas las entradas `bashExecution`.
 ## Verificación
 
 - `test_export_html` pasa 116 checks.
-- `test_session` mantiene 520 checks y `test_bash_exec` 53 checks.
+- `test_session` mantiene 526 checks y `test_bash_exec` 53 checks.
 - Cinco matrices locales en 66/66: Debug GCC, Release GCC, Debug Clang,
   GCC ASan/UBSan+LSan y Clang ASan/UBSan+LSan.
 - Todas las pruebas usan sólo `127.0.0.1`; no hay red externa.
@@ -65,13 +65,12 @@ renderers específicos para las tools, incluidas las entradas `bashExecution`.
 
 - No se reproduce el template interactivo de `pi` ni los renderers de tools
   personalizados/extensiones; esas tools usan el fallback de argumentos JSON.
-- `get_state.messageCount` sigue contando mensajes proyectados en vez de
-  `session.messages.length` de `pi`; es un follow-up opcional.
 - La exportación no incluye el system prompt completo en los metadatos; sí
   incluye modelos, tools y conteos de sesión.
+- `get_state.messageCount` se alineó con `get_messages` en `RESUMEN-38.md`.
 
 ## Próximos pasos
 
 1. Ampliar la API C con steering/follow-up y acceso tipado a mensajes.
-2. Alinear `get_state.messageCount` con `pi`.
+2. Añadir `branch_summary`/`custom_message` a la proyección de contexto.
 3. Retomar M6 (TUI) después de validar los follow-ups opcionales.

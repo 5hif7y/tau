@@ -1640,8 +1640,7 @@ static int rpc_get_state(rpc_state *state, const char *id, tau_err *err) {
 	yyjson_mut_val *root;
 	yyjson_mut_val *data;
 	yyjson_mut_val *model;
-	tau_ai_message *messages = NULL;
-	size_t message_len = 0;
+	size_t message_count = 0;
 	const char *session_path;
 	int rc;
 
@@ -1702,13 +1701,11 @@ static int rpc_get_state(rpc_state *state, const char *id, tau_err *err) {
 					  state->runtime->settings->compaction_enabled, err);
 	}
 	if (rc == TAU_OK) {
-		rc = tau_session_active_messages(state->runtime->session, &messages, &message_len,
-										 err);
+		rc = tau_session_active_message_count(state->runtime->session, &message_count, err);
 	}
 	if (rc == TAU_OK) {
-		rc = add_uint(doc, data, "messageCount", (uint64_t)message_len, err);
+		rc = add_uint(doc, data, "messageCount", (uint64_t)message_count, err);
 	}
-	tau_session_active_messages_free(messages, message_len);
 	if (rc == TAU_OK) {
 		rc = add_uint(doc, data, "pendingMessageCount",
 					  (uint64_t)(state->steering.len + state->follow_up.len), err);

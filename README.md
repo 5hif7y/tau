@@ -59,16 +59,16 @@ external Python RPC client, a delayed-SSE concurrency test, and dedicated
 [RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
 [RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
 [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md),
-[RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md), and
-[RESUMEN-37.md](RESUMEN-37.md). macOS compiles and passes the full suite in CI.
+[RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md),
+[RESUMEN-37.md](RESUMEN-37.md), and [RESUMEN-38.md](RESUMEN-38.md). macOS
+compiles and passes the full suite in CI.
 stdout uses blocking pipe backpressure, while stdin is drained by a reader
 thread into an in-memory queue.
 
 Optional follow-ups, in proposed order:
 
 1. Broaden the embedded C API with steering/follow-up and typed message access.
-2. Make `get_state.messageCount` count raw session messages, matching pi.
-3. Resume M6 (TUI).
+2. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -317,7 +317,7 @@ GCC/Clang ASan/UBSan+LSan. When Python 3 is available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`, and
 `cli_rpc_bash_context`, for 66 tests. macOS clang also builds and passes all 66
 tests in CI. `test_agent` runs 401 checks, `test_coding_tools` runs 248 checks,
-`test_session` runs 520 checks, `test_model` runs 62 checks,
+`test_session` runs 526 checks, `test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,

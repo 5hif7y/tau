@@ -712,7 +712,8 @@ summary. Ver `RESUMEN-27.md` (bash), `RESUMEN-28.md` (export HTML inicial),
 `RESUMEN-31.md` (cliente RPC externo en Python), `RESUMEN-32.md` (macOS y paths
 RPC canónicos), `RESUMEN-33.md` (cola idle de steering/follow-up),
 `RESUMEN-34.md` (backpressure), `RESUMEN-35.md` (concurrencia de control),
-`RESUMEN-36.md` (paridad de bash) y `RESUMEN-37.md` (paridad HTML). En idle,
+`RESUMEN-36.md` (paridad de bash), `RESUMEN-37.md` (paridad HTML) y
+`RESUMEN-38.md` (consistencia de `messageCount`). En idle,
 `steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y
 se entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas
 listas. Durante un prompt, `steer`, `follow_up`, `abort`, `clear_queue` y
@@ -791,9 +792,9 @@ Divergencias de M5:
   procesos y conserva la salida parcial. No hay un evento
   `bash_execution_end` separado porque `pi` tampoco lo emite: la respuesta
   `bash` contiene el resultado final.
-- `get_state.messageCount` cuenta los mensajes proyectados, no las entradas
-  crudas, así que una entrada `bashExecution` excluida no incrementa el conteo.
-  `pi` usa `session.messages.length`; es una divergencia menor pendiente.
+- `get_state.messageCount` usa la misma proyección cruda que `get_messages`:
+  incluye `bashExecution` (aunque esté excluido del contexto) y el resumen de
+  compactación. Ver `RESUMEN-38.md`.
 - `export_html` genera un transcript autocontenido de la rama activa con
   template/JS propio, tema claro/oscuro, Markdown, metadatos de sesión/modelos/
   tools, renderers de las siete tools, `bashExecution`, compaction y branch
@@ -840,8 +841,7 @@ Follow-ups opcionales ordenados:
 
 1. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
    personalizados y carga opcional de recursos de proyecto.
-2. Alinear `get_state.messageCount` con `session.messages.length` de `pi`
-   (mensajes custom como `bashExecution` y branch summaries).
+2. Añadir `branch_summary`/`custom_message` a la proyección de contexto.
 3. Retomar M6 (TUI).
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
@@ -849,8 +849,8 @@ equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
 durante un prompt (hecho); paridad de `bash` (hecho); paridad HTML (hecho);
 compilación y suite verdes en Linux y macOS (hecho). El cliente Python propio
 funciona como prueba de interoperabilidad, pero el cliente TypeScript de `pi` y
-la suite equivalente siguen pendientes. Quedan la ampliación de la API C y el
-ajuste opcional de `messageCount`.
+la suite equivalente siguen pendientes. Queda la ampliación de la API C y la
+proyección de `branch_summary`/`custom_message`.
 
 ### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
 

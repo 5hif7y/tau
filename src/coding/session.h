@@ -117,6 +117,14 @@ void tau_session_active_messages_free(tau_ai_message *messages, size_t len);
 int tau_session_active_messages_json(const tau_session *session, tau_str *out, tau_err *err);
 
 /*
+ * Number of messages in the same projection as
+ * tau_session_active_messages_json(): the compaction summary plus raw message
+ * entries after firstKeptEntryId, including bashExecution messages. This is
+ * what RPC get_state reports as messageCount.
+ */
+int tau_session_active_message_count(const tau_session *session, size_t *out, tau_err *err);
+
+/*
  * Serialize the session header as a single JSON object (without a newline).
  * The result is the first JSONL line emitted by --mode json.
  */

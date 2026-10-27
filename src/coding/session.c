@@ -2724,6 +2724,62 @@ int tau_session_active_messages_json(const tau_session *session, tau_str *out, t
 	return rc;
 }
 
+int tau_session_active_message_count(const tau_session *session, size_t *out, tau_err *err) {
+	size_t *path = NULL;
+	size_t depth = 0;
+	size_t latest_compaction = SIZE_MAX;
+	size_t start = 0;
+	size_t count = 0;
+	size_t i;
+	int rc;
+
+	if (session == NULL || out == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "session", "null session or output");
+		return TAU_ERR_INVALID;
+	}
+	*out = 0;
+	rc = collect_branch_indices(session, NULL, &path, &depth, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	for (i = 0; i < depth; i++) {
+		if (session->entries[path[i]].type != NULL &&
+			strcmp(session->entries[path[i]].type, "compaction") == 0) {
+			latest_compaction = i;
+		}
+	}
+	if (latest_compaction != SIZE_MAX) {
+		const char *first_kept =
+			session->entries[path[latest_compaction]].first_kept_entry_id;
+
+		count = 1;
+		start = latest_compaction + 1;
+		if (first_kept != NULL) {
+			for (i = 0; i < latest_compaction; i++) {
+				const char *id = session->entries[path[i]].id;
+
+				if (id != NULL && strcmp(id, first_kept) == 0) {
+					start = i;
+					break;
+				}
+			}
+		}
+	}
+	for (i = start; i < depth; i++) {
+		const session_entry *entry = &session->entries[path[i]];
+
+		if (latest_compaction != SIZE_MAX && i == latest_compaction) {
+			continue;
+		}
+		if (entry->type != NULL && strcmp(entry->type, "message") == 0) {
+			count++;
+		}
+	}
+	free(path);
+	*out = count;
+	return TAU_OK;
+}
+
 int tau_session_entry_at(const tau_session *session, size_t index,
 						 tau_session_entry_view *out) {
 	if (session == NULL || out == NULL || index >= session->len) {

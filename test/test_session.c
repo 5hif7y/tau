@@ -849,6 +849,7 @@ static void test_compaction_entry(void) {
 	tau_ai_message message;
 	tau_ai_message *active = NULL;
 	size_t active_len = 0;
+	size_t active_count = 0;
 	tau_err err;
 	char *user1 = NULL;
 	char *assistant1 = NULL;
@@ -893,6 +894,8 @@ static void test_compaction_entry(void) {
 	TAU_CHECK_STR_EQ(active[2].content[0].text, "second answer");
 	tau_session_active_messages_free(active, active_len);
 	active = NULL;
+	TAU_CHECK_INT_EQ(tau_session_active_message_count(session, &active_count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(active_count, 3);
 
 	init_text_message(&message, TAU_AI_ROLE_USER, 5, "third question");
 	TAU_CHECK_INT_EQ(tau_session_append_message(session, &message, &user3, &err), TAU_OK);
@@ -909,6 +912,8 @@ static void test_compaction_entry(void) {
 	TAU_CHECK_STR_EQ(active[4].content[0].text, "third answer");
 	tau_session_active_messages_free(active, active_len);
 	active = NULL;
+	TAU_CHECK_INT_EQ(tau_session_active_message_count(session, &active_count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(active_count, 5);
 
 	TAU_CHECK_INT_EQ(tau_session_open(path.data, &loaded, &err), TAU_OK);
 	TAU_CHECK_INT_EQ(tau_session_entry_count(loaded), 7);
@@ -920,6 +925,8 @@ static void test_compaction_entry(void) {
 	TAU_CHECK_INT_EQ(active_len, 5);
 	TAU_CHECK(strstr(active[0].content[0].text, "checkpoint") != NULL);
 	tau_session_active_messages_free(active, active_len);
+	TAU_CHECK_INT_EQ(tau_session_active_message_count(loaded, &active_count, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(active_count, 5);
 
 	tau_session_free(loaded);
 	tau_session_free(session);
