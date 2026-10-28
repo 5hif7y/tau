@@ -11,8 +11,9 @@ discovery, `bash` execution, and HTML session export. During a prompt, the RPC
 loop accepts `steer`, `follow_up`, `abort`, `clear_queue`, and `prompt` with
 `streamingBehavior`; `abort_bash` cancels a running RPC `bash`. Other commands
 are deferred until the run settles. The
-stable embedded C API is available in `include/tau/` as an opaque `tau_client` with install/export
-support. All seven built-in coding tools (`read`, `write`, `edit`, `ls`,
+stable embedded C API is available in `include/tau/` as an opaque `tau_client`
+with install/export support, steering/follow-up queues, and a typed message
+view. All seven built-in coding tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep`, and `bash`) are implemented, along with the JSONL v3 session core
 (branch/fork/clone, storage discovery, session CLI flags, and v1/v2 migration),
 automatic and manual context compaction, session usage/cost totals, project
@@ -61,15 +62,14 @@ external Python RPC client, a delayed-SSE concurrency test, and dedicated
 [RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
 [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md),
 [RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md),
-[RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md), and
-[RESUMEN-39.md](RESUMEN-39.md). macOS compiles and passes the full suite in CI.
-stdout uses blocking pipe backpressure, while stdin is drained by a reader
-thread into an in-memory queue.
+[RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
+[RESUMEN-39.md](RESUMEN-39.md), and [RESUMEN-40.md](RESUMEN-40.md). macOS
+compiles and passes the full suite in CI. stdout uses blocking pipe backpressure,
+while stdin is drained by a reader thread into an in-memory queue.
 
-Optional follow-ups, in proposed order:
+Optional follow-up:
 
-1. Broaden the embedded C API with steering/follow-up and typed message access.
-2. Resume M6 (TUI).
+1. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -94,8 +94,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
   [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md),
   [RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md),
-  [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md), and
-  [RESUMEN-39.md](RESUMEN-39.md)
+  [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
+  [RESUMEN-39.md](RESUMEN-39.md), and [RESUMEN-40.md](RESUMEN-40.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -263,9 +263,13 @@ int main(void) {
 A consumer build uses `find_package(tau CONFIG REQUIRED)` and links
 `tau::tau_core`. Use `faux/faux` plus `faux_text` for offline tests. The API
 runs one prompt at a time, returns the final assistant text, and streams
-pi-compatible events as JSON. Steering/follow-up, typed message access, and
-custom providers are not part of this first slice. An existing session must
-have the same cwd as the client.
+pi-compatible events as JSON. From an event callback, `tau_client_steer()` and
+`tau_client_follow_up()` queue user messages for the running prompt;
+`tau_client_clear_queues()` drops pending messages. `tau_client_message_count()`
+and `tau_client_message_at()` expose a read-only typed view with role,
+timestamp, content count, and concatenated text/tool-result text. Custom
+providers are not part of this first slice. An existing session must have the
+same cwd as the client.
 
 ## Layout
 
@@ -300,7 +304,8 @@ have the same cwd as the client.
 - `src/platform/posix/` — time, filesystem (including private-mode writes),
   paths, process queries/execution, random bytes, and RPC signal guards.
 - `include/tau/` — stable public API: opaque `tau_client`, `tau_status`,
-  caller-owned `tau_error`, config, event callback, and version macros.
+  caller-owned `tau_error`, config, event callback, typed message view,
+  steering/follow-up, and version macros.
 - `src/api/` — embedded client facade over the agent, session, tools, auth, and
   providers; persists `message_end` messages and serializes events.
 - `src/cli/` — CLI entry point, `tau models list`, `tau --print`,
@@ -326,7 +331,7 @@ tests in CI. `test_agent` runs 401 checks, `test_coding_tools` runs 248 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,
 `test_trust` runs 134 checks, `test_usage` runs 154 checks,
 `test_bash_exec` runs 53 checks, `test_export_html` runs 132 checks,
-`test_signal` runs 11 checks, and `test_embedded` runs 32 checks against the
+`test_signal` runs 11 checks, and `test_embedded` runs 99 checks against the
 public headers only. A staged install was consumed by an external
 `find_package(tau)` project and ran a faux prompt successfully. The `cli_rpc`
 shell test covers the RPC command loop, events, prompt preflight ordering,

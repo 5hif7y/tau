@@ -17,7 +17,8 @@ macOS compila y pasa la suite completa en CI; la paridad opcional de HTML está
 cerrada. El backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`,
 `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`,
 `RESUMEN-32.md`, `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`,
-`RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md` y `RESUMEN-39.md`. M4
+`RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md` y
+`RESUMEN-40.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -80,6 +81,8 @@ Documentos relacionados:
 - `RESUMEN-38.md`: consistencia de `get_state.messageCount` con `get_messages`.
 - `RESUMEN-39.md`: proyección de `custom_message`/`branch_summary` en contexto,
   `get_messages`, `messageCount` y HTML.
+- `RESUMEN-40.md`: steering/follow-up y vista tipada de mensajes en la API C
+  embebida.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -171,8 +174,9 @@ proveedores.
   streaming y tool execution.
 - `include/tau/` y `src/api/client.[ch]`: API C estable con `tau_client` opaco,
   `tau_status`/`tau_error`, configuración de modelo/auth/cwd/system prompt/
-  sesión/tools, callback de eventos JSON, prompt síncrono, abort, último texto
-  y acceso a la sesión. Crea el agente, las siete tools y el provider (faux o
+  sesión/tools, callback de eventos JSON, prompt síncrono, abort, último texto,
+  steering/follow-up, vista tipada de mensajes y acceso a la sesión. Crea el
+  agente, las siete tools y el provider (faux o
   wire) internamente; persiste cada `message_end` en la sesión.
 - `src/cli/rpc.[ch]`: bucle RPC JSONL con hilo lector de stdin, cola
   mutex/cond y cola de comandos diferidos; comandos de prompt, abort, estado,
@@ -208,7 +212,8 @@ proveedores.
   Debug Clang y ASan/UBSan+LSan; con Python 3 se agregan `cli_rpc_python`,
   `cli_rpc_concurrency`, `cli_rpc_bash_abort` y `cli_rpc_bash_context`, para 66
   tests. macOS clang también compila y pasa los 66 tests en CI. `test_embedded`
-  compila solo con headers públicos y cubre 32 checks. `test_signal` cubre
+  compila solo con headers públicos y cubre 99 checks, incluidos steering,
+  follow-up, `clear_queues` y la vista tipada de mensajes. `test_signal` cubre
   instalación/restauración de handlers y `cli_rpc` verifica el orden del prompt
   en preflight, el cierre por SIGTERM, las colas idle de
   `steer`/`follow_up` con `queue_update`/`clear_queue`, el streaming de `bash`
@@ -319,21 +324,22 @@ proveedores.
   difieren durante un prompt, el estado en vuelo normalmente se observa sólo
   desde fuera del run.
 - La API C embebida (`include/tau/`) expone un `tau_client` opaco con prompt
-  síncrono, eventos JSON y sesión opcional. No expone steering/follow-up,
-  acceso tipado a mensajes, streaming incremental propio ni providers
-  personalizados; solo se permite un prompt a la vez. Una sesión existente debe
-  tener el mismo cwd que el cliente.
+  síncrono, eventos JSON, sesión opcional, `tau_client_steer`,
+  `tau_client_follow_up`, `tau_client_clear_queues` y una vista tipada de
+  mensajes (`tau_client_message_at`). No expone streaming incremental propio ni
+  providers personalizados; solo se permite un prompt a la vez. Una sesión
+  existente debe tener el mismo cwd que el cliente.
 - `rpc.h` sigue siendo una interfaz interna de la CLI, no un ABI público.
 
 ### Pendientes (M5+)
 
 Orden propuesto para retomar:
 
-1. Ampliar la API C con steering/follow-up y acceso tipado a mensajes.
-2. TUI (M6), diferida hasta validar la paridad non-interactive.
+1. TUI (M6), diferida hasta validar la paridad non-interactive.
 
-`branch_summary`/`custom_message` ya están integrados en la proyección de
-contexto, `get_messages`, `messageCount` y `export_html` (ver
+La API C ya incluye steering/follow-up y acceso tipado a mensajes (ver
+`RESUMEN-40.md`). `branch_summary`/`custom_message` también están integrados en
+la proyección de contexto, `get_messages`, `messageCount` y `export_html` (ver
 `RESUMEN-39.md`).
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
@@ -575,11 +581,12 @@ implementados, incluidos `bash` con `bashExecution`/streaming/abort real,
 `prompt` en preflight, el cierre por señales, un cliente RPC externo en Python,
 la cola idle de `steer`/`follow_up` con `queue_update`/`clear_queue` y el
 procesamiento de controles durante un prompt. La API C estable está disponible
-en `include/tau/` y se instala/exporta con `find_package(tau)`. macOS compila y
-pasa los 66 tests en CI. El backpressure de stdout usa I/O bloqueante; stdin se
-drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
-`RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md` y `RESUMEN-39.md`). Ver
-`RESUMEN-27.md` a `RESUMEN-39.md` para el estado y los pendientes ordenados.
+en `include/tau/`, se instala/exporta con `find_package(tau)` y añade
+steering/follow-up y una vista tipada de mensajes. macOS compila y pasa los 66
+tests en CI. El backpressure de stdout usa I/O bloqueante; stdin se drena en un
+hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
+`RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md` y `RESUMEN-40.md`). Ver
+`RESUMEN-27.md` a `RESUMEN-40.md` para el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
@@ -594,7 +601,8 @@ drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
 - Paridad HTML. (hecha: template autocontenido, temas, Markdown, metadatos,
   renderers de tools, `bashExecution`, compaction, branch summary y custom
   messages; ver `RESUMEN-37.md` y `RESUMEN-39.md`)
-- API C estable en `include/tau/`. (hecha)
+- API C estable en `include/tau/` con steering/follow-up y vista tipada de
+  mensajes. (hecha; ver `RESUMEN-40.md`)
 - Cliente de prueba de `pi` apuntando a `tau`. (pendiente)
 
 ## 5. Decisiones y supuestos
@@ -703,4 +711,6 @@ drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
     `RESUMEN-37.md`.
 56. [x] Integrar `custom_message`/`branch_summary` en la proyección de
     contexto, `get_messages`, `messageCount` y HTML (ver `RESUMEN-39.md`).
-57. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
+57. [x] Ampliar la API C con steering/follow-up, `clear_queues` y vista tipada
+    de mensajes (ver `RESUMEN-40.md`).
+58. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.

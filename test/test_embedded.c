@@ -7,11 +7,22 @@
 #include <string.h>
 #include <unistd.h>
 
+enum {
+	QUEUE_NONE = 0,
+	QUEUE_STEER,
+	QUEUE_FOLLOW_UP
+};
+
 typedef struct {
 	int agent_start;
 	int agent_end;
 	int message_end;
 	bool bad_event;
+	tau_client *client;
+	int queue_mode;
+	bool queued;
+	bool queue_failed;
+	tau_error error;
 } event_state;
 
 static void on_event(const tau_client_event *event, void *ctx) {
@@ -32,7 +43,35 @@ static void on_event(const tau_client_event *event, void *ctx) {
 		if (strstr(event->json, "\"type\":\"message_end\"") == NULL) {
 			state->bad_event = true;
 		}
+		if (!state->queued && state->client != NULL &&
+			strstr(event->json, "\"role\":\"assistant\"") != NULL) {
+			tau_status status = TAU_STATUS_OK;
+
+			state->queued = true;
+			if (state->queue_mode == QUEUE_STEER) {
+				status = tau_client_steer(state->client, "steered text", &state->error);
+			} else if (state->queue_mode == QUEUE_FOLLOW_UP) {
+				status = tau_client_follow_up(state->client, "follow-up text",
+											  &state->error);
+			}
+			if (status != TAU_STATUS_OK) {
+				state->queue_failed = true;
+			}
+		}
 	}
+}
+
+static void check_message(tau_client *client, size_t index, tau_client_role role,
+						  const char *text) {
+	tau_client_message message;
+	tau_error error;
+
+	TAU_CHECK_INT_EQ(tau_client_message_at(client, index, &message, &error),
+					 TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(message.role, role);
+	TAU_CHECK_STR_EQ(message.text, text);
+	TAU_CHECK_INT_EQ(message.text_len, strlen(text));
+	TAU_CHECK(message.content_count >= 1);
 }
 
 static void test_in_memory(const char *dir) {
@@ -54,20 +93,77 @@ static void test_in_memory(const char *dir) {
 		fprintf(stderr, "test_embedded: new failed: %s\n", error.message);
 		return;
 	}
+	events.client = client;
+	events.queue_mode = QUEUE_STEER;
 	TAU_CHECK_STR_EQ(tau_client_last_text(client), "");
 	TAU_CHECK(tau_client_session_id(client) != NULL);
 	TAU_CHECK(tau_client_session_path(client) == NULL);
 	TAU_CHECK_INT_EQ(tau_client_prompt(client, "hello", &error), TAU_STATUS_OK);
 	TAU_CHECK_STR_EQ(tau_client_last_text(client), "embedded response");
-	TAU_CHECK(tau_client_message_count(client) >= 2);
+	TAU_CHECK_INT_EQ(tau_client_message_count(client), 4);
+	TAU_CHECK(events.queued);
+	TAU_CHECK(!events.queue_failed);
 	TAU_CHECK(events.agent_start == 1);
 	TAU_CHECK(events.agent_end == 1);
-	TAU_CHECK(events.message_end >= 2);
+	TAU_CHECK(events.message_end >= 4);
 	TAU_CHECK(!events.bad_event);
+	check_message(client, 0, TAU_CLIENT_ROLE_USER, "hello");
+	check_message(client, 1, TAU_CLIENT_ROLE_ASSISTANT, "embedded response");
+	check_message(client, 2, TAU_CLIENT_ROLE_USER, "steered text");
+	check_message(client, 3, TAU_CLIENT_ROLE_ASSISTANT, "embedded response");
+	TAU_CHECK_INT_EQ(tau_client_message_at(client, 99, &(tau_client_message){0}, &error),
+					 TAU_STATUS_INVALID);
 	TAU_CHECK_INT_EQ(tau_client_prompt(client, "again", &error), TAU_STATUS_OK);
-	TAU_CHECK(tau_client_message_count(client) >= 4);
+	TAU_CHECK_INT_EQ(tau_client_message_count(client), 6);
+	check_message(client, 4, TAU_CLIENT_ROLE_USER, "again");
+	check_message(client, 5, TAU_CLIENT_ROLE_ASSISTANT, "embedded response");
 	TAU_CHECK(events.agent_start == 2);
 	TAU_CHECK(events.agent_end == 2);
+	tau_client_free(client);
+}
+
+static void test_follow_up_and_clear(const char *dir) {
+	tau_client_config config;
+	tau_client *client;
+	tau_error error;
+	event_state events;
+
+	memset(&config, 0, sizeof(config));
+	memset(&events, 0, sizeof(events));
+	config.model = "faux/faux";
+	config.cwd = dir;
+	config.faux_text = "follow-up response";
+	config.on_event = on_event;
+	config.event_ctx = &events;
+	client = tau_client_new(&config, &error);
+	TAU_CHECK(client != NULL);
+	if (client == NULL) {
+		fprintf(stderr, "test_embedded: follow-up new failed: %s\n", error.message);
+		return;
+	}
+	events.client = client;
+	events.queue_mode = QUEUE_FOLLOW_UP;
+	TAU_CHECK_INT_EQ(tau_client_prompt(client, "hello", &error), TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(tau_client_message_count(client), 4);
+	TAU_CHECK(events.queued);
+	TAU_CHECK(!events.queue_failed);
+	check_message(client, 2, TAU_CLIENT_ROLE_USER, "follow-up text");
+	check_message(client, 3, TAU_CLIENT_ROLE_ASSISTANT, "follow-up response");
+
+	TAU_CHECK_INT_EQ(tau_client_follow_up(client, "discarded", &error), TAU_STATUS_OK);
+	tau_client_clear_queues(client);
+	TAU_CHECK_INT_EQ(tau_client_prompt(client, "again", &error), TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(tau_client_message_count(client), 6);
+	check_message(client, 4, TAU_CLIENT_ROLE_USER, "again");
+	check_message(client, 5, TAU_CLIENT_ROLE_ASSISTANT, "follow-up response");
+	TAU_CHECK_INT_EQ(tau_client_steer(NULL, "text", &error), TAU_STATUS_INVALID);
+	TAU_CHECK_INT_EQ(tau_client_follow_up(NULL, "text", &error), TAU_STATUS_INVALID);
+	TAU_CHECK_INT_EQ(tau_client_steer(client, NULL, &error), TAU_STATUS_INVALID);
+	TAU_CHECK_INT_EQ(tau_client_follow_up(client, NULL, &error), TAU_STATUS_INVALID);
+	tau_client_clear_queues(NULL);
+	TAU_CHECK_INT_EQ(tau_client_message_at(NULL, 0, &(tau_client_message){0}, &error),
+					 TAU_STATUS_INVALID);
+	TAU_CHECK_INT_EQ(tau_client_message_at(client, 0, NULL, &error), TAU_STATUS_INVALID);
 	tau_client_free(client);
 }
 
@@ -147,6 +243,7 @@ int main(void) {
 		return 1;
 	}
 	test_in_memory(dir);
+	test_follow_up_and_clear(dir);
 	test_file_session(dir);
 	test_errors(dir);
 	if (snprintf(path, sizeof(path), "%s/session.jsonl", dir) > 0) {

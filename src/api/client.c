@@ -14,6 +14,7 @@
 #include "platform/fs.h"
 #include "platform/path.h"
 #include "platform/proc.h"
+#include "platform/time.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,7 @@ struct tau_client {
 	tau_str cwd;
 	tau_str system_prompt;
 	tau_str last_text;
+	tau_str message_text;
 	tau_coding_tools tools;
 	tau_agent_tool tool_list[7];
 	size_t tool_count;
@@ -206,6 +208,61 @@ static int extract_text(const tau_ai_message *message, tau_str *out, tau_err *er
 	return TAU_OK;
 }
 
+static tau_client_role client_role(tau_ai_role role) {
+	switch (role) {
+	case TAU_AI_ROLE_SYSTEM:
+		return TAU_CLIENT_ROLE_SYSTEM;
+	case TAU_AI_ROLE_USER:
+		return TAU_CLIENT_ROLE_USER;
+	case TAU_AI_ROLE_ASSISTANT:
+		return TAU_CLIENT_ROLE_ASSISTANT;
+	case TAU_AI_ROLE_TOOL_RESULT:
+		return TAU_CLIENT_ROLE_TOOL_RESULT;
+	}
+	return TAU_CLIENT_ROLE_UNKNOWN;
+}
+
+static tau_status client_queue_text(tau_client *client, const char *text, bool follow_up,
+									tau_error *error) {
+	tau_ai_message message;
+	tau_ai_content *content;
+	tau_err err;
+	int rc;
+
+	public_error_clear(error);
+	if (client == NULL || text == NULL) {
+		public_error_set(error, TAU_STATUS_INVALID, "client and text are required");
+		return TAU_STATUS_INVALID;
+	}
+	tau_err_clear(&err);
+	tau_ai_message_init(&message, TAU_AI_ROLE_USER, (int64_t)tau_wall_ms());
+	content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, &err);
+	if (content == NULL) {
+		if (err.code == TAU_OK) {
+			tau_err_set(&err, TAU_ERR_NOMEM, "client", "out of memory queueing message");
+		}
+		rc = err.code;
+	} else {
+		rc = tau_ai_content_set_text(content, text, strlen(text), &err);
+	}
+	if (rc == TAU_OK) {
+		rc = follow_up ? tau_agent_follow_up(client->agent, &message, &err)
+					   : tau_agent_steer(client->agent, &message, &err);
+	}
+	tau_ai_message_free(&message);
+	if (rc != TAU_OK) {
+		if (err.code == TAU_OK) {
+			tau_err_set(&err, (tau_err_code)rc, "client", "failed to queue message");
+		}
+		client->error = err;
+		public_error_from_internal(error, &err,
+								   follow_up ? "failed to queue follow-up"
+											 : "failed to queue steering message");
+		return status_from_code((tau_err_code)rc);
+	}
+	return TAU_STATUS_OK;
+}
+
 static void client_event_cb(const tau_agent_event *event, void *ctx) {
 	tau_client *client = (tau_client *)ctx;
 	tau_err err;
@@ -256,6 +313,7 @@ void tau_client_free(tau_client *client) {
 	tau_str_free(&client->cwd);
 	tau_str_free(&client->system_prompt);
 	tau_str_free(&client->last_text);
+	tau_str_free(&client->message_text);
 	free(client);
 }
 
@@ -288,6 +346,7 @@ tau_client *tau_client_new(const tau_client_config *config, tau_error *error) {
 	tau_str_init(&client->cwd);
 	tau_str_init(&client->system_prompt);
 	tau_str_init(&client->last_text);
+	tau_str_init(&client->message_text);
 	client->on_event = config->on_event;
 	client->event_ctx = config->event_ctx;
 
@@ -491,6 +550,20 @@ void tau_client_abort(tau_client *client) {
 	}
 }
 
+tau_status tau_client_steer(tau_client *client, const char *text, tau_error *error) {
+	return client_queue_text(client, text, false, error);
+}
+
+tau_status tau_client_follow_up(tau_client *client, const char *text, tau_error *error) {
+	return client_queue_text(client, text, true, error);
+}
+
+void tau_client_clear_queues(tau_client *client) {
+	if (client != NULL) {
+		tau_agent_clear_queues(client->agent);
+	}
+}
+
 const char *tau_client_last_text(const tau_client *client) {
 	if (client == NULL || client->last_text.data == NULL) {
 		return "";
@@ -500,6 +573,49 @@ const char *tau_client_last_text(const tau_client *client) {
 
 size_t tau_client_message_count(const tau_client *client) {
 	return client != NULL ? tau_agent_message_count(client->agent) : 0;
+}
+
+tau_status tau_client_message_at(tau_client *client, size_t index, tau_client_message *out,
+								 tau_error *error) {
+	const tau_ai_message *messages;
+	size_t count;
+	size_t i;
+	tau_err err;
+	int rc = TAU_OK;
+
+	public_error_clear(error);
+	if (client == NULL || out == NULL) {
+		public_error_set(error, TAU_STATUS_INVALID, "client and out are required");
+		return TAU_STATUS_INVALID;
+	}
+	count = tau_agent_message_count(client->agent);
+	messages = tau_agent_messages(client->agent);
+	if (index >= count || messages == NULL) {
+		public_error_set(error, TAU_STATUS_INVALID, "message index out of range");
+		return TAU_STATUS_INVALID;
+	}
+	tau_str_clear(&client->message_text);
+	tau_err_clear(&err);
+	for (i = 0; rc == TAU_OK && i < messages[index].content_len; i++) {
+		const tau_ai_content *content = &messages[index].content[i];
+
+		if ((content->type == TAU_AI_CONTENT_TEXT ||
+			 content->type == TAU_AI_CONTENT_TOOL_RESULT) &&
+			content->text != NULL) {
+			rc = tau_str_append(&client->message_text, content->text, content->text_len, &err);
+		}
+	}
+	if (rc != TAU_OK) {
+		client->error = err;
+		public_error_from_internal(error, &err, "failed to read message text");
+		return status_from_code((tau_err_code)rc);
+	}
+	out->role = client_role(messages[index].role);
+	out->timestamp_ms = messages[index].timestamp_ms;
+	out->content_count = messages[index].content_len;
+	out->text = client->message_text.data != NULL ? client->message_text.data : "";
+	out->text_len = client->message_text.len;
+	return TAU_STATUS_OK;
 }
 
 const char *tau_client_session_id(const tau_client *client) {

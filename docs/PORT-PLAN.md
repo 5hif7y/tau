@@ -713,8 +713,9 @@ summary y custom messages. Ver `RESUMEN-27.md` (bash), `RESUMEN-28.md` (export H
 RPC canónicos), `RESUMEN-33.md` (cola idle de steering/follow-up),
 `RESUMEN-34.md` (backpressure), `RESUMEN-35.md` (concurrencia de control),
 `RESUMEN-36.md` (paridad de bash), `RESUMEN-37.md` (paridad HTML),
-`RESUMEN-38.md` (consistencia de `messageCount`) y `RESUMEN-39.md`
-(`custom_message`/`branch_summary`). En idle,
+`RESUMEN-38.md` (consistencia de `messageCount`), `RESUMEN-39.md`
+(`custom_message`/`branch_summary`) y `RESUMEN-40.md` (API C con
+steering/follow-up y mensajes tipados). En idle,
 `steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y
 se entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas
 listas. Durante un prompt, `steer`, `follow_up`, `abort`, `clear_queue` y
@@ -741,7 +742,8 @@ Entregables:
   un hilo lector con cola mutex/cond; ver `RESUMEN-35.md`)
 - Cierre ordenado por SIGINT/SIGTERM/SIGHUP y respuesta de `prompt` en
   preflight. (hecho)
-- API C estable (`include/tau/`) para SDK embebido. (hecha)
+- API C estable (`include/tau/`) para SDK embebido, con steering/follow-up y
+  vista tipada de mensajes. (hecha; ver `RESUMEN-40.md`)
 - Cliente RPC externo de interoperabilidad. (hecho: `test/rpc_client.py` y test
   opcional `cli_rpc_python` cuando hay Python 3)
 - Concurrencia de control durante un prompt. (hecha: `steer`, `follow_up`,
@@ -757,17 +759,20 @@ API C embebida:
 
 - `include/tau/client.h` y `include/tau/tau.h`: `tau_client` opaco,
   `tau_status`, `tau_error` propiedad del caller, `tau_client_config`,
-  `tau_client_event` y callback de eventos JSON.
+  `tau_client_event`, callback de eventos JSON, `tau_client_role`,
+  `tau_client_message`, steering/follow-up y `clear_queues`.
 - `src/api/client.c`: resuelve modelo/auth/base URL, crea el provider (faux o
   wire), las siete tools, el system prompt y la sesión; carga el historial de la
   rama activa, ejecuta un prompt síncrono, persiste cada `message_end`, expone
-  el último texto y permite abort.
+  el último texto, permite abort, encola steering/follow-up y construye una
+  vista de mensaje con rol, timestamp, número de bloques y texto concatenado.
 - CMake instala `libtau_core.a`, `libtau_yyjson.a`, `libtau_utf8proc.a`,
   `include/tau/` y `tauConfig.cmake`/`tauTargets.cmake`; un consumidor externo
   con `find_package(tau)` compila y ejecuta un prompt faux.
-- `test_embedded` usa solo headers públicos y cubre 32 checks: sesión en
+- `test_embedded` usa solo headers públicos y cubre 99 checks: sesión en
   memoria, sesión en archivo, reapertura, eventos JSON, texto final, conteo de
-  mensajes, ids/rutas y errores de configuración.
+  mensajes, ids/rutas, errores de configuración, steering, follow-up,
+  `clear_queues`, vista tipada de mensajes y timestamps.
 
 Divergencias de M5:
 
@@ -827,10 +832,12 @@ Divergencias de M5:
   `prompt`; si el run falla después, se consideran consumidas. `new_session`,
   `switch_session`, `fork` y `clone` vacían las colas sin emitir
   `queue_update`.
-- La API C ejecuta un prompt a la vez y sólo devuelve el texto final del
-  assistant; no expone steering/follow-up, acceso tipado a mensajes ni
-  providers personalizados. Los eventos se entregan como JSON con los nombres
-  de `pi`.
+- La API C ejecuta un prompt a la vez y devuelve el texto final del assistant.
+  Desde el callback de eventos permite encolar steering/follow-up y limpiar
+  colas; `tau_client_message_at` expone una vista tipada de rol, timestamp,
+  número de bloques y texto concatenado (sin argumentos de tool calls ni
+  imágenes). No expone providers personalizados ni streaming incremental
+  propio. Los eventos se entregan como JSON con los nombres de `pi`.
 - `tau_client_new` exige `model`; no hay modelo por defecto. Una sesión
   existente debe tener el mismo cwd que el cliente.
 - La API C no carga settings, trust, `AGENTS.md`/`CLAUDE.md`, skills ni prompt
@@ -842,19 +849,18 @@ Divergencias de M5:
 
 Follow-ups opcionales ordenados:
 
-1. Ampliar la API C: steering/follow-up, acceso tipado a mensajes, providers
-   personalizados y carga opcional de recursos de proyecto.
-2. Retomar M6 (TUI).
+1. Retomar M6 (TUI).
 
-`branch_summary`/`custom_message` ya están integrados en contexto,
-`get_messages`, `messageCount` y HTML (ver `RESUMEN-39.md`).
+La API C ya incluye steering/follow-up y acceso tipado a mensajes (ver
+`RESUMEN-40.md`). `branch_summary`/`custom_message` también están integrados en
+contexto, `get_messages`, `messageCount` y HTML (ver `RESUMEN-39.md`).
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
 equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
 durante un prompt (hecho); paridad de `bash` (hecho); paridad HTML (hecho);
 compilación y suite verdes en Linux y macOS (hecho). El cliente Python propio
 funciona como prueba de interoperabilidad, pero el cliente TypeScript de `pi` y
-la suite equivalente siguen pendientes. Queda la ampliación de la API C y M6.
+la suite equivalente siguen pendientes. Queda M6.
 
 ### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
 

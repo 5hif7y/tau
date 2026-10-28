@@ -42,6 +42,31 @@ typedef struct {
 
 typedef struct tau_client tau_client;
 
+typedef enum {
+	TAU_CLIENT_ROLE_SYSTEM = 0,
+	TAU_CLIENT_ROLE_USER,
+	TAU_CLIENT_ROLE_ASSISTANT,
+	TAU_CLIENT_ROLE_TOOL_RESULT,
+	TAU_CLIENT_ROLE_UNKNOWN
+} tau_client_role;
+
+/*
+ * Read-only view of one message in the client's agent transcript.
+ *
+ * text is borrowed from the client and is valid until the next
+ * tau_client_message_at() call, the next prompt/queue operation, or
+ * tau_client_free(). It concatenates the message's text and tool-result text
+ * blocks; tool-call arguments and images are not included. content_count is
+ * the number of raw content blocks in the message.
+ */
+typedef struct {
+	tau_client_role role;
+	int64_t timestamp_ms;
+	size_t content_count;
+	const char *text;
+	size_t text_len;
+} tau_client_message;
+
 typedef struct {
 	/* Event type name, for example "message_end" or "tool_execution_start". */
 	const char *type;
@@ -104,10 +129,30 @@ tau_status tau_client_prompt(tau_client *client, const char *text, tau_error *er
 /* Request cooperative cancellation. Safe from an event callback. */
 void tau_client_abort(tau_client *client);
 
+/*
+ * Queue a user message for the current or next turn. Safe from an event
+ * callback, which is the intended way to steer a synchronous prompt. The
+ * message is copied. Steering is delivered before the next provider call;
+ * follow-up is delivered after steering and after the current turn completes.
+ */
+tau_status tau_client_steer(tau_client *client, const char *text, tau_error *error);
+tau_status tau_client_follow_up(tau_client *client, const char *text, tau_error *error);
+
+/* Drop pending steering and follow-up messages. Safe from an event callback. */
+void tau_client_clear_queues(tau_client *client);
+
 /* Last prompt's final assistant text. Never NULL; empty before the first prompt. */
 const char *tau_client_last_text(const tau_client *client);
 
 size_t tau_client_message_count(const tau_client *client);
+
+/*
+ * Fill out with a borrowed view of message index. Returns TAU_STATUS_INVALID
+ * for a NULL client/out or an out-of-range index. text is never NULL; it is an
+ * empty string when the message has no text or tool-result text blocks.
+ */
+tau_status tau_client_message_at(tau_client *client, size_t index, tau_client_message *out,
+								 tau_error *error);
 /* Borrowed session id; never NULL for a valid client. */
 const char *tau_client_session_id(const tau_client *client);
 /* Borrowed session path; NULL for in-memory sessions. */
