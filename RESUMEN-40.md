@@ -1,8 +1,8 @@
 # RESUMEN-40 - API C: steering, follow-up y mensajes tipados
 
 Fecha: 2026-10-27
-Estado: implementado y verificado en las cinco matrices locales; falta la
-confirmación de macOS en CI.
+Estado: implementado y verificado en las cinco matrices locales y en CI
+(Linux GCC/Clang y macOS clang).
 
 ## Objetivo
 
@@ -68,8 +68,8 @@ puede encolar un mensaje cuando ve el `message_end` de un assistant. Se cubre:
 - las pruebas siguen usando solo headers públicos.
 
 Las cinco matrices locales pasan 66/66: Debug GCC, Release GCC, Debug Clang,
-GCC ASan/UBSan+LSan y Clang ASan/UBSan+LSan. La verificación macOS queda
-pendiente de CI.
+GCC ASan/UBSan+LSan y Clang ASan/UBSan+LSan. CI run `40608042001` pasó los seis
+jobs, incluido macOS clang.
 
 ## Divergencias y límites
 
@@ -84,5 +84,4 @@ pendiente de CI.
 
 ## Siguiente
 
-1. Verificar macOS en CI.
-2. Retomar M6 (TUI) después de validar los follow-ups opcionales.
+1. Retomar M6 (TUI) después de validar los follow-ups opcionales.
