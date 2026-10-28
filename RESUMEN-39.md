@@ -1,8 +1,8 @@
 # RESUMEN-39 - custom_message y branch_summary
 
 Fecha: 2026-10-27
-Estado: implementado y verificado en las cinco matrices locales; falta la
-confirmación de macOS en CI.
+Estado: implementado y verificado en las cinco matrices locales y en CI
+(Linux GCC/Clang y macOS clang).
 
 ## Objetivo
 
@@ -83,7 +83,8 @@ mensajes.
   `branch_summary`, comprueba sus roles en `get_messages` y que
   `messageCount` sea 3.
 - Las cinco matrices locales pasan 66/66: Debug GCC, Release GCC, Debug Clang,
-  GCC ASan/UBSan+LSan y Clang ASan/UBSan+LSan.
+  GCC ASan/UBSan+LSan y Clang ASan/UBSan+LSan. CI run `40535778526` pasó los
+  seis jobs, incluido macOS clang.
 
 ## Divergencias y límites
 
@@ -93,7 +94,7 @@ mensajes.
   con resumen sigue fuera de alcance.
 - Los `details` se conservan y se emiten en `get_messages`, pero el HTML no los
   renderiza como panel interactivo.
-- La verificación macOS queda pendiente de la ejecución de CI.
+- La verificación macOS pasó en CI (run `40535778526`).
 
 ## Siguiente
 
