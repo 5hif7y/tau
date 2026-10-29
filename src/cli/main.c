@@ -632,6 +632,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	}
 	if (file_count != 0 && (rpc || compact)) {
 		fprintf(stderr, "tau: @file is only supported for --print and --mode json\n");
+		free(file_paths);
 		return 2;
 	}
 	if (prompt == NULL && file_count == 0 && !compact && !rpc) {
