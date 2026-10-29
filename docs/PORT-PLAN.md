@@ -1,12 +1,13 @@
 # Plan de port: pi (TypeScript) a tau (C99)
 
-Fecha: 2026-10-27
+Fecha: 2026-10-28
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive
-(2026-10-27); quedan follow-ups opcionales. El bucle RPC JSONL cubre
-prompt/eventos, inspección de sesión, stats, compactación, model switching,
-creación/cambio/fork/clone y nombres de sesión, thinking levels, modos de cola,
-descubrimiento de comandos, `bash` y `export_html`. La API C estable está
+(2026-10-28); quedan follow-ups opcionales. El bucle RPC JSONL cubre
+prompt/eventos (incluidas imágenes base64), inspección de sesión, stats,
+compactación, model switching, creación/cambio/fork/clone y nombres de sesión,
+thinking levels, modos de cola, descubrimiento de comandos, `bash` y
+`export_html`. La API C estable está
 disponible en `include/tau/` con instalación/export, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado, hay un cliente RPC
 externo en Python y un lector de stdin que permite controles durante un prompt.
@@ -679,7 +680,7 @@ decisión de trust.
 
 ### M5 - RPC y API C (3-4 semanas)
 
-Estado: completado para el alcance inicial (2026-10-27); quedan follow-ups
+Estado: completado para el alcance inicial (2026-10-28); quedan follow-ups
 opcionales. `--mode rpc` lee comandos JSONL por stdin y escribe
 respuestas/eventos por stdout. Comandos soportados:
 `prompt`, `abort`, `get_state`, `get_messages`, `get_last_assistant_text`,
