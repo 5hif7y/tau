@@ -322,11 +322,13 @@ if ! out=$(run_rpc --no-session --faux-text "queued response" <<'EOF'
 {"id":"state1","type":"get_state"}
 {"id":"clear","type":"clear_queue"}
 {"id":"state2","type":"get_state"}
-{"id":"steer2","type":"steer","message":"steer two"}
+{"id":"steer2","type":"steer","message":"steer two","images":[{"type":"image","data":"AAAA","mimeType":"image/png"}]}
 {"id":"follow2","type":"follow_up","message":"follow two"}
 {"id":"empty","type":"steer","message":""}
-{"id":"images","type":"steer","message":"image","images":[{"type":"image","data":"","mimeType":"image/png"}]}
-{"id":"prompt","type":"prompt","message":"main"}
+{"id":"badimg","type":"steer","message":"bad image","images":[{"type":"image","data":"***","mimeType":"image/png"}]}
+{"id":"badtype","type":"steer","message":"bad image","images":[{"type":"text","data":"AAAA","mimeType":"image/png"}]}
+{"id":"badmime","type":"steer","message":"bad image","images":[{"type":"image","data":"AAAA"}]}
+{"id":"prompt","type":"prompt","message":"main","images":[{"type":"image","data":"AQID","mimeType":"image/jpeg"}]}
 {"id":"state3","type":"get_state"}
 {"id":"messages","type":"get_messages"}
 EOF
@@ -341,16 +343,43 @@ expect_line '"id":"state1"' '"pendingMessageCount":2'
 expect '"type":"queue_update","steering":[],"followUp":[]'
 expect '"id":"clear","type":"response","command":"clear_queue","success":true,"data":{"steering":["steer one"],"followUp":["follow one"]}'
 expect_line '"id":"state2"' '"pendingMessageCount":0'
+expect '"type":"queue_update","steering":["steer two"],"followUp":[]'
+expect '"id":"steer2","type":"response","command":"steer","success":true,"data":{"disposition":"queued"}'
+expect '"id":"follow2","type":"response","command":"follow_up","success":true,"data":{"disposition":"queued"}'
 expect '"id":"empty","type":"response","command":"steer","success":false'
 expect 'Message cannot be empty'
-expect '"id":"images","type":"response","command":"steer","success":false'
-expect 'Image input is not supported yet'
+expect '"id":"badimg","type":"response","command":"steer","success":false'
+expect 'invalid character at byte 0'
+expect '"id":"badtype","type":"response","command":"steer","success":false'
+expect "image content must have type 'image'"
+expect '"id":"badmime","type":"response","command":"steer","success":false'
+expect 'image mimeType is required'
 expect '"id":"prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}'
 expect_line '"id":"state3"' '"pendingMessageCount":0'
 expect_line '"id":"messages"' '"text":"steer two"'
+expect_line '"id":"messages"' '"type":"image","data":"AAAA","mimeType":"image/png"'
+expect_line '"id":"messages"' '"text":"main"'
+expect_line '"id":"messages"' '"type":"image","data":"AQID","mimeType":"image/jpeg"'
 expect_line '"id":"messages"' '"text":"follow two"'
 expect_line_not '"id":"messages"' '"text":"steer one"'
 expect_line_not '"id":"messages"' '"text":"follow one"'
+
+# Image attachments survive session persistence and a fresh process.
+image_session=$tmp/image-session.jsonl
+if ! out=$(run_rpc --session "$image_session" --faux-text ok <<'EOF'
+{"id":"p","type":"prompt","message":"persist image","images":[{"type":"image","data":"AQID","mimeType":"image/jpeg"}]}
+EOF
+); then
+	fail "image persistence RPC session failed"
+fi
+if ! out=$(run_rpc --session "$image_session" --faux-text ok <<'EOF'
+{"id":"messages","type":"get_messages"}
+EOF
+); then
+	fail "image reload RPC session failed"
+fi
+expect_line '"id":"messages"' '"text":"persist image"'
+expect_line '"id":"messages"' '"type":"image","data":"AQID","mimeType":"image/jpeg"'
 
 # Session creation, naming, parentSession, and fork-message discovery.
 session_a=$tmp/session-a.jsonl

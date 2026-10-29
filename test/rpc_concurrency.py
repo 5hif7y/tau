@@ -247,6 +247,19 @@ def message_texts(messages, role):
     return texts
 
 
+def message_content(messages, role, text):
+    for message in messages:
+        if message.get("role") != role:
+            continue
+        content = message.get("content", [])
+        if any(
+            part.get("type") == "text" and part.get("text") == text
+            for part in content
+        ):
+            return content
+    return []
+
+
 def wait_assistant_streaming(rpc):
     return rpc.read_until(
         lambda obj: obj.get("type") == "message_start"
@@ -304,7 +317,16 @@ def run(tau):
             # steer during a stream
             rpc.send({"id": "p1", "type": "prompt", "message": "first prompt"})
             wait_assistant_streaming(rpc)
-            rpc.send({"id": "s1", "type": "steer", "message": "queued steer"})
+            rpc.send(
+                {
+                    "id": "s1",
+                    "type": "steer",
+                    "message": "queued steer",
+                    "images": [
+                        {"type": "image", "data": "AQID", "mimeType": "image/jpeg"}
+                    ],
+                }
+            )
             events = rpc.read_until(lambda obj: obj.get("id") == "s1")
             check(
                 response_with_id(events, "s1").get("data", {}).get("disposition")
@@ -322,6 +344,16 @@ def run(tau):
             check(wait_settled(rpc).get("aborted") is False, "steer run aborted")
             messages = get_messages(rpc)
             check("queued steer" in message_texts(messages, "user"), "steer message missing")
+            steer_content = message_content(messages, "user", "queued steer")
+            check(
+                any(
+                    part.get("type") == "image"
+                    and part.get("data") == "AQID"
+                    and part.get("mimeType") == "image/jpeg"
+                    for part in steer_content
+                ),
+                f"steer image missing: {steer_content!r}",
+            )
             check(
                 "steer-reply" in message_texts(messages, "assistant"),
                 f"steer reply missing: {message_texts(messages, 'assistant')!r}",
@@ -330,7 +362,16 @@ def run(tau):
             # follow_up during a stream
             rpc.send({"id": "p2", "type": "prompt", "message": "second prompt"})
             wait_assistant_streaming(rpc)
-            rpc.send({"id": "f1", "type": "follow_up", "message": "queued follow"})
+            rpc.send(
+                {
+                    "id": "f1",
+                    "type": "follow_up",
+                    "message": "queued follow",
+                    "images": [
+                        {"type": "image", "data": "BAUG", "mimeType": "image/gif"}
+                    ],
+                }
+            )
             events = rpc.read_until(lambda obj: obj.get("id") == "f1")
             check(
                 response_with_id(events, "f1").get("data", {}).get("disposition")
@@ -340,6 +381,16 @@ def run(tau):
             check(wait_settled(rpc).get("aborted") is False, "follow-up run aborted")
             messages = get_messages(rpc)
             check("queued follow" in message_texts(messages, "user"), "follow-up message missing")
+            follow_content = message_content(messages, "user", "queued follow")
+            check(
+                any(
+                    part.get("type") == "image"
+                    and part.get("data") == "BAUG"
+                    and part.get("mimeType") == "image/gif"
+                    for part in follow_content
+                ),
+                f"follow-up image missing: {follow_content!r}",
+            )
             check(
                 "follow-reply" in message_texts(messages, "assistant"),
                 f"follow-up reply missing: {message_texts(messages, 'assistant')!r}",
