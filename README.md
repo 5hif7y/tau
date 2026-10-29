@@ -4,8 +4,8 @@ Port of [pi](https://github.com/earendil-works/pi) to C99.
 
 Status: M2, M3, M4, and M5 are complete for the initial non-interactive scope;
 optional follow-ups remain. `--mode rpc` now provides a JSONL command/event
-loop for prompts, session creation/switching/forking/cloning, naming,
-entries/tree inspection, stats,
+loop for prompts (including base64 image attachments), session
+creation/switching/forking/cloning, naming, entries/tree inspection, stats,
 compaction, model and thinking-level switching, queue modes, command
 discovery, `bash` execution, and HTML session export. During a prompt, the RPC
 loop accepts `steer`, `follow_up`, `abort`, `clear_queue`, and `prompt` with
@@ -49,8 +49,9 @@ layered settings, `AGENTS.md`/`CLAUDE.md` context discovery, system-prompt
 composition, automatic and manual context compaction, session usage/cost
 aggregation, project trust gating, skill discovery and expansion,
 prompt-template discovery and expansion, and `--mode json`. RPC now covers the
-initial command surface, including `bash`, `export_html`, and idle
-`steer`/`follow_up` queueing with `queue_update` and `clear_queue`; `bash`
+initial command surface, including `bash`, `export_html`, base64 image
+attachments on `prompt`/`steer`/`follow_up`, and idle `steer`/`follow_up`
+queueing with `queue_update` and `clear_queue`; `bash`
 records pi-compatible `bashExecution` entries, streams
 `bash_execution_update`, and supports real `abort_bash`. Prompt responses use
 pi's preflight timing and `SIGINT`/`SIGTERM`/`SIGHUP` shut the loop down
@@ -63,13 +64,16 @@ external Python RPC client, a delayed-SSE concurrency test, and dedicated
 [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md),
 [RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md),
 [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
-[RESUMEN-39.md](RESUMEN-39.md), and [RESUMEN-40.md](RESUMEN-40.md). macOS
-compiles and passes the full suite in CI. stdout uses blocking pipe backpressure,
+[RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md), and
+[RESUMEN-41.md](RESUMEN-41.md). macOS compiles and passes the full suite in CI.
+stdout uses blocking pipe backpressure,
 while stdin is drained by a reader thread into an in-memory queue.
 
-Optional follow-up:
+Optional follow-ups:
 
-1. Resume M6 (TUI).
+1. Normalize/resize RPC images per model input limits and expose images in the
+   embedded C API.
+2. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -95,7 +99,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md),
   [RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md),
   [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
-  [RESUMEN-39.md](RESUMEN-39.md), and [RESUMEN-40.md](RESUMEN-40.md)
+  [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md), and
+  [RESUMEN-41.md](RESUMEN-41.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -130,7 +135,8 @@ Requirements:
   `libcurl4-openssl-dev`. On macOS, use the Homebrew `curl` formula if the
   system SDK headers are unavailable.
 - Python 3 is optional; when found, CMake registers the `cli_rpc_python`
-  external-client test and the `cli_rpc_concurrency` delayed-SSE test.
+  external-client test plus the concurrency, `bash` abort, and `bash` context
+  tests.
 
 ## Usage
 
@@ -183,11 +189,13 @@ commands include `prompt`, `abort`, `get_state`, `get_messages`,
 `new_session`, `switch_session`, `fork`, `clone`, `get_fork_messages`,
 `set_session_name`, thinking-level get/set/cycle, steering/follow-up modes,
 `clear_queue`, `compact`, `set_auto_compaction`, `set_auto_retry`, `abort_retry`,
-`abort_bash`, `bash`, and `export_html`. During a prompt, `steer`,
-`follow_up`, `abort`, `clear_queue`, and `prompt` with `streamingBehavior` are
-handled at agent event boundaries; every other command, including read-only
-queries and a `prompt` without `streamingBehavior`, is deferred until the run
-settles. `get_available_models` lists catalog models whose provider has
+`abort_bash`, `bash`, and `export_html`. `prompt`, `steer`, and `follow_up`
+accept pi's optional `images` array of base64 `{type:"image", data,
+mimeType}` objects; images survive queueing, session persistence,
+`get_messages`, and event serialization. During a prompt, `steer`, `follow_up`,
+`abort`, `clear_queue`, and `prompt` with `streamingBehavior` are handled at
+agent event boundaries; every other command, including read-only queries and a
+`prompt` without `streamingBehavior`, is deferred until the run settles. `get_available_models` lists catalog models whose provider has
 credentials, plus the current model and `faux`; model switches validate
 credentials, persist a `model_change` entry, and carry or clamp the thinking
 level. Session commands create in-memory sessions when the current session is
@@ -337,16 +345,18 @@ public headers only. A staged install was consumed by an external
 shell test covers the RPC command loop, events, prompt preflight ordering,
 compaction, model switching, thinking levels, session
 creation/switching/forking/cloning, session names and parent links, command
-discovery, idle steering/follow-up queues, `clear_queue`, `bash` streaming,
-`bashExecution` persistence and `get_messages`, `excludeFromContext`,
-`custom_message`/`branch_summary` projection, `export_html`, error responses,
-EOF shutdown, and clean SIGTERM shutdown.
+discovery, idle steering/follow-up queues, image attachments, `clear_queue`,
+`bash` streaming, `bashExecution` persistence and `get_messages`,
+`excludeFromContext`, `custom_message`/`branch_summary` projection,
+`export_html`, error responses, EOF shutdown, and clean SIGTERM shutdown.
 `test/rpc_client.py` spawns `tau --mode rpc` with the faux provider and checks
 `get_state`, prompt response ordering, messages, last text, `bash`, and clean
 EOF exit through a separate Python process. It also writes 300 `get_state`
 commands before reading, then verifies all 300 responses after the stdout pipe
 fills, and closes the child's stdout to verify `tau` exits with an I/O error
-instead of dying from `SIGPIPE`. `rpc_bash_abort.py` verifies real cancellation
+instead of dying from `SIGPIPE`. The delayed-SSE `rpc_concurrency.py` test
+exercises controls during a prompt and verifies image attachments on live
+steering and follow-up messages. `rpc_bash_abort.py` verifies real cancellation
 and partial-output recording; `rpc_bash_context.py` verifies that included
 `bashExecution` text reaches the provider while excluded text does not. Tests
 use only local `127.0.0.1` servers and never contact external networks.

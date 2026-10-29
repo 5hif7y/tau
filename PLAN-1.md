@@ -1,6 +1,6 @@
 # PLAN-1 - Plan de acción inmediato
 
-Fecha: 2026-10-27
+Fecha: 2026-10-28
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive;
 quedan follow-ups opcionales. `--mode rpc` implementa el bucle JSONL,
 prompt/eventos, inspección de sesión, stats,
@@ -17,8 +17,8 @@ macOS compila y pasa la suite completa en CI; la paridad opcional de HTML está
 cerrada. El backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`,
 `RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`,
 `RESUMEN-32.md`, `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`,
-`RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md` y
-`RESUMEN-40.md`. M4
+`RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,
+`RESUMEN-40.md` y `RESUMEN-41.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -83,6 +83,7 @@ Documentos relacionados:
   `get_messages`, `messageCount` y HTML.
 - `RESUMEN-40.md`: steering/follow-up y vista tipada de mensajes en la API C
   embebida.
+- `RESUMEN-41.md`: imágenes base64 en `prompt`/`steer`/`follow_up` por RPC.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -182,7 +183,8 @@ proveedores.
   mutex/cond y cola de comandos diferidos; comandos de prompt, abort, estado,
   mensajes, entradas/árbol, stats, comandos disponibles, modelos,
   creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels,
-  modos de cola, compactación, auto-retry, `bash` y `export_html`; `bash`
+  modos de cola, compactación, auto-retry, `bash`, `export_html` e imágenes
+  base64 en `prompt`/`steer`/`follow_up`; `bash`
   emite `bash_execution_update`, registra `bashExecution` y atiende
   `abort_bash` real; durante un prompt procesa controles en el callback de
   eventos y difiere el resto; respuestas `success:false`, respuesta de
@@ -216,9 +218,10 @@ proveedores.
   follow-up, `clear_queues` y la vista tipada de mensajes. `test_signal` cubre
   instalación/restauración de handlers y `cli_rpc` verifica el orden del prompt
   en preflight, el cierre por SIGTERM, las colas idle de
-  `steer`/`follow_up` con `queue_update`/`clear_queue`, el streaming de `bash`
-  y `bashExecution` en `get_messages`. `rpc_concurrency.py` usa un servidor HTTP
-  local con SSE pausado para probar controles durante un prompt.
+  `steer`/`follow_up` con `queue_update`/`clear_queue`, imágenes base64 en
+  `prompt`/`steer`/`follow_up`, el streaming de `bash` y `bashExecution` en
+  `get_messages`. `rpc_concurrency.py` usa un servidor HTTP local con SSE
+  pausado para probar controles e imágenes durante un prompt.
   `rpc_bash_abort.py` prueba la cancelación real y `rpc_bash_context.py` la
   proyección incluida/excluida. `rpc_client.py` es un cliente externo que habla
   el protocolo JSONL de punta a punta y verifica el backpressure escribiendo 300
@@ -335,12 +338,15 @@ proveedores.
 
 Orden propuesto para retomar:
 
-1. TUI (M6), diferida hasta validar la paridad non-interactive.
+1. Normalización/redimensionado de imágenes RPC según límites del modelo y
+   exposición de imágenes en la API C.
+2. TUI (M6), diferida hasta validar la paridad non-interactive.
 
 La API C ya incluye steering/follow-up y acceso tipado a mensajes (ver
 `RESUMEN-40.md`). `branch_summary`/`custom_message` también están integrados en
 la proyección de contexto, `get_messages`, `messageCount` y `export_html` (ver
-`RESUMEN-39.md`).
+`RESUMEN-39.md`). Las imágenes base64 ya están aceptadas en RPC (ver
+`RESUMEN-41.md`).
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
 
@@ -579,14 +585,15 @@ opcionales. El bucle JSONL y la superficie inicial de comandos están
 implementados, incluidos `bash` con `bashExecution`/streaming/abort real,
 `export_html` autocontenido con temas/Markdown/renderers, la respuesta de
 `prompt` en preflight, el cierre por señales, un cliente RPC externo en Python,
-la cola idle de `steer`/`follow_up` con `queue_update`/`clear_queue` y el
-procesamiento de controles durante un prompt. La API C estable está disponible
-en `include/tau/`, se instala/exporta con `find_package(tau)` y añade
-steering/follow-up y una vista tipada de mensajes. macOS compila y pasa los 66
-tests en CI. El backpressure de stdout usa I/O bloqueante; stdin se drena en un
-hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
-`RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md` y `RESUMEN-40.md`). Ver
-`RESUMEN-27.md` a `RESUMEN-40.md` para el estado y los pendientes ordenados.
+la cola idle de `steer`/`follow_up` con `queue_update`/`clear_queue`, imágenes
+base64 en `prompt`/`steer`/`follow_up` y el procesamiento de controles durante
+un prompt. La API C estable está disponible en `include/tau/`, se
+instala/exporta con `find_package(tau)` y añade steering/follow-up y una vista
+tipada de mensajes. macOS compila y pasa los 66 tests en CI. El backpressure de
+stdout usa I/O bloqueante; stdin se drena en un hilo lector (ver
+`RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`, `RESUMEN-37.md`,
+`RESUMEN-38.md`, `RESUMEN-39.md`, `RESUMEN-40.md` y `RESUMEN-41.md`). Ver
+`RESUMEN-27.md` a `RESUMEN-41.md` para el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
@@ -596,6 +603,9 @@ hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 - Concurrencia de control durante un prompt. (hecha: `steer`, `follow_up`,
   `abort`, `clear_queue` y `prompt` con `streamingBehavior`; ver
   `RESUMEN-35.md`)
+- Imágenes base64 en `prompt`/`steer`/`follow_up`, incluidas colas idle y
+  durante un prompt, persistencia y `get_messages`. (hecha; ver
+  `RESUMEN-41.md`)
 - Paridad de `bash`. (hecha: `bashExecution`, `bash_execution_update`, abort
   real y buffer rodante; ver `RESUMEN-36.md`)
 - Paridad HTML. (hecha: template autocontenido, temas, Markdown, metadatos,
@@ -713,4 +723,6 @@ hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
     contexto, `get_messages`, `messageCount` y HTML (ver `RESUMEN-39.md`).
 57. [x] Ampliar la API C con steering/follow-up, `clear_queues` y vista tipada
     de mensajes (ver `RESUMEN-40.md`).
-58. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
+58. [x] Aceptar imágenes base64 en `prompt`/`steer`/`follow_up` y conservarlas
+    en colas, sesión y `get_messages` (ver `RESUMEN-41.md`).
+59. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.

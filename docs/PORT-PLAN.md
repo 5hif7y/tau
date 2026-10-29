@@ -696,7 +696,7 @@ respuestas/eventos por stdout. Comandos soportados:
 resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
 
-Estado actual (2026-10-27): los 62 tests CTest base pasan en Debug GCC, Release
+Estado actual (2026-10-28): los 62 tests CTest base pasan en Debug GCC, Release
 GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agregan
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort` y
 `cli_rpc_bash_context`, para 66 tests. macOS clang compila y pasa los 66 tests
@@ -714,13 +714,16 @@ RPC canónicos), `RESUMEN-33.md` (cola idle de steering/follow-up),
 `RESUMEN-34.md` (backpressure), `RESUMEN-35.md` (concurrencia de control),
 `RESUMEN-36.md` (paridad de bash), `RESUMEN-37.md` (paridad HTML),
 `RESUMEN-38.md` (consistencia de `messageCount`), `RESUMEN-39.md`
-(`custom_message`/`branch_summary`) y `RESUMEN-40.md` (API C con
-steering/follow-up y mensajes tipados). En idle,
+(`custom_message`/`branch_summary`), `RESUMEN-40.md` (API C con
+steering/follow-up y mensajes tipados) y `RESUMEN-41.md` (imágenes base64 en
+RPC). En idle,
 `steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y
 se entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas
-listas. Durante un prompt, `steer`, `follow_up`, `abort`, `clear_queue` y
-`prompt` con `streamingBehavior` se procesan en el callback de eventos; el
-resto se difiere.
+listas. `prompt`, `steer` y `follow_up` aceptan el array `images` de `pi` con
+objetos base64 `{type:"image", data, mimeType}`; las imágenes sobreviven a la
+cola, la sesión, `get_messages` y los eventos. Durante un prompt, `steer`,
+`follow_up`, `abort`, `clear_queue` y `prompt` con `streamingBehavior` se
+procesan en el callback de eventos; el resto se difiere.
 
 Entregables:
 
@@ -736,6 +739,8 @@ Entregables:
   `RESUMEN-39.md`)
 - Cola idle de `steer`/`follow_up`, evento `queue_update` y `clear_queue`.
   (hecha)
+- Imágenes base64 en `prompt`/`steer`/`follow_up`, conservadas en colas,
+  sesión, `get_messages` y eventos. (hecha; ver `RESUMEN-41.md`)
 - Backpressure en stdout. (hecha: `fwrite`/`fflush` bloqueantes; un pipe lleno
   bloquea al productor/consumidor, EPIPE y errores de flush se convierten en
   `TAU_ERR_IO`; prueba de 300 respuestas en `RESUMEN-34.md`. stdin se drena en
@@ -746,9 +751,10 @@ Entregables:
   vista tipada de mensajes. (hecha; ver `RESUMEN-40.md`)
 - Cliente RPC externo de interoperabilidad. (hecho: `test/rpc_client.py` y test
   opcional `cli_rpc_python` cuando hay Python 3)
-- Concurrencia de control durante un prompt. (hecha: `steer`, `follow_up`,
-  `abort`, `clear_queue` y `prompt` con `streamingBehavior`; prueba
-  `cli_rpc_concurrency` con SSE local pausado; ver `RESUMEN-35.md`)
+- Concurrencia de control durante un prompt e imágenes en colas vivas. (hecha:
+  `steer`, `follow_up`, `abort`, `clear_queue` y `prompt` con
+  `streamingBehavior`; prueba `cli_rpc_concurrency` con SSE local pausado; ver
+  `RESUMEN-35.md` y `RESUMEN-41.md`)
 - Python 3 es una dependencia opcional sólo de test; no se enlaza con `tau` ni
   se instala con la biblioteca.
 - Verificación de compilación y suite en macOS. (hecha en CI: macOS clang,
@@ -853,14 +859,18 @@ Follow-ups opcionales ordenados:
 
 La API C ya incluye steering/follow-up y acceso tipado a mensajes (ver
 `RESUMEN-40.md`). `branch_summary`/`custom_message` también están integrados en
-contexto, `get_messages`, `messageCount` y HTML (ver `RESUMEN-39.md`).
+contexto, `get_messages`, `messageCount` y HTML (ver `RESUMEN-39.md`). Las
+imágenes base64 ya están aceptadas en RPC (ver `RESUMEN-41.md`); quedan como
+follow-up opcional la normalización/redimensionado por límites de modelo y la
+exposición de imágenes en la API C.
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
 equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
 durante un prompt (hecho); paridad de `bash` (hecho); paridad HTML (hecho);
-compilación y suite verdes en Linux y macOS (hecho). El cliente Python propio
-funciona como prueba de interoperabilidad, pero el cliente TypeScript de `pi` y
-la suite equivalente siguen pendientes. Queda M6.
+imágenes base64 en `prompt`/`steer`/`follow_up` (hecho); compilación y suite
+verdes en Linux y macOS (hecho). El cliente Python propio funciona como prueba
+de interoperabilidad, pero el cliente TypeScript de `pi` y la suite equivalente
+siguen pendientes. Queda M6.
 
 ### M6 - TUI e interactive (8-10 semanas) - DIFERIDO
 
