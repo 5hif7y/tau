@@ -162,5 +162,12 @@ macOS antes de declarar paridad de plataforma para estos cambios.
 
 ## Siguiente
 
-1. Publicar y esperar la CI de macOS para esta rebanada.
-2. Retomar M6 (TUI) después de validar los follow-ups opcionales.
+El trabajo quedó en el commit `e460bdb`, con la suite Linux 74/74 verde en las
+cinco configuraciones locales.
+
+1. Publicar `e460bdb` y esperar la CI de macOS para esta rebanada.
+2. Follow-ups opcionales: stdout no bloqueante con cola, resize/omisión
+   definitiva de WebP, tools asíncronas para overlap real, streaming de tokens
+   en providers personalizados y `extension_ui_*`/extensiones TS si entran en
+   alcance.
+3. Retomar M6 (TUI) después de validar los follow-ups opcionales.

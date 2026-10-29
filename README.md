@@ -70,13 +70,23 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
 [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md), and
 [RESUMEN-43.md](RESUMEN-43.md). macOS compiles and passes the full suite in CI
-for the latest published commit; the local attachment/custom-provider slice
-still needs a macOS CI run. Stdout uses blocking pipe backpressure, while stdin
-is drained by a reader thread into an in-memory queue.
+for `3ca8e75`; commit `e460bdb` (attachments, custom providers, and pi RPC
+interop) is committed locally but still needs a push and a macOS CI run. Stdout
+uses blocking pipe backpressure, while stdin is drained by a reader thread into
+an in-memory queue.
 
-Optional follow-up:
+Optional follow-ups, in priority order:
 
-1. Resume M6 (TUI).
+1. Push `e460bdb` and verify the full suite on macOS clang CI.
+2. Add a queued non-blocking stdout writer so a slow consumer cannot stall the
+   agent.
+3. Resize oversized WebP images (currently omitted with a hint), or make the
+   omission permanent.
+4. Add an asynchronous tool-callback API for real execution overlap.
+5. Stream provider tokens from embedded custom providers instead of returning
+   complete responses.
+6. Support `extension_ui_*` and TypeScript extensions only if they enter scope.
+7. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.

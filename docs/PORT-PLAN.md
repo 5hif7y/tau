@@ -1,9 +1,9 @@
 # Plan de port: pi (TypeScript) a tau (C99)
 
-Fecha: 2026-10-28
+Fecha: 2026-10-29
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive
-(2026-10-28); quedan follow-ups opcionales. El bucle RPC JSONL cubre
+(2026-10-29); quedan follow-ups opcionales. El bucle RPC JSONL cubre
 prompt/eventos (incluidas imágenes base64 normalizadas a los límites del
 modelo), inspección de sesión, stats,
 compactación, model switching, creación/cambio/fork/clone y nombres de sesión,
@@ -16,10 +16,10 @@ pi con shim stdio y un lector de stdin que permite controles durante un prompt.
 La CLI `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes con
 sniffing de MIME. La paridad de `bash` está cerrada (registro, streaming y abort
 real) y la paridad HTML también (template autocontenido, temas, Markdown,
-metadatos y renderers). macOS compila y pasa la suite completa en CI para el
-último commit publicado; la rebanada local de adjuntos y providers
-personalizados queda pendiente de publicar. El backpressure de stdout sigue
-siendo bloqueante. M4
+metadatos y renderers). macOS compila y pasa la suite completa en CI para
+`3ca8e75`; el commit `e460bdb` (adjuntos, providers personalizados e interop
+con pi) está commiteado en local pero pendiente de push y de CI macOS. El
+backpressure de stdout sigue siendo bloqueante. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
@@ -713,7 +713,7 @@ GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agregan
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort` y
 `cli_rpc_bash_context`, para 73 tests. Con Node >=22 y la fuente de pi se agrega
 `cli_rpc_pi_client`, para 74 tests. macOS clang compila y pasa la suite en CI
-para el último commit publicado; esta rebanada local queda pendiente de CI. La
+para `3ca8e75`; el commit `e460bdb` está pendiente de push y de CI macOS. La
 superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado y la API C está
 instalada/exportada. Las imágenes base64 de RPC y de la API C se normalizan a
@@ -906,7 +906,18 @@ Divergencias de M5:
 
 Follow-ups opcionales ordenados:
 
-1. Retomar M6 (TUI).
+1. Publicar `e460bdb` y verificar la suite completa en CI macOS clang.
+2. Escritor de stdout no bloqueante con cola, para no bloquear el agente si el
+   consumidor deja de leer el pipe.
+3. Redimensionar WebP sobredimensionado (hoy se omite con hint) o fijar la
+   omisión como comportamiento definitivo.
+4. API asíncrona de tools para permitir overlap real; hoy los callbacks C son
+   síncronos y sólo se conserva el orden de eventos de `pi`.
+5. Streaming incremental de tokens en providers personalizados de la API C;
+   hoy devuelven una respuesta completa.
+6. `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
+   decide incorporarlas al alcance.
+7. Retomar M6 (TUI).
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -921,8 +932,9 @@ equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
 durante un prompt (hecho); paridad de `bash` (hecho); paridad HTML (hecho);
 imágenes base64 en `prompt`/`steer`/`follow_up` con normalización por límites
 de modelo (hecho); adjuntos `@file` (hecho); providers personalizados en la API
-C (hecho); compilación y suite verdes en Linux y macOS (hecho en el commit
-publicado). El cliente Python propio y el cliente TypeScript `RpcClient` de pi
+C (hecho); compilación y suite verdes en Linux (hecho para `e460bdb`) y macOS
+(pendiente de CI para `e460bdb`). El cliente Python propio y el cliente
+TypeScript `RpcClient` de pi
 funcionan como pruebas de interoperabilidad (el segundo con shim stdio y Node
 >=22). Queda M6.
 
