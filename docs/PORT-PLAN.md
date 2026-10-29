@@ -856,7 +856,9 @@ Divergencias de M5:
 
 Follow-ups opcionales ordenados:
 
-1. Retomar M6 (TUI).
+1. Normalización/redimensionado de imágenes RPC y exposición de imágenes en la
+   API C.
+2. Retomar M6 (TUI).
 
 La API C ya incluye steering/follow-up y acceso tipado a mensajes (ver
 `RESUMEN-40.md`). `branch_summary`/`custom_message` también están integrados en
