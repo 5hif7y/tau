@@ -6,6 +6,7 @@ between them. That gives the RPC loop real event boundaries at which to drain
 steer/follow-up/abort/clear_queue commands.
 """
 
+import base64
 import json
 import os
 import queue
@@ -15,6 +16,16 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+def fixture_base64(name):
+    path = os.path.join(os.path.dirname(__file__), "fixtures", "images", name)
+    with open(path, "rb") as image:
+        return base64.b64encode(image.read()).decode("ascii")
+
+
+JPG_B64 = fixture_base64("1x1.jpg")
+GIF_B64 = fixture_base64("1x1.gif")
 
 
 class Failure(Exception):
@@ -323,7 +334,7 @@ def run(tau):
                     "type": "steer",
                     "message": "queued steer",
                     "images": [
-                        {"type": "image", "data": "AQID", "mimeType": "image/jpeg"}
+                        {"type": "image", "data": JPG_B64, "mimeType": "image/jpeg"}
                     ],
                 }
             )
@@ -348,7 +359,7 @@ def run(tau):
             check(
                 any(
                     part.get("type") == "image"
-                    and part.get("data") == "AQID"
+                    and part.get("data") == JPG_B64
                     and part.get("mimeType") == "image/jpeg"
                     for part in steer_content
                 ),
@@ -368,7 +379,7 @@ def run(tau):
                     "type": "follow_up",
                     "message": "queued follow",
                     "images": [
-                        {"type": "image", "data": "BAUG", "mimeType": "image/gif"}
+                        {"type": "image", "data": GIF_B64, "mimeType": "image/gif"}
                     ],
                 }
             )
@@ -385,7 +396,7 @@ def run(tau):
             check(
                 any(
                     part.get("type") == "image"
-                    and part.get("data") == "BAUG"
+                    and part.get("data") == GIF_B64
                     and part.get("mimeType") == "image/gif"
                     for part in follow_content
                 ),

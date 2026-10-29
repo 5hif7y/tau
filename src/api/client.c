@@ -6,6 +6,7 @@
 #include "ai/model.h"
 #include "ai/provider.h"
 #include "coding/events.h"
+#include "coding/image.h"
 #include "coding/resources.h"
 #include "coding/session.h"
 #include "coding/tools.h"
@@ -24,6 +25,7 @@ struct tau_client {
 	tau_ai_faux faux;
 	tau_ai_auth auth;
 	const tau_ai_provider *provider;
+	const tau_ai_model *model_info;
 	tau_str model_id;
 	tau_str base_url;
 	tau_str cwd;
@@ -222,29 +224,171 @@ static tau_client_role client_role(tau_ai_role role) {
 	return TAU_CLIENT_ROLE_UNKNOWN;
 }
 
-static tau_status client_queue_text(tau_client *client, const char *text, bool follow_up,
-									tau_error *error) {
+static void client_image_options(const tau_client *client, tau_image_resize_options *options) {
+	tau_image_resize_options_init(options);
+	if (client->model_info == NULL) {
+		return;
+	}
+	if (client->model_info->image_max_width != 0) {
+		options->max_width = client->model_info->image_max_width;
+	}
+	if (client->model_info->image_max_height != 0) {
+		options->max_height = client->model_info->image_max_height;
+	}
+	if (client->model_info->image_max_bytes != 0) {
+		options->max_bytes = client->model_info->image_max_bytes;
+	}
+	if (client->model_info->image_jpeg_quality != 0) {
+		options->jpeg_quality = client->model_info->image_jpeg_quality;
+	}
+}
+
+static int client_append_hint(tau_str *hints, const char *hint, tau_err *err) {
+	if (hint == NULL || hint[0] == '\0') {
+		return TAU_OK;
+	}
+	if (hints->len != 0) {
+		int rc = tau_str_append_cstr(hints, "\n", err);
+		if (rc != TAU_OK) {
+			return rc;
+		}
+	}
+	return tau_str_append_cstr(hints, hint, err);
+}
+
+static int client_build_message(tau_client *client, const char *text,
+								const tau_client_image *images, size_t image_count,
+								tau_ai_message *message, tau_err *err) {
+	tau_image_resize_options options;
+	tau_ai_content *text_content;
+	tau_str hints;
+	size_t i;
+	int rc;
+
+	if (image_count != 0 && images == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "client", "images must not be NULL");
+		return TAU_ERR_INVALID;
+	}
+	tau_ai_message_init(message, TAU_AI_ROLE_USER, (int64_t)tau_wall_ms());
+	text_content = tau_ai_message_add(message, TAU_AI_CONTENT_TEXT, err);
+	if (text_content == NULL) {
+		tau_ai_message_free(message);
+		return err != NULL && err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+	}
+	rc = tau_ai_content_set_text(text_content, text != NULL ? text : "",
+								 text != NULL ? strlen(text) : 0, err);
+	if (rc != TAU_OK) {
+		tau_ai_message_free(message);
+		return rc;
+	}
+	if (image_count == 0) {
+		return TAU_OK;
+	}
+
+	client_image_options(client, &options);
+	tau_str_init(&hints);
+	for (i = 0; i < image_count; i++) {
+		const tau_client_image *image = &images[i];
+		tau_image_result processed;
+		tau_ai_content *content;
+
+		if (image->mime_type == NULL || image->data == NULL || image->data_len == 0) {
+			tau_err_set(err, TAU_ERR_INVALID, "client",
+						"image mime type, data and length are required");
+			rc = TAU_ERR_INVALID;
+			break;
+		}
+		tau_image_result_init(&processed);
+		rc = tau_image_process(image->data, image->data_len, image->mime_type, &options,
+							   &processed, err);
+		if (rc != TAU_OK) {
+			tau_str omitted;
+			int hint_rc;
+
+			if (rc == TAU_ERR_NOMEM) {
+				break;
+			}
+			tau_str_init(&omitted);
+			hint_rc = tau_str_append_cstr(&omitted, "[Image omitted: ", err);
+			if (hint_rc == TAU_OK) {
+				hint_rc = tau_str_append_cstr(
+					&omitted, err != NULL ? err->message : "invalid image", err);
+			}
+			if (hint_rc == TAU_OK) {
+				hint_rc = tau_str_append_cstr(&omitted, "]", err);
+			}
+			if (hint_rc == TAU_OK) {
+				hint_rc = client_append_hint(&hints, omitted.data, err);
+			}
+			tau_str_free(&omitted);
+			if (hint_rc != TAU_OK) {
+				rc = hint_rc;
+				break;
+			}
+			tau_err_clear(err);
+			rc = TAU_OK;
+			continue;
+		}
+		content = tau_ai_message_add(message, TAU_AI_CONTENT_IMAGE, err);
+		if (content == NULL) {
+			rc = err != NULL && err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+		} else {
+			rc = tau_ai_content_set_image(content, processed.mime_type, processed.data,
+										  processed.data_len, err);
+		}
+		if (rc == TAU_OK) {
+			rc = client_append_hint(&hints, processed.hint, err);
+		}
+		tau_image_result_free(&processed);
+		if (rc != TAU_OK) {
+			break;
+		}
+	}
+	if (rc == TAU_OK && hints.len != 0) {
+		tau_str combined;
+
+		tau_str_init(&combined);
+		if (text_content->text_len != 0) {
+			rc = tau_str_append(&combined, text_content->text, text_content->text_len, err);
+			if (rc == TAU_OK) {
+				rc = tau_str_append_cstr(&combined, "\n\n", err);
+			}
+		}
+		if (rc == TAU_OK) {
+			rc = tau_str_append(&combined, hints.data, hints.len, err);
+		}
+		if (rc == TAU_OK) {
+			rc = tau_ai_content_set_text(text_content, combined.data != NULL ? combined.data : "",
+										 combined.len, err);
+		}
+		tau_str_free(&combined);
+	}
+	tau_str_free(&hints);
+	if (rc != TAU_OK) {
+		tau_ai_message_free(message);
+	}
+	return rc;
+}
+
+static tau_status client_queue_common(tau_client *client, const char *text,
+									  const tau_client_image *images, size_t image_count,
+									  bool follow_up, tau_error *error) {
 	tau_ai_message message;
-	tau_ai_content *content;
 	tau_err err;
 	int rc;
 
 	public_error_clear(error);
-	if (client == NULL || text == NULL) {
-		public_error_set(error, TAU_STATUS_INVALID, "client and text are required");
+	if (client == NULL || (text == NULL && image_count == 0)) {
+		public_error_set(error, TAU_STATUS_INVALID, "client and text or images are required");
 		return TAU_STATUS_INVALID;
 	}
-	tau_err_clear(&err);
-	tau_ai_message_init(&message, TAU_AI_ROLE_USER, (int64_t)tau_wall_ms());
-	content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, &err);
-	if (content == NULL) {
-		if (err.code == TAU_OK) {
-			tau_err_set(&err, TAU_ERR_NOMEM, "client", "out of memory queueing message");
-		}
-		rc = err.code;
-	} else {
-		rc = tau_ai_content_set_text(content, text, strlen(text), &err);
+	if (image_count != 0 && images == NULL) {
+		public_error_set(error, TAU_STATUS_INVALID, "images must not be NULL");
+		return TAU_STATUS_INVALID;
 	}
+	memset(&message, 0, sizeof(message));
+	tau_err_clear(&err);
+	rc = client_build_message(client, text, images, image_count, &message, &err);
 	if (rc == TAU_OK) {
 		rc = follow_up ? tau_agent_follow_up(client->agent, &message, &err)
 					   : tau_agent_steer(client->agent, &message, &err);
@@ -359,6 +503,7 @@ tau_client *tau_client_new(const tau_client_config *config, tau_error *error) {
 		goto fail;
 	}
 	model_info = tau_ai_catalog_find(spec.provider, spec.id);
+	client->model_info = model_info;
 	if (strcmp(spec.provider, "faux") == 0) {
 		api = "faux";
 	} else if (model_info != NULL) {
@@ -483,25 +628,41 @@ fail:
 	return NULL;
 }
 
-tau_status tau_client_prompt(tau_client *client, const char *text, tau_error *error) {
+static tau_status client_prompt_common(tau_client *client, const char *text,
+									   const tau_client_image *images, size_t image_count,
+									   tau_error *error) {
+	tau_ai_message message;
 	tau_err err;
 	int rc;
 
 	public_error_clear(error);
-	if (client == NULL || text == NULL) {
-		public_error_set(error, TAU_STATUS_INVALID, "client and text are required");
+	if (client == NULL || (text == NULL && image_count == 0)) {
+		public_error_set(error, TAU_STATUS_INVALID, "client and text or images are required");
+		return TAU_STATUS_INVALID;
+	}
+	if (image_count != 0 && images == NULL) {
+		public_error_set(error, TAU_STATUS_INVALID, "images must not be NULL");
 		return TAU_STATUS_INVALID;
 	}
 	if (client->prompting) {
 		public_error_set(error, TAU_STATUS_STATE, "a prompt is already running");
 		return TAU_STATUS_STATE;
 	}
+	memset(&message, 0, sizeof(message));
+	tau_err_clear(&err);
+	rc = client_build_message(client, text, images, image_count, &message, &err);
+	if (rc != TAU_OK) {
+		client->error = err;
+		public_error_from_internal(error, &err, "invalid prompt input");
+		return status_from_code((tau_err_code)rc);
+	}
 	client->prompting = true;
 	client->failed = false;
 	tau_err_clear(&client->error);
 	tau_str_clear(&client->last_text);
 	tau_err_clear(&err);
-	rc = tau_agent_prompt(client->agent, text, &err);
+	rc = tau_agent_prompt_message(client->agent, &message, &err);
+	tau_ai_message_free(&message);
 	if (rc == TAU_OK && client->failed) {
 		rc = client->error.code != TAU_OK ? client->error.code : TAU_ERR_STATE;
 		if (client->error.message[0] == '\0') {
@@ -544,6 +705,16 @@ tau_status tau_client_prompt(tau_client *client, const char *text, tau_error *er
 	return TAU_STATUS_OK;
 }
 
+tau_status tau_client_prompt(tau_client *client, const char *text, tau_error *error) {
+	return client_prompt_common(client, text, NULL, 0, error);
+}
+
+tau_status tau_client_prompt_images(tau_client *client, const char *text,
+									const tau_client_image *images, size_t image_count,
+									tau_error *error) {
+	return client_prompt_common(client, text, images, image_count, error);
+}
+
 void tau_client_abort(tau_client *client) {
 	if (client != NULL) {
 		tau_agent_abort(client->agent);
@@ -551,11 +722,23 @@ void tau_client_abort(tau_client *client) {
 }
 
 tau_status tau_client_steer(tau_client *client, const char *text, tau_error *error) {
-	return client_queue_text(client, text, false, error);
+	return client_queue_common(client, text, NULL, 0, false, error);
 }
 
 tau_status tau_client_follow_up(tau_client *client, const char *text, tau_error *error) {
-	return client_queue_text(client, text, true, error);
+	return client_queue_common(client, text, NULL, 0, true, error);
+}
+
+tau_status tau_client_steer_images(tau_client *client, const char *text,
+								   const tau_client_image *images, size_t image_count,
+								   tau_error *error) {
+	return client_queue_common(client, text, images, image_count, false, error);
+}
+
+tau_status tau_client_follow_up_images(tau_client *client, const char *text,
+									   const tau_client_image *images, size_t image_count,
+									   tau_error *error) {
+	return client_queue_common(client, text, images, image_count, true, error);
 }
 
 void tau_client_clear_queues(tau_client *client) {
@@ -573,6 +756,57 @@ const char *tau_client_last_text(const tau_client *client) {
 
 size_t tau_client_message_count(const tau_client *client) {
 	return client != NULL ? tau_agent_message_count(client->agent) : 0;
+}
+
+static size_t client_message_image_count(const tau_ai_message *message) {
+	size_t count = 0;
+	size_t i;
+
+	for (i = 0; message != NULL && i < message->content_len; i++) {
+		const tau_ai_content *content = &message->content[i];
+		size_t j;
+
+		if (content->type == TAU_AI_CONTENT_IMAGE) {
+			count++;
+		}
+		if (content->type == TAU_AI_CONTENT_TOOL_RESULT) {
+			for (j = 0; j < content->part_len; j++) {
+				if (content->parts[j].type == TAU_AI_CONTENT_IMAGE) {
+					count++;
+				}
+			}
+		}
+	}
+	return count;
+}
+
+static const tau_ai_content *client_message_image_at(const tau_ai_message *message,
+													 size_t image_index) {
+	size_t seen = 0;
+	size_t i;
+
+	for (i = 0; message != NULL && i < message->content_len; i++) {
+		const tau_ai_content *content = &message->content[i];
+		size_t j;
+
+		if (content->type == TAU_AI_CONTENT_IMAGE) {
+			if (seen == image_index) {
+				return content;
+			}
+			seen++;
+		}
+		if (content->type == TAU_AI_CONTENT_TOOL_RESULT) {
+			for (j = 0; j < content->part_len; j++) {
+				if (content->parts[j].type == TAU_AI_CONTENT_IMAGE) {
+					if (seen == image_index) {
+						return &content->parts[j];
+					}
+					seen++;
+				}
+			}
+		}
+	}
+	return NULL;
 }
 
 tau_status tau_client_message_at(tau_client *client, size_t index, tau_client_message *out,
@@ -613,8 +847,37 @@ tau_status tau_client_message_at(tau_client *client, size_t index, tau_client_me
 	out->role = client_role(messages[index].role);
 	out->timestamp_ms = messages[index].timestamp_ms;
 	out->content_count = messages[index].content_len;
+	out->image_count = client_message_image_count(&messages[index]);
 	out->text = client->message_text.data != NULL ? client->message_text.data : "";
 	out->text_len = client->message_text.len;
+	return TAU_STATUS_OK;
+}
+
+tau_status tau_client_message_image_at(tau_client *client, size_t index, size_t image_index,
+									  tau_client_image_view *out, tau_error *error) {
+	const tau_ai_message *messages;
+	const tau_ai_content *image;
+	size_t count;
+
+	public_error_clear(error);
+	if (client == NULL || out == NULL) {
+		public_error_set(error, TAU_STATUS_INVALID, "client and out are required");
+		return TAU_STATUS_INVALID;
+	}
+	count = tau_agent_message_count(client->agent);
+	messages = tau_agent_messages(client->agent);
+	if (index >= count || messages == NULL) {
+		public_error_set(error, TAU_STATUS_INVALID, "message index out of range");
+		return TAU_STATUS_INVALID;
+	}
+	image = client_message_image_at(&messages[index], image_index);
+	if (image == NULL) {
+		public_error_set(error, TAU_STATUS_INVALID, "image index out of range");
+		return TAU_STATUS_INVALID;
+	}
+	out->mime_type = image->mime_type != NULL ? image->mime_type : "";
+	out->data = image->data;
+	out->data_len = image->data_len;
 	return TAU_STATUS_OK;
 }
 

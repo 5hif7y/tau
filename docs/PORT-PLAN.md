@@ -4,7 +4,8 @@ Fecha: 2026-10-28
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive
 (2026-10-28); quedan follow-ups opcionales. El bucle RPC JSONL cubre
-prompt/eventos (incluidas imágenes base64), inspección de sesión, stats,
+prompt/eventos (incluidas imágenes base64 normalizadas a los límites del
+modelo), inspección de sesión, stats,
 compactación, model switching, creación/cambio/fork/clone y nombres de sesión,
 thinking levels, modos de cola, descubrimiento de comandos, `bash` y
 `export_html`. La API C estable está
@@ -391,7 +392,7 @@ Política: mínimo de dependencias de sistema; lo demás vendorizado y fijado.
 | JSON | `yyjson` | Vendorizado |
 | Unicode | `utf8proc` | Vendorizado |
 | SQLite (sesiones/telemetría opcional) | `sqlite3` amalgamation | Vendorizado (M8+) |
-| Imágenes (decode/resize) | `stb_image`, `stb_image_resize2` | Vendorizado |
+| Imágenes (decode/resize/encode) | `stb_image`, `stb_image_resize2`, `stb_image_write` | Vendorizado |
 | Markdown | parser propio mínimo o `md4c` | Vendorizado (M6) |
 | YAML frontmatter | subconjunto propio | Propio |
 | Glob/ignore | implementación propia | Propio |
@@ -697,13 +698,17 @@ respuestas/eventos por stdout. Comandos soportados:
 resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
 
-Estado actual (2026-10-28): los 62 tests CTest base pasan en Debug GCC, Release
+Estado actual (2026-10-28): los 63 tests CTest base pasan en Debug GCC, Release
 GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agregan
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort` y
-`cli_rpc_bash_context`, para 66 tests. macOS clang compila y pasa los 66 tests
+`cli_rpc_bash_context`, para 67 tests. macOS clang compila y pasa los 67 tests
 en CI. La superficie inicial de comandos RPC está cubierta, la respuesta de
 `prompt` se emite en preflight, el cierre por señales está implementado y la API
-C está instalada/exportada. La paridad de `bash` está cerrada: registra
+C está instalada/exportada. Las imágenes base64 de RPC y de la API C se
+normalizan a los límites del modelo (2000x2000, 4.5 MiB de base64, JPEG calidad
+80): PNG/JPEG/GIF/WebP pequeños pasan sin cambios, BMP se convierte a PNG y las
+imágenes raster sobredimensionadas se redimensionan/re-codifican. WebP
+sobredimensionado se omite con un hint porque stb no puede redimensionarlo. La paridad de `bash` está cerrada: registra
 `bashExecution`, emite `bash_execution_update`, soporta `abort_bash` real y
 proyecta el contexto con `excludeFromContext`. La paridad HTML también está
 cerrada: template autocontenido, temas claro/oscuro, Markdown server-side,
@@ -716,8 +721,9 @@ RPC canónicos), `RESUMEN-33.md` (cola idle de steering/follow-up),
 `RESUMEN-36.md` (paridad de bash), `RESUMEN-37.md` (paridad HTML),
 `RESUMEN-38.md` (consistencia de `messageCount`), `RESUMEN-39.md`
 (`custom_message`/`branch_summary`), `RESUMEN-40.md` (API C con
-steering/follow-up y mensajes tipados) y `RESUMEN-41.md` (imágenes base64 en
-RPC). En idle,
+steering/follow-up y mensajes tipados), `RESUMEN-41.md` (imágenes base64 en
+RPC) y `RESUMEN-42.md` (normalización/redimensionado de imágenes y API C de
+imágenes). En idle,
 `steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y
 se entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas
 listas. `prompt`, `steer` y `follow_up` aceptan el array `images` de `pi` con
@@ -740,16 +746,18 @@ Entregables:
   `RESUMEN-39.md`)
 - Cola idle de `steer`/`follow_up`, evento `queue_update` y `clear_queue`.
   (hecha)
-- Imágenes base64 en `prompt`/`steer`/`follow_up`, conservadas en colas,
-  sesión, `get_messages` y eventos. (hecha; ver `RESUMEN-41.md`)
+- Imágenes base64 en `prompt`/`steer`/`follow_up`, normalizadas a los límites
+  del modelo, conservadas en colas, sesión, `get_messages` y eventos. (hecha;
+  ver `RESUMEN-41.md` y `RESUMEN-42.md`)
 - Backpressure en stdout. (hecha: `fwrite`/`fflush` bloqueantes; un pipe lleno
   bloquea al productor/consumidor, EPIPE y errores de flush se convierten en
   `TAU_ERR_IO`; prueba de 300 respuestas en `RESUMEN-34.md`. stdin se drena en
   un hilo lector con cola mutex/cond; ver `RESUMEN-35.md`)
 - Cierre ordenado por SIGINT/SIGTERM/SIGHUP y respuesta de `prompt` en
   preflight. (hecho)
-- API C estable (`include/tau/`) para SDK embebido, con steering/follow-up y
-  vista tipada de mensajes. (hecha; ver `RESUMEN-40.md`)
+- API C estable (`include/tau/`) para SDK embebido, con steering/follow-up,
+  imágenes en prompt/steer/follow-up y vista tipada de mensajes e imágenes.
+  (hecha; ver `RESUMEN-40.md` y `RESUMEN-42.md`)
 - Cliente RPC externo de interoperabilidad. (hecho: `test/rpc_client.py` y test
   opcional `cli_rpc_python` cuando hay Python 3)
 - Concurrencia de control durante un prompt e imágenes en colas vivas. (hecha:
@@ -759,7 +767,7 @@ Entregables:
 - Python 3 es una dependencia opcional sólo de test; no se enlaza con `tau` ni
   se instala con la biblioteca.
 - Verificación de compilación y suite en macOS. (hecha en CI: macOS clang,
-  66 tests; ver `RESUMEN-32.md`, `RESUMEN-35.md`, `RESUMEN-36.md` y
+  67 tests; ver `RESUMEN-32.md`, `RESUMEN-35.md`, `RESUMEN-36.md` y
   `RESUMEN-37.md`)
 
 API C embebida:
@@ -767,19 +775,23 @@ API C embebida:
 - `include/tau/client.h` y `include/tau/tau.h`: `tau_client` opaco,
   `tau_status`, `tau_error` propiedad del caller, `tau_client_config`,
   `tau_client_event`, callback de eventos JSON, `tau_client_role`,
-  `tau_client_message`, steering/follow-up y `clear_queues`.
+  `tau_client_message`, `tau_client_image`, `tau_client_image_view`,
+  steering/follow-up con imágenes y `clear_queues`.
 - `src/api/client.c`: resuelve modelo/auth/base URL, crea el provider (faux o
   wire), las siete tools, el system prompt y la sesión; carga el historial de la
-  rama activa, ejecuta un prompt síncrono, persiste cada `message_end`, expone
-  el último texto, permite abort, encola steering/follow-up y construye una
-  vista de mensaje con rol, timestamp, número de bloques y texto concatenado.
+  rama activa, normaliza imágenes con los límites del modelo, ejecuta un prompt
+  síncrono, persiste cada `message_end`, expone el último texto, permite abort,
+  encola steering/follow-up con imágenes y construye una vista de mensaje con
+  rol, timestamp, número de bloques, número de imágenes y texto concatenado.
 - CMake instala `libtau_core.a`, `libtau_yyjson.a`, `libtau_utf8proc.a`,
-  `include/tau/` y `tauConfig.cmake`/`tauTargets.cmake`; un consumidor externo
-  con `find_package(tau)` compila y ejecuta un prompt faux.
-- `test_embedded` usa solo headers públicos y cubre 99 checks: sesión en
+  `libtau_stb.a`, `include/tau/` y `tauConfig.cmake`/`tauTargets.cmake`; un
+  consumidor externo con `find_package(tau)` compila y ejecuta un prompt faux.
+- `test_embedded` usa solo headers públicos y cubre 151 checks: sesión en
   memoria, sesión en archivo, reapertura, eventos JSON, texto final, conteo de
   mensajes, ids/rutas, errores de configuración, steering, follow-up,
-  `clear_queues`, vista tipada de mensajes y timestamps.
+  `clear_queues`, vista tipada de mensajes y timestamps, prompt/steer/follow-up
+  con imágenes, resize con hint, omisión de WebP sobredimensionado y vistas de
+  imágenes top-level.
 
 Divergencias de M5:
 
@@ -842,9 +854,11 @@ Divergencias de M5:
 - La API C ejecuta un prompt a la vez y devuelve el texto final del assistant.
   Desde el callback de eventos permite encolar steering/follow-up y limpiar
   colas; `tau_client_message_at` expone una vista tipada de rol, timestamp,
-  número de bloques y texto concatenado (sin argumentos de tool calls ni
-  imágenes). No expone providers personalizados ni streaming incremental
-  propio. Los eventos se entregan como JSON con los nombres de `pi`.
+  número de bloques, número de imágenes y texto concatenado (sin argumentos de
+  tool calls), y `tau_client_message_image_at` devuelve vistas prestadas de
+  imágenes top-level o dentro de tool results. No expone providers
+  personalizados ni streaming incremental propio. Los eventos se entregan como
+  JSON con los nombres de `pi`.
 - `tau_client_new` exige `model`; no hay modelo por defecto. Una sesión
   existente debe tener el mismo cwd que el cliente.
 - La API C no carga settings, trust, `AGENTS.md`/`CLAUDE.md`, skills ni prompt
@@ -856,22 +870,20 @@ Divergencias de M5:
 
 Follow-ups opcionales ordenados:
 
-1. Normalización/redimensionado de imágenes RPC y exposición de imágenes en la
-   API C.
-2. Retomar M6 (TUI).
+1. Retomar M6 (TUI).
 
-La API C ya incluye steering/follow-up y acceso tipado a mensajes (ver
-`RESUMEN-40.md`). `branch_summary`/`custom_message` también están integrados en
-contexto, `get_messages`, `messageCount` y HTML (ver `RESUMEN-39.md`). Las
-imágenes base64 ya están aceptadas en RPC (ver `RESUMEN-41.md`); quedan como
-follow-up opcional la normalización/redimensionado por límites de modelo y la
-exposición de imágenes en la API C.
+La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes
+(ver `RESUMEN-40.md` y `RESUMEN-42.md`). `branch_summary`/`custom_message`
+también están integrados en contexto, `get_messages`, `messageCount` y HTML
+(ver `RESUMEN-39.md`). Las imágenes base64 de RPC y de la API C ya se
+normalizan/redimensionan según los límites del modelo (ver `RESUMEN-41.md` y
+`RESUMEN-42.md`).
 
 Aceptación: el cliente RPC de `pi` funciona sin cambios; suite de comandos
 equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
 durante un prompt (hecho); paridad de `bash` (hecho); paridad HTML (hecho);
-imágenes base64 en `prompt`/`steer`/`follow_up` (hecho); compilación y suite
-verdes en Linux y macOS (hecho). El cliente Python propio funciona como prueba
+imágenes base64 en `prompt`/`steer`/`follow_up` con normalización por límites
+de modelo (hecho); compilación y suite verdes en Linux y macOS (hecho). El cliente Python propio funciona como prueba
 de interoperabilidad, pero el cliente TypeScript de `pi` y la suite equivalente
 siguen pendientes. Queda M6.
 

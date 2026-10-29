@@ -1,5 +1,6 @@
 #include <tau/tau.h>
 
+#include "support/test_fixture.h"
 #include "test.h"
 
 #include <stdio.h>
@@ -211,6 +212,146 @@ static void test_file_session(const char *dir) {
 	tau_client_free(client);
 }
 
+static bool find_user_message(tau_client *client, const char *needle, size_t *index) {
+	size_t count = tau_client_message_count(client);
+	size_t i;
+
+	for (i = 0; i < count; i++) {
+		tau_client_message message;
+		tau_error error;
+
+		if (tau_client_message_at(client, i, &message, &error) != TAU_STATUS_OK) {
+			return false;
+		}
+		if (message.role == TAU_CLIENT_ROLE_USER && message.text != NULL &&
+			strstr(message.text, needle) != NULL) {
+			*index = i;
+			return true;
+		}
+	}
+	return false;
+}
+
+static void test_images(const char *dir) {
+	tau_client_config config;
+	tau_client *client;
+	tau_client_image image;
+	tau_client_image_view view;
+	tau_client_message message;
+	tau_error error;
+	tau_err fixture_err;
+	char *png = NULL;
+	char *wide = NULL;
+	char *webp = NULL;
+	size_t png_len = 0;
+	size_t wide_len = 0;
+	size_t webp_len = 0;
+	size_t index = 0;
+
+	tau_err_clear(&fixture_err);
+	TAU_CHECK_INT_EQ(tau_test_fixture_load("images/1x1.png", &png, &png_len, &fixture_err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_test_fixture_load("images/wide.png", &wide, &wide_len, &fixture_err),
+					 TAU_OK);
+	TAU_CHECK_INT_EQ(tau_test_fixture_load("images/wide.webp", &webp, &webp_len, &fixture_err),
+					 TAU_OK);
+	memset(&config, 0, sizeof(config));
+	config.model = "faux/faux";
+	config.cwd = dir;
+	config.faux_text = "image response";
+	client = tau_client_new(&config, &error);
+	TAU_CHECK(client != NULL);
+	if (client == NULL) {
+		free(png);
+		free(wide);
+		free(webp);
+		return;
+	}
+
+	image.mime_type = "image/png";
+	image.data = png;
+	image.data_len = png_len;
+	TAU_CHECK_INT_EQ(tau_client_prompt_images(client, "with image", &image, 1, &error),
+					 TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(tau_client_message_count(client), 2);
+	TAU_CHECK_INT_EQ(tau_client_message_at(client, 0, &message, &error), TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(message.role, TAU_CLIENT_ROLE_USER);
+	TAU_CHECK_STR_EQ(message.text, "with image");
+	TAU_CHECK_INT_EQ(message.image_count, 1);
+	TAU_CHECK_INT_EQ(tau_client_message_image_at(client, 0, 0, &view, &error), TAU_STATUS_OK);
+	TAU_CHECK_STR_EQ(view.mime_type, "image/png");
+	TAU_CHECK_INT_EQ(view.data_len, png_len);
+	TAU_CHECK_MEM_EQ(view.data, png, png_len);
+	TAU_CHECK_INT_EQ(tau_client_message_image_at(client, 0, 1, &view, &error),
+					 TAU_STATUS_INVALID);
+
+	TAU_CHECK_INT_EQ(tau_client_prompt_images(client, NULL, &image, 1, &error), TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(tau_client_message_count(client), 4);
+	TAU_CHECK_INT_EQ(tau_client_message_at(client, 2, &message, &error), TAU_STATUS_OK);
+	TAU_CHECK_STR_EQ(message.text, "");
+	TAU_CHECK_INT_EQ(message.image_count, 1);
+
+	image.data = wide;
+	image.data_len = wide_len;
+	TAU_CHECK_INT_EQ(tau_client_prompt_images(client, "wide image", &image, 1, &error),
+					 TAU_STATUS_OK);
+	TAU_CHECK(find_user_message(client, "wide image", &index));
+	TAU_CHECK_INT_EQ(tau_client_message_at(client, index, &message, &error), TAU_STATUS_OK);
+	TAU_CHECK(strstr(message.text, "original 2001x1, displayed at 2000x1") != NULL);
+	TAU_CHECK_INT_EQ(message.image_count, 1);
+	TAU_CHECK_INT_EQ(tau_client_message_image_at(client, index, 0, &view, &error),
+					 TAU_STATUS_OK);
+	TAU_CHECK_STR_EQ(view.mime_type, "image/png");
+	TAU_CHECK(view.data_len >= 8);
+	TAU_CHECK_MEM_EQ(view.data, "\x89PNG\r\n\x1a\n", 8);
+
+	image.mime_type = "image/webp";
+	image.data = webp;
+	image.data_len = webp_len;
+	TAU_CHECK_INT_EQ(tau_client_prompt_images(client, "wide webp", &image, 1, &error),
+					 TAU_STATUS_OK);
+	TAU_CHECK(find_user_message(client, "wide webp", &index));
+	TAU_CHECK_INT_EQ(tau_client_message_at(client, index, &message, &error), TAU_STATUS_OK);
+	TAU_CHECK(strstr(message.text, "[Image omitted:") != NULL);
+	TAU_CHECK(strstr(message.text, "cannot be resized") != NULL);
+	TAU_CHECK_INT_EQ(message.image_count, 0);
+
+	image.mime_type = "image/png";
+	image.data = png;
+	image.data_len = png_len;
+	TAU_CHECK_INT_EQ(tau_client_steer_images(client, "steer image", &image, 1, &error),
+					 TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(tau_client_prompt(client, "consume steer", &error), TAU_STATUS_OK);
+	TAU_CHECK(find_user_message(client, "steer image", &index));
+	TAU_CHECK_INT_EQ(tau_client_message_at(client, index, &message, &error), TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(message.image_count, 1);
+	TAU_CHECK_INT_EQ(tau_client_message_image_at(client, index, 0, &view, &error),
+					 TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(view.data_len, png_len);
+	TAU_CHECK_MEM_EQ(view.data, png, png_len);
+
+	TAU_CHECK_INT_EQ(tau_client_follow_up_images(client, "follow image", &image, 1, &error),
+					 TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(tau_client_prompt(client, "consume follow", &error), TAU_STATUS_OK);
+	TAU_CHECK(find_user_message(client, "follow image", &index));
+	TAU_CHECK_INT_EQ(tau_client_message_at(client, index, &message, &error), TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(message.image_count, 1);
+
+	TAU_CHECK_INT_EQ(tau_client_prompt_images(client, "bad", NULL, 1, &error),
+					 TAU_STATUS_INVALID);
+	TAU_CHECK_INT_EQ(tau_client_prompt_images(client, NULL, NULL, 0, &error),
+					 TAU_STATUS_INVALID);
+	TAU_CHECK_INT_EQ(tau_client_steer_images(client, NULL, NULL, 0, &error),
+					 TAU_STATUS_INVALID);
+	TAU_CHECK_INT_EQ(tau_client_message_image_at(client, 0, 99, &view, &error),
+					 TAU_STATUS_INVALID);
+
+	tau_client_free(client);
+	free(png);
+	free(wide);
+	free(webp);
+}
+
 static void test_errors(const char *dir) {
 	tau_client_config config;
 	tau_client *client;
@@ -245,6 +386,7 @@ int main(void) {
 	test_in_memory(dir);
 	test_follow_up_and_clear(dir);
 	test_file_session(dir);
+	test_images(dir);
 	test_errors(dir);
 	if (snprintf(path, sizeof(path), "%s/session.jsonl", dir) > 0) {
 		(void)unlink(path);

@@ -59,6 +59,23 @@ target_include_directories(tau_utf8proc SYSTEM PUBLIC
 	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/utf8proc>)
 set_target_properties(tau_utf8proc PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+add_library(tau_stb STATIC
+	third_party/stb/stb_image_impl.c
+	third_party/stb/stb_image_resize2_impl.c
+	third_party/stb/stb_image_write_impl.c)
+target_include_directories(tau_stb SYSTEM PUBLIC
+	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb>)
+set_target_properties(tau_stb PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+# Upstream stb intentionally relies on two's-complement signed shifts in its
+# JPEG writer. Keep AddressSanitizer enabled for the vendored code, but do not
+# let UBSan turn that known upstream behavior into a test failure.
+if(TAU_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(tau_stb PRIVATE -fno-sanitize=undefined)
+endif()
+if(UNIX AND NOT APPLE)
+	target_link_libraries(tau_stb PUBLIC m)
+endif()
+
 add_library(tau_core STATIC
 	src/agent/agent.c
 	src/agent/loop.c
@@ -69,6 +86,7 @@ add_library(tau_core STATIC
 	src/coding/compaction.c
 	src/coding/events.c
 	src/coding/export_html.c
+	src/coding/image.c
 	src/coding/prompts.c
 	src/coding/resources.c
 	src/coding/session.c
@@ -112,7 +130,7 @@ target_include_directories(tau_core PUBLIC
 	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
 	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 	$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-target_link_libraries(tau_core PUBLIC tau_yyjson tau_utf8proc CURL::libcurl Threads::Threads)
+target_link_libraries(tau_core PUBLIC tau_yyjson tau_utf8proc tau_stb CURL::libcurl Threads::Threads)
 target_link_libraries(tau_core PRIVATE $<BUILD_INTERFACE:tau_warnings>)
 
 add_executable(tau src/cli/main.c src/cli/rpc.c)
@@ -129,7 +147,7 @@ if(TAU_BUILD_TESTS)
 	)
 endif()
 
-install(TARGETS tau_core tau_yyjson tau_utf8proc
+install(TARGETS tau_core tau_yyjson tau_utf8proc tau_stb
 	EXPORT tauTargets
 	ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 	LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}

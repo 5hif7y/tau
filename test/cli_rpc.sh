@@ -7,6 +7,11 @@ tmp=$(mktemp -d)
 # while the RPC process reports paths from its physical working directory.
 tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+png_b64=$(base64 <"$script_dir/fixtures/images/1x1.png" | tr -d '\n')
+jpg_b64=$(base64 <"$script_dir/fixtures/images/1x1.jpg" | tr -d '\n')
+wide_b64=$(base64 <"$script_dir/fixtures/images/wide.png" | tr -d '\n')
+webp_b64=$(base64 <"$script_dir/fixtures/images/wide.webp" | tr -d '\n')
 
 agent=$tmp/agent
 project=$tmp/project
@@ -315,20 +320,20 @@ expect '"autoCompactionEnabled":true'
 
 # Idle steer/follow_up queue input for the next prompt; clear_queue returns and
 # empties both queues.
-if ! out=$(run_rpc --no-session --faux-text "queued response" <<'EOF'
+if ! out=$(run_rpc --no-session --faux-text "queued response" <<EOF
 {"id":"state0","type":"get_state"}
 {"id":"steer","type":"steer","message":"steer one"}
 {"id":"follow","type":"follow_up","message":"follow one"}
 {"id":"state1","type":"get_state"}
 {"id":"clear","type":"clear_queue"}
 {"id":"state2","type":"get_state"}
-{"id":"steer2","type":"steer","message":"steer two","images":[{"type":"image","data":"AAAA","mimeType":"image/png"}]}
+{"id":"steer2","type":"steer","message":"steer two","images":[{"type":"image","data":"$png_b64","mimeType":"image/png"}]}
 {"id":"follow2","type":"follow_up","message":"follow two"}
 {"id":"empty","type":"steer","message":""}
 {"id":"badimg","type":"steer","message":"bad image","images":[{"type":"image","data":"***","mimeType":"image/png"}]}
 {"id":"badtype","type":"steer","message":"bad image","images":[{"type":"text","data":"AAAA","mimeType":"image/png"}]}
 {"id":"badmime","type":"steer","message":"bad image","images":[{"type":"image","data":"AAAA"}]}
-{"id":"prompt","type":"prompt","message":"main","images":[{"type":"image","data":"AQID","mimeType":"image/jpeg"}]}
+{"id":"prompt","type":"prompt","message":"main","images":[{"type":"image","data":"$jpg_b64","mimeType":"image/jpeg"}]}
 {"id":"state3","type":"get_state"}
 {"id":"messages","type":"get_messages"}
 EOF
@@ -357,17 +362,17 @@ expect 'image mimeType is required'
 expect '"id":"prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}'
 expect_line '"id":"state3"' '"pendingMessageCount":0'
 expect_line '"id":"messages"' '"text":"steer two"'
-expect_line '"id":"messages"' '"type":"image","data":"AAAA","mimeType":"image/png"'
+expect_line '"id":"messages"' "\"type\":\"image\",\"data\":\"$png_b64\",\"mimeType\":\"image/png\""
 expect_line '"id":"messages"' '"text":"main"'
-expect_line '"id":"messages"' '"type":"image","data":"AQID","mimeType":"image/jpeg"'
+expect_line '"id":"messages"' "\"type\":\"image\",\"data\":\"$jpg_b64\",\"mimeType\":\"image/jpeg\""
 expect_line '"id":"messages"' '"text":"follow two"'
 expect_line_not '"id":"messages"' '"text":"steer one"'
 expect_line_not '"id":"messages"' '"text":"follow one"'
 
 # Image attachments survive session persistence and a fresh process.
 image_session=$tmp/image-session.jsonl
-if ! out=$(run_rpc --session "$image_session" --faux-text ok <<'EOF'
-{"id":"p","type":"prompt","message":"persist image","images":[{"type":"image","data":"AQID","mimeType":"image/jpeg"}]}
+if ! out=$(run_rpc --session "$image_session" --faux-text ok <<EOF
+{"id":"p","type":"prompt","message":"persist image","images":[{"type":"image","data":"$jpg_b64","mimeType":"image/jpeg"}]}
 EOF
 ); then
 	fail "image persistence RPC session failed"
@@ -379,7 +384,31 @@ EOF
 	fail "image reload RPC session failed"
 fi
 expect_line '"id":"messages"' '"text":"persist image"'
-expect_line '"id":"messages"' '"type":"image","data":"AQID","mimeType":"image/jpeg"'
+expect_line '"id":"messages"' "\"type\":\"image\",\"data\":\"$jpg_b64\",\"mimeType\":\"image/jpeg\""
+
+# Oversized images are resized to the model's inline limits and carry a
+# dimension hint in the user text.
+if ! out=$(run_rpc --no-session --faux-text ok <<EOF
+{"id":"p","type":"prompt","message":"wide image","images":[{"type":"image","data":"$wide_b64","mimeType":"image/png"}]}
+{"id":"messages","type":"get_messages"}
+EOF
+); then
+	fail "wide image RPC session failed"
+fi
+expect_line '"id":"messages"' '"type":"image"'
+expect_line '"id":"messages"' '[Image: original 2001x1, displayed at 2000x1.'
+
+# Oversized WebP cannot be resized by stb, so it is omitted with a hint while
+# the rest of the prompt proceeds.
+if ! out=$(run_rpc --no-session --faux-text ok <<EOF
+{"id":"p","type":"prompt","message":"wide webp","images":[{"type":"image","data":"$webp_b64","mimeType":"image/webp"}]}
+{"id":"messages","type":"get_messages"}
+EOF
+); then
+	fail "wide webp RPC session failed"
+fi
+expect_line '"id":"messages"' '"text":"wide webp'
+expect_line '"id":"messages"' '[Image omitted: WebP image exceeds the inline limits and cannot be resized]'
 
 # Session creation, naming, parentSession, and fork-message discovery.
 session_a=$tmp/session-a.jsonl

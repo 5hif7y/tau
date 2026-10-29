@@ -3,6 +3,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#define IMAGE_MAX_WIDTH 2000u
+#define IMAGE_MAX_HEIGHT 2000u
+#define IMAGE_MAX_BYTES ((size_t)4718592)
+#define IMAGE_JPEG_QUALITY 80u
+
 static const tau_ai_model catalog[] = {
 	{
 		"anthropic",
@@ -15,6 +20,10 @@ static const tau_ai_model catalog[] = {
 		true,
 		true,
 		true,
+		IMAGE_MAX_WIDTH,
+		IMAGE_MAX_HEIGHT,
+		IMAGE_MAX_BYTES,
+		IMAGE_JPEG_QUALITY,
 	},
 	{
 		"anthropic",
@@ -27,6 +36,10 @@ static const tau_ai_model catalog[] = {
 		true,
 		true,
 		true,
+		IMAGE_MAX_WIDTH,
+		IMAGE_MAX_HEIGHT,
+		IMAGE_MAX_BYTES,
+		IMAGE_JPEG_QUALITY,
 	},
 	{
 		"openai",
@@ -39,6 +52,10 @@ static const tau_ai_model catalog[] = {
 		false,
 		true,
 		true,
+		IMAGE_MAX_WIDTH,
+		IMAGE_MAX_HEIGHT,
+		IMAGE_MAX_BYTES,
+		IMAGE_JPEG_QUALITY,
 	},
 	{
 		"openai",
@@ -51,6 +68,10 @@ static const tau_ai_model catalog[] = {
 		true,
 		true,
 		true,
+		IMAGE_MAX_WIDTH,
+		IMAGE_MAX_HEIGHT,
+		IMAGE_MAX_BYTES,
+		IMAGE_JPEG_QUALITY,
 	},
 };
 

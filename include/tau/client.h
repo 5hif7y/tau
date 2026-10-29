@@ -51,18 +51,38 @@ typedef enum {
 } tau_client_role;
 
 /*
+ * Image input for prompt/steer/follow-up calls. data is copied during the call
+ * and may be freed by the caller afterwards. mime_type is a MIME type such as
+ * "image/png" or "image/jpeg".
+ */
+typedef struct {
+	const char *mime_type;
+	const void *data;
+	size_t data_len;
+} tau_client_image;
+
+/* Borrowed image view returned by tau_client_message_image_at(). */
+typedef struct {
+	const char *mime_type;
+	const void *data;
+	size_t data_len;
+} tau_client_image_view;
+
+/*
  * Read-only view of one message in the client's agent transcript.
  *
  * text is borrowed from the client and is valid until the next
  * tau_client_message_at() call, the next prompt/queue operation, or
  * tau_client_free(). It concatenates the message's text and tool-result text
- * blocks; tool-call arguments and images are not included. content_count is
- * the number of raw content blocks in the message.
+ * blocks; tool-call arguments are not included. image_count is the number of
+ * image blocks, including images inside tool-result parts. Use
+ * tau_client_message_image_at() to read them.
  */
 typedef struct {
 	tau_client_role role;
 	int64_t timestamp_ms;
 	size_t content_count;
+	size_t image_count;
 	const char *text;
 	size_t text_len;
 } tau_client_message;
@@ -126,6 +146,16 @@ void tau_client_free(tau_client *client);
  */
 tau_status tau_client_prompt(tau_client *client, const char *text, tau_error *error);
 
+/*
+ * Run one prompt with attached images. text may be NULL or empty when at least
+ * one image is supplied. Images are normalized to the model's inline limits
+ * before they enter the transcript; images that cannot be processed are
+ * omitted and a hint is appended to the user text.
+ */
+tau_status tau_client_prompt_images(tau_client *client, const char *text,
+									const tau_client_image *images, size_t image_count,
+									tau_error *error);
+
 /* Request cooperative cancellation. Safe from an event callback. */
 void tau_client_abort(tau_client *client);
 
@@ -137,6 +167,12 @@ void tau_client_abort(tau_client *client);
  */
 tau_status tau_client_steer(tau_client *client, const char *text, tau_error *error);
 tau_status tau_client_follow_up(tau_client *client, const char *text, tau_error *error);
+tau_status tau_client_steer_images(tau_client *client, const char *text,
+								   const tau_client_image *images, size_t image_count,
+								   tau_error *error);
+tau_status tau_client_follow_up_images(tau_client *client, const char *text,
+									   const tau_client_image *images, size_t image_count,
+									   tau_error *error);
 
 /* Drop pending steering and follow-up messages. Safe from an event callback. */
 void tau_client_clear_queues(tau_client *client);
@@ -153,6 +189,15 @@ size_t tau_client_message_count(const tau_client *client);
  */
 tau_status tau_client_message_at(tau_client *client, size_t index, tau_client_message *out,
 								 tau_error *error);
+
+/*
+ * Fill out with a borrowed view of image image_index in message index. The
+ * pointers remain valid until the next prompt/queue operation, the next
+ * message_at/message_image_at call, or tau_client_free().
+ */
+tau_status tau_client_message_image_at(tau_client *client, size_t index, size_t image_index,
+									  tau_client_image_view *out, tau_error *error);
+
 /* Borrowed session id; never NULL for a valid client. */
 const char *tau_client_session_id(const tau_client *client);
 /* Borrowed session path; NULL for in-memory sessions. */

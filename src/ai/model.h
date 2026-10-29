@@ -18,6 +18,10 @@ typedef struct {
 	bool reasoning;
 	bool supports_tools;
 	bool supports_images;
+	uint32_t image_max_width;
+	uint32_t image_max_height;
+	size_t image_max_bytes;
+	unsigned image_jpeg_quality;
 } tau_ai_model;
 
 typedef struct {

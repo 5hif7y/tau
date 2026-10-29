@@ -5,6 +5,7 @@
 #include "coding/compaction.h"
 #include "coding/events.h"
 #include "coding/export_html.h"
+#include "coding/image.h"
 #include "coding/usage.h"
 #include "core/base64.h"
 #include "core/buf.h"
@@ -1491,10 +1492,46 @@ static const char *rpc_object_str(yyjson_val *obj, const char *key) {
 	return value != NULL && yyjson_is_str(value) ? yyjson_get_str(value) : NULL;
 }
 
-static int parse_rpc_images(const tau_json *json, tau_ai_message *message, tau_err *err) {
+static void rpc_image_options(const tau_ai_model *model, tau_image_resize_options *options) {
+	tau_image_resize_options_init(options);
+	if (model == NULL) {
+		return;
+	}
+	if (model->image_max_width != 0) {
+		options->max_width = model->image_max_width;
+	}
+	if (model->image_max_height != 0) {
+		options->max_height = model->image_max_height;
+	}
+	if (model->image_max_bytes != 0) {
+		options->max_bytes = model->image_max_bytes;
+	}
+	if (model->image_jpeg_quality != 0) {
+		options->jpeg_quality = model->image_jpeg_quality;
+	}
+}
+
+static int append_image_hint(tau_str *hints, const char *hint, tau_err *err) {
+	if (hint == NULL || hint[0] == '\0') {
+		return TAU_OK;
+	}
+	if (hints->len != 0) {
+		if (tau_str_append_cstr(hints, "\n", err) != TAU_OK) {
+			return err != NULL ? err->code : TAU_ERR_NOMEM;
+		}
+	}
+	return tau_str_append_cstr(hints, hint, err);
+}
+
+static int parse_rpc_images(const tau_json *json, const tau_ai_model *model,
+							tau_ai_content *text_content, tau_ai_message *message,
+							tau_err *err) {
 	yyjson_val *images = rpc_images_value(json);
+	tau_image_resize_options options;
+	tau_str hints;
 	size_t count;
 	size_t i;
+	int rc = TAU_OK;
 
 	if (images == NULL) {
 		return TAU_OK;
@@ -1503,6 +1540,8 @@ static int parse_rpc_images(const tau_json *json, tau_ai_message *message, tau_e
 		tau_err_set(err, TAU_ERR_INVALID, "rpc", "images must be an array");
 		return TAU_ERR_INVALID;
 	}
+	rpc_image_options(model, &options);
+	tau_str_init(&hints);
 	count = yyjson_arr_size(images);
 	for (i = 0; i < count; i++) {
 		yyjson_val *item = yyjson_arr_get(images, i);
@@ -1510,48 +1549,106 @@ static int parse_rpc_images(const tau_json *json, tau_ai_message *message, tau_e
 		const char *data;
 		const char *mime;
 		tau_buf decoded;
+		tau_image_result processed;
 		tau_ai_content *content;
-		int rc;
 
 		if (!yyjson_is_obj(item)) {
 			tau_err_set(err, TAU_ERR_INVALID, "rpc", "image content must be an object");
-			return TAU_ERR_INVALID;
+			rc = TAU_ERR_INVALID;
+			break;
 		}
 		type = rpc_object_str(item, "type");
 		data = rpc_object_str(item, "data");
 		mime = rpc_object_str(item, "mimeType");
 		if (type == NULL || strcmp(type, "image") != 0) {
 			tau_err_set(err, TAU_ERR_INVALID, "rpc", "image content must have type 'image'");
-			return TAU_ERR_INVALID;
+			rc = TAU_ERR_INVALID;
+			break;
 		}
 		if (data == NULL) {
 			tau_err_set(err, TAU_ERR_INVALID, "rpc", "image data is required");
-			return TAU_ERR_INVALID;
+			rc = TAU_ERR_INVALID;
+			break;
 		}
 		if (mime == NULL || mime[0] == '\0') {
 			tau_err_set(err, TAU_ERR_INVALID, "rpc", "image mimeType is required");
-			return TAU_ERR_INVALID;
+			rc = TAU_ERR_INVALID;
+			break;
 		}
 		tau_buf_init(&decoded);
+		tau_image_result_init(&processed);
 		rc = tau_base64_decode(data, strlen(data), &decoded, err);
-		if (rc == TAU_OK) {
-			content = tau_ai_message_add(message, TAU_AI_CONTENT_IMAGE, err);
-			if (content == NULL) {
-				rc = err != NULL ? err->code : TAU_ERR_NOMEM;
-			} else {
-				rc = tau_ai_content_set_image(content, mime, decoded.data, decoded.len, err);
-			}
+		if (rc != TAU_OK) {
+			tau_buf_free(&decoded);
+			break;
 		}
+		rc = tau_image_process(decoded.data, decoded.len, mime, &options, &processed, err);
 		tau_buf_free(&decoded);
 		if (rc != TAU_OK) {
-			return rc;
+			tau_str omitted;
+			int hint_rc;
+
+			tau_str_init(&omitted);
+			hint_rc = tau_str_append_cstr(&omitted, "[Image omitted: ", err);
+			if (hint_rc == TAU_OK) {
+				hint_rc = tau_str_append_cstr(
+					&omitted, err != NULL ? err->message : "invalid image", err);
+			}
+			if (hint_rc == TAU_OK) {
+				hint_rc = tau_str_append_cstr(&omitted, "]", err);
+			}
+			if (hint_rc == TAU_OK) {
+				hint_rc = append_image_hint(&hints, omitted.data, err);
+			}
+			tau_str_free(&omitted);
+			if (hint_rc != TAU_OK) {
+				rc = hint_rc;
+				break;
+			}
+			tau_err_clear(err);
+			rc = TAU_OK;
+			continue;
+		}
+		content = tau_ai_message_add(message, TAU_AI_CONTENT_IMAGE, err);
+		if (content == NULL) {
+			rc = err != NULL ? err->code : TAU_ERR_NOMEM;
+		} else {
+			rc = tau_ai_content_set_image(content, processed.mime_type, processed.data,
+										  processed.data_len, err);
+		}
+		if (rc == TAU_OK) {
+			rc = append_image_hint(&hints, processed.hint, err);
+		}
+		tau_image_result_free(&processed);
+		if (rc != TAU_OK) {
+			break;
 		}
 	}
-	return TAU_OK;
+	if (rc == TAU_OK && hints.len != 0) {
+		tau_str combined;
+		tau_str_init(&combined);
+		if (text_content->text_len != 0) {
+			rc = tau_str_append(&combined, text_content->text, text_content->text_len, err);
+			if (rc == TAU_OK) {
+				rc = tau_str_append_cstr(&combined, "\n\n", err);
+			}
+		}
+		if (rc == TAU_OK) {
+			rc = tau_str_append(&combined, hints.data, hints.len, err);
+		}
+		if (rc == TAU_OK) {
+			rc = tau_ai_content_set_text(text_content, combined.data != NULL ? combined.data : "",
+										 combined.len, err);
+		}
+		tau_str_free(&combined);
+	}
+	tau_str_free(&hints);
+	return rc;
 }
 
 static int make_queued_message(const tau_str *text, const tau_json *json,
-							   tau_ai_message *message, tau_err *err) {
+							   const tau_ai_model *model, tau_ai_message *message,
+							   tau_err *err) {
 	tau_ai_content *content;
 	int rc;
 
@@ -1563,7 +1660,7 @@ static int make_queued_message(const tau_str *text, const tau_json *json,
 	}
 	rc = tau_ai_content_set_text(content, text->data != NULL ? text->data : "", text->len, err);
 	if (rc == TAU_OK) {
-		rc = parse_rpc_images(json, message, err);
+		rc = parse_rpc_images(json, model, content, message, err);
 	}
 	if (rc != TAU_OK) {
 		tau_ai_message_free(message);
@@ -1610,7 +1707,7 @@ static int rpc_prompt(rpc_state *state, const tau_json *json, const char *id, co
 		tau_str_free(&expanded);
 		return send_error(id, "prompt", error_text(err, "prompt expansion failed"), err);
 	}
-	rc = make_queued_message(&expanded, json, &prompt_message, err);
+	rc = make_queued_message(&expanded, json, state->runtime->model_info, &prompt_message, err);
 	if (rc != TAU_OK) {
 		tau_str_free(&expanded);
 		return send_error(id, "prompt", error_text(err, "invalid prompt input"), err);
@@ -3368,7 +3465,7 @@ static int rpc_queue_input(rpc_state *state, const tau_json *json, const char *i
 	tau_str_init(&text);
 	rc = expand_rpc_text(state->runtime, message != NULL ? message : "", &text, err);
 	if (rc == TAU_OK) {
-		rc = make_queued_message(&text, json, &queued, err);
+		rc = make_queued_message(&text, json, state->runtime->model_info, &queued, err);
 	}
 	tau_str_free(&text);
 	if (rc == TAU_OK) {
@@ -3445,7 +3542,7 @@ static int rpc_queue_input_live(rpc_state *state, tau_agent *agent, const tau_js
 	tau_str_init(&text);
 	rc = expand_rpc_text(state->runtime, message != NULL ? message : "", &text, err);
 	if (rc == TAU_OK) {
-		rc = make_queued_message(&text, json, &queued, err);
+		rc = make_queued_message(&text, json, state->runtime->model_info, &queued, err);
 	}
 	tau_str_free(&text);
 	if (rc == TAU_OK) {
