@@ -16,9 +16,8 @@ pi con shim stdio y un lector de stdin que permite controles durante un prompt.
 La CLI `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes con
 sniffing de MIME. La paridad de `bash` está cerrada (registro, streaming y abort
 real) y la paridad HTML también (template autocontenido, temas, Markdown,
-metadatos y renderers). macOS compila y pasa la suite completa en CI para
-`3ca8e75`; el commit `e460bdb` (adjuntos, providers personalizados e interop
-con pi) está commiteado en local pero pendiente de push y de CI macOS. El
+metadatos y renderers). Linux y macOS compilan y pasan la suite completa en CI
+para `3a62d7a`; la lista transparente de pendientes está en `TODO.md`. El
 backpressure de stdout sigue siendo bloqueante. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
@@ -712,8 +711,8 @@ Estado actual (2026-10-28): los 69 tests CTest base pasan en Debug GCC, Release
 GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agregan
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort` y
 `cli_rpc_bash_context`, para 73 tests. Con Node >=22 y la fuente de pi se agrega
-`cli_rpc_pi_client`, para 74 tests. macOS clang compila y pasa la suite en CI
-para `3ca8e75`; el commit `e460bdb` está pendiente de push y de CI macOS. La
+`cli_rpc_pi_client`, para 74 tests. Linux y macOS clang compilan y pasan la
+suite en CI para `3a62d7a`. La
 superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado y la API C está
 instalada/exportada. Las imágenes base64 de RPC y de la API C se normalizan a
@@ -904,20 +903,19 @@ Divergencias de M5:
 - `tau_client_prompt` trata `stop_reason` `error`, `aborted` y `pending` como
   fallo; `length` se considera una respuesta válida truncada.
 
-Follow-ups opcionales ordenados:
+Follow-ups opcionales ordenados (detalle operativo en `TODO.md`):
 
-1. Publicar `e460bdb` y verificar la suite completa en CI macOS clang.
-2. Escritor de stdout no bloqueante con cola, para no bloquear el agente si el
+1. Escritor de stdout no bloqueante con cola, para no bloquear el agente si el
    consumidor deja de leer el pipe.
-3. Redimensionar WebP sobredimensionado (hoy se omite con hint) o fijar la
+2. Redimensionar WebP sobredimensionado (hoy se omite con hint) o fijar la
    omisión como comportamiento definitivo.
-4. API asíncrona de tools para permitir overlap real; hoy los callbacks C son
+3. API asíncrona de tools para permitir overlap real; hoy los callbacks C son
    síncronos y sólo se conserva el orden de eventos de `pi`.
-5. Streaming incremental de tokens en providers personalizados de la API C;
+4. Streaming incremental de tokens en providers personalizados de la API C;
    hoy devuelven una respuesta completa.
-6. `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
+5. `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
    decide incorporarlas al alcance.
-7. Retomar M6 (TUI).
+6. Retomar M6 (TUI).
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -932,9 +930,8 @@ equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
 durante un prompt (hecho); paridad de `bash` (hecho); paridad HTML (hecho);
 imágenes base64 en `prompt`/`steer`/`follow_up` con normalización por límites
 de modelo (hecho); adjuntos `@file` (hecho); providers personalizados en la API
-C (hecho); compilación y suite verdes en Linux (hecho para `e460bdb`) y macOS
-(pendiente de CI para `e460bdb`). El cliente Python propio y el cliente
-TypeScript `RpcClient` de pi
+C (hecho); compilación y suite verdes en Linux y macOS (hecho para `3a62d7a`).
+El cliente Python propio y el cliente TypeScript `RpcClient` de pi
 funcionan como pruebas de interoperabilidad (el segundo con shim stdio y Node
 >=22). Queda M6.
 

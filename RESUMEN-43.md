@@ -145,9 +145,8 @@ Resultado local:
 La suite base sin dependencias opcionales es 69 tests (45 unitarios + 24 CLI).
 Con Python 3 son 73; con Node >=22 y la fuente de pi son 74.
 
-macOS clang sigue verde en CI para el último commit publicado (`3ca8e75`).
-Esta rebanada todavía no se publicó, así que requiere una corrida de CI en
-macOS antes de declarar paridad de plataforma para estos cambios.
+macOS clang quedó verde en CI para `3a62d7a`, así que la paridad de plataforma
+de esta rebanada está verificada.
 
 ## Límites y divergencias
 
@@ -162,12 +161,13 @@ macOS antes de declarar paridad de plataforma para estos cambios.
 
 ## Siguiente
 
-El trabajo quedó en el commit `e460bdb`, con la suite Linux 74/74 verde en las
-cinco configuraciones locales.
+El trabajo quedó en el commit `3a62d7a`, con la suite Linux 74/74 verde en las
+cinco configuraciones locales y CI verde en Linux y macOS.
 
-1. Publicar `e460bdb` y esperar la CI de macOS para esta rebanada.
-2. Follow-ups opcionales: stdout no bloqueante con cola, resize/omisión
+1. Follow-ups opcionales: stdout no bloqueante con cola, resize/omisión
    definitiva de WebP, tools asíncronas para overlap real, streaming de tokens
    en providers personalizados y `extension_ui_*`/extensiones TS si entran en
    alcance.
-3. Retomar M6 (TUI) después de validar los follow-ups opcionales.
+2. Retomar M6 (TUI) después de validar los follow-ups opcionales.
+
+La lista transparente y actualizada vive en `TODO.md`.

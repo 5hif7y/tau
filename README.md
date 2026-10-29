@@ -69,30 +69,29 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
 [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
 [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md), and
-[RESUMEN-43.md](RESUMEN-43.md). macOS compiles and passes the full suite in CI
-for `3ca8e75`; commit `e460bdb` (attachments, custom providers, and pi RPC
-interop) is committed locally but still needs a push and a macOS CI run. Stdout
-uses blocking pipe backpressure, while stdin is drained by a reader thread into
-an in-memory queue.
+[RESUMEN-43.md](RESUMEN-43.md). Linux and macOS compile and pass the full suite
+in CI for `3a62d7a`. Stdout uses blocking pipe backpressure, while stdin is
+drained by a reader thread into an in-memory queue.
 
-Optional follow-ups, in priority order:
+Optional follow-ups, in priority order (tracked transparently in
+[TODO.md](TODO.md)):
 
-1. Push `e460bdb` and verify the full suite on macOS clang CI.
-2. Add a queued non-blocking stdout writer so a slow consumer cannot stall the
+1. Add a queued non-blocking stdout writer so a slow consumer cannot stall the
    agent.
-3. Resize oversized WebP images (currently omitted with a hint), or make the
+2. Resize oversized WebP images (currently omitted with a hint), or make the
    omission permanent.
-4. Add an asynchronous tool-callback API for real execution overlap.
-5. Stream provider tokens from embedded custom providers instead of returning
+3. Add an asynchronous tool-callback API for real execution overlap.
+4. Stream provider tokens from embedded custom providers instead of returning
    complete responses.
-6. Support `extension_ui_*` and TypeScript extensions only if they enter scope.
-7. Resume M6 (TUI).
+5. Support `extension_ui_*` and TypeScript extensions only if they enter scope.
+6. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
 
 - Port plan: [docs/PORT-PLAN.md](docs/PORT-PLAN.md)
 - Immediate action plan: [PLAN-1.md](PLAN-1.md)
+- Transparent pending list: [TODO.md](TODO.md)
 - Work summaries: [RESUMEN-1.md](RESUMEN-1.md), [RESUMEN-2.md](RESUMEN-2.md),
   [RESUMEN-3.md](RESUMEN-3.md), [RESUMEN-4.md](RESUMEN-4.md),
   [RESUMEN-5.md](RESUMEN-5.md), [RESUMEN-6.md](RESUMEN-6.md),

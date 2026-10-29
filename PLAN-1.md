@@ -18,9 +18,8 @@ Las imágenes base64 de RPC y de la API C se normalizan/redimensionan según los
 límites del modelo, y la API C expone vistas de imágenes. La CLI
 `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes, y la API C
 acepta providers personalizados con respuesta completa. macOS compila y pasa la
-suite completa en CI para `3ca8e75`; el commit `e460bdb` (esta rebanada) está
-commiteado en local pero pendiente de push y de CI macOS. La paridad opcional de
-HTML está cerrada. El backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
+suite completa en CI para `3a62d7a`, incluidos Linux y macOS. La paridad opcional
+de HTML está cerrada. El backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
 `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`, `RESUMEN-32.md`,
 `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`, `RESUMEN-40.md`,
@@ -39,6 +38,7 @@ compactación de contexto.
 Documentos relacionados:
 
 - `AGENTS.md`: reglas del repositorio.
+- `TODO.md`: lista transparente y operativa de pendientes.
 - `docs/PORT-PLAN.md`: plan completo del port (M0-M9).
 - `RESUMEN-1.md`: resumen de M0-M2, actualizado con OpenAI.
 - `RESUMEN-2.md`: resumen del adaptador OpenAI y cierre de la verificación de
@@ -376,13 +376,10 @@ proveedores.
 
 ### Pendientes (M5+)
 
-Estado tras `e460bdb`: Linux verde 74/74 en las cinco configuraciones locales
-(Debug/Release GCC, Debug Clang y ASan/UBSan+LSan con GCC y Clang). Orden
-propuesto para retomar:
+Estado tras `3a62d7a`: 74/74 en local y CI verde en Linux y macOS. La lista
+transparente y operativa vive en `TODO.md`. Orden propuesto para retomar:
 
-1. Publicar `e460bdb` y esperar la CI macOS clang. Es el único gate de
-   plataforma pendiente para esta rebanada.
-2. Follow-ups opcionales non-interactive, en orden de impacto:
+1. Follow-ups opcionales non-interactive, en orden de impacto:
    - Escritor de stdout no bloqueante con cola, para no bloquear el agente si el
      consumidor deja de leer el pipe.
    - Redimensionar WebP sobredimensionado (hoy se omite con hint) o fijar la
@@ -393,7 +390,7 @@ propuesto para retomar:
      hoy devuelven una respuesta completa.
    - `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
      decide incorporarlas al alcance.
-3. Retomar M6 (TUI) después de validar los follow-ups opcionales.
+2. Retomar M6 (TUI) después de validar los follow-ups opcionales.
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -799,8 +796,8 @@ lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
     tool calls, usage y errores (ver `RESUMEN-43.md`).
 62. [x] Probar el `RpcClient` real de pi contra `tau` con un shim stdio (ver
     `RESUMEN-43.md`).
-63. [ ] Publicar `e460bdb` y verificar la suite completa en CI macOS clang.
+63. [x] Publicar `3a62d7a` y verificar la suite completa en CI macOS clang.
 64. [ ] Decidir y ejecutar follow-ups opcionales: stdout no bloqueante,
     resize/omisión definitiva de WebP, tools asíncronas, streaming de providers
-    personalizados y `extension_ui_*`/extensiones TS.
+    personalizados y `extension_ui_*`/extensiones TS (ver `TODO.md`).
 65. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
