@@ -9,6 +9,7 @@
 #include "ai/faux.h"
 #include "ai/model.h"
 #include "ai/provider.h"
+#include "coding/attachments.h"
 #include "coding/compaction.h"
 #include "coding/events.h"
 #include "coding/prompts.h"
@@ -64,6 +65,9 @@ static void print_usage(FILE *out) {
 			"  --api-key <key>      Explicit API key (otherwise auth.json or env)\n"
 			"  --base-url <url>     Override the provider base URL\n"
 			"  --faux-text <text>   Response text for the faux provider\n"
+			"\n"
+			"File arguments:\n"
+			"  @path                Attach a text or image file to the first prompt\n"
 			"\n"
 			"Commands:\n"
 			"  models list          List built-in models\n"
@@ -371,6 +375,9 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	const char **prompt_template_paths = NULL;
 	size_t prompt_template_count = 0;
 	size_t prompt_template_cap = 0;
+	const char **file_paths = NULL;
+	size_t file_count = 0;
+	size_t file_cap = 0;
 	const tau_ai_model *model_info;
 	tau_ai_model_spec spec;
 	tau_ai_auth auth;
@@ -379,6 +386,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	tau_ai_provider faux_provider;
 	const tau_ai_provider *provider = NULL;
 	tau_agent_config config;
+	tau_ai_message prompt_message;
 	tau_agent *agent = NULL;
 	tau_session *session = NULL;
 	tau_coding_tools tools;
@@ -429,6 +437,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 
 	memset(&out, 0, sizeof(out));
 	memset(&text_out, 0, sizeof(text_out));
+	memset(&prompt_message, 0, sizeof(prompt_message));
 	tau_settings_init(&settings);
 	tau_context_files_init(&context);
 	tau_str_init(&cwd);
@@ -599,6 +608,14 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 			}
 			continue;
 		}
+		if (argv[i][0] == '@') {
+			if (!push_path_arg(&file_paths, &file_count, &file_cap, argv[i] + 1)) {
+				fprintf(stderr, "tau: out of memory\n");
+				exit_code = 2;
+				goto cleanup;
+			}
+			continue;
+		}
 		if (argv[i][0] == '-') {
 			fprintf(stderr, "tau: unknown option '%s'\n", argv[i]);
 			return 2;
@@ -613,11 +630,15 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		fprintf(stderr, "tau: --compact cannot be combined with --mode rpc\n");
 		return 2;
 	}
-	if (prompt == NULL && !compact && !rpc) {
+	if (file_count != 0 && (rpc || compact)) {
+		fprintf(stderr, "tau: @file is only supported for --print and --mode json\n");
+		return 2;
+	}
+	if (prompt == NULL && file_count == 0 && !compact && !rpc) {
 		if (json) {
-			fprintf(stderr, "tau: --mode json requires a prompt\n");
+			fprintf(stderr, "tau: --mode json requires a prompt or @file\n");
 		} else {
-			fprintf(stderr, "tau: --print requires a prompt\n");
+			fprintf(stderr, "tau: --print requires a prompt or @file\n");
 		}
 		return 2;
 	}
@@ -850,6 +871,15 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		}
 		if (prompt_expanded) {
 			prompt = expanded_prompt.data;
+		}
+	}
+	if (!compact && !rpc) {
+		rc = tau_attachments_build_message(cwd.data, file_paths, file_count, model_info, prompt,
+										   &prompt_message, &err);
+		if (rc != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			exit_code = rc == TAU_ERR_INVALID ? 2 : 1;
+			goto cleanup;
 		}
 	}
 
@@ -1118,7 +1148,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 			goto cleanup;
 		}
 	}
-	rc = tau_agent_prompt(agent, prompt, &err);
+	rc = tau_agent_prompt_message(agent, &prompt_message, &err);
 	if (rc != TAU_OK) {
 		if (!(json ? out.failed : text_out.failed)) {
 			fprintf(stderr, "tau: %s\n", err.message);
@@ -1152,6 +1182,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 
 cleanup:
 	tau_agent_free(agent);
+	tau_ai_message_free(&prompt_message);
 	tau_session_free(session);
 	tau_coding_tools_free(&tools);
 	if (faux_ready) {
@@ -1167,6 +1198,7 @@ cleanup:
 	tau_str_free(&expanded_prompt);
 	free(skill_paths);
 	free(prompt_template_paths);
+	free(file_paths);
 	tau_str_free(&built_prompt);
 	tau_str_free(&settings_tools_csv);
 	tau_str_free(&append_prompt_text);

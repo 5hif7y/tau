@@ -96,6 +96,47 @@ typedef struct {
 
 typedef void (*tau_client_event_cb)(const tau_client_event *event, void *ctx);
 
+/* One tool call returned by a custom provider. Strings are borrowed. */
+typedef struct {
+	const char *id;
+	const char *name;
+	const char *arguments_json;
+} tau_client_tool_call;
+
+/*
+ * Complete assistant response returned by a custom provider. All pointers are
+ * borrowed for the duration of the provider callback; the client copies what it
+ * needs. tool_calls may be NULL when tool_call_count is zero. stop_reason is
+ * "stop", "tool_use"/"tool_call", "length" or "error"; NULL infers "tool_use"
+ * when tool_call_count is nonzero and "stop" otherwise.
+ */
+typedef struct {
+	const char *text;
+	const tau_client_tool_call *tool_calls;
+	size_t tool_call_count;
+	const char *stop_reason;
+	const char *error_message;
+	uint64_t input_tokens;
+	uint64_t output_tokens;
+	uint64_t cache_read_tokens;
+	uint64_t cache_write_tokens;
+	double cost_total;
+} tau_client_provider_response;
+
+/*
+ * Custom provider callback. request_json is a compact JSON object containing
+ * provider, model, systemPrompt, messages, tools, maxTokens, temperature,
+ * thinkingLevel, baseUrl and apiKey as applicable. Return 0 on success and fill
+ * response; return nonzero on failure and fill error (error may be NULL).
+ *
+ * The callback runs synchronously inside tau_client_prompt(). It may call
+ * tau_client_abort() to cancel the prompt, but must not call prompt/queue
+ * methods recursively.
+ */
+typedef int (*tau_client_provider_fn)(void *userdata, const char *request_json,
+									  tau_client_provider_response *response,
+									  tau_error *error);
+
 typedef struct {
 	/*
 	 * Model identifier in pi's "provider/id[:thinking]" form. Required.
@@ -126,6 +167,14 @@ typedef struct {
 	uint32_t max_retry_delay_ms;
 	/* Deterministic response used by the faux provider. */
 	const char *faux_text;
+	/*
+	 * Optional custom provider. When set, it replaces the built-in provider
+	 * lookup for config->model. The provider/id portion of config->model is
+	 * still used for session metadata. Images are normalized with the default
+	 * limits because no catalog model supplies per-model limits.
+	 */
+	tau_client_provider_fn provider_fn;
+	void *provider_ctx;
 	/* Optional event observer. May be NULL. */
 	tau_client_event_cb on_event;
 	void *event_ctx;

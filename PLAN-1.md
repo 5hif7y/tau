@@ -9,18 +9,22 @@ creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels, mod
 de cola, descubrimiento de comandos, `bash` y `export_html`. La API C estable
 está disponible en `include/tau/` con `tau_client`, instalación/export y un test
 de consumidor. La respuesta de `prompt` se emite en preflight, el cierre por
-señales está implementado, hay un cliente RPC externo en Python y un lector de
-stdin que permite `steer`/`follow_up`/`abort`/`clear_queue` durante un prompt.
+señales está implementado, hay un cliente RPC externo en Python, un cliente
+TypeScript de pi con shim stdio y un lector de stdin que permite
+`steer`/`follow_up`/`abort`/`clear_queue` durante un prompt.
 `bash` ya registra `bashExecution`, emite `bash_execution_update` y soporta
 `abort_bash` real; los demás comandos se difieren hasta que el run termina.
 Las imágenes base64 de RPC y de la API C se normalizan/redimensionan según los
-límites del modelo, y la API C expone vistas de imágenes. macOS compila y pasa
-la suite completa en CI; la paridad opcional de HTML está cerrada. El
-backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`,
-`RESUMEN-28.md`, `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`,
-`RESUMEN-32.md`, `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`,
-`RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,
-`RESUMEN-40.md`, `RESUMEN-41.md` y `RESUMEN-42.md`. M4
+límites del modelo, y la API C expone vistas de imágenes. La CLI
+`--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes, y la API C
+acepta providers personalizados con respuesta completa. macOS compila y pasa la
+suite completa en CI para el commit publicado; esta rebanada local queda
+pendiente de CI. La paridad opcional de HTML está cerrada. El backpressure de
+stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
+`RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`, `RESUMEN-32.md`,
+`RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
+`RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`, `RESUMEN-40.md`,
+`RESUMEN-41.md`, `RESUMEN-42.md` y `RESUMEN-43.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -88,6 +92,8 @@ Documentos relacionados:
 - `RESUMEN-41.md`: imágenes base64 en `prompt`/`steer`/`follow_up` por RPC.
 - `RESUMEN-42.md`: normalización/redimensionado de imágenes por límites de
   modelo y API C de imágenes.
+- `RESUMEN-43.md`: adjuntos `@file`, sniffing de MIME, providers personalizados
+  en la API C e interop con el cliente TypeScript de pi.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -156,11 +162,16 @@ proveedores.
   metadatos de sesión/modelos/tools, renderers para las siete tools,
   `bashExecution`, compaction, branch summary y custom messages, resolución de
   rutas y rechazo de sesiones en memoria o aún no escritas.
-- `src/coding/image.[ch]`: normalización de MIME, decode PNG/JPEG/GIF/BMP,
-  resize con `stb_image_resize2`, re-encode PNG/JPEG con límites de payload
-  base64, parseo de dimensiones WebP y hints de conversión/dimensiones para el
-  modelo. `stb_image`, `stb_image_resize2` y `stb_image_write` están fijados en
+- `src/coding/image.[ch]`: detección de MIME por bytes (PNG/APNG, JPEG/JFIF,
+  GIF, WebP y BMP), normalización de MIME, decode PNG/JPEG/GIF/BMP, resize con
+  `stb_image_resize2`, re-encode PNG/JPEG con límites de payload base64, parseo
+  de dimensiones WebP y hints de conversión/dimensiones para el modelo.
+  `stb_image`, `stb_image_resize2` y `stb_image_write` están fijados en
   `third_party/stb/`.
+- `src/coding/attachments.[ch]`: construcción del mensaje de usuario con
+  adjuntos `@file` de texto (envueltos en `<file name="...">`) e imágenes,
+  archivos vacíos omitidos, archivos inexistentes/directorios fatales y la misma
+  normalización de imágenes que RPC/API C.
 - `src/coding/session.[ch]`: sesiones JSONL v3 append-only con header,
   `id`/`parentId`, mensajes, `bashExecution`, `model_change`,
   `thinking_level_change`, `session_info` y `usage`; carga, escritura, flush,
@@ -216,32 +227,40 @@ proveedores.
   `--fork`, `--no-session`, `--system-prompt`, `--append-system-prompt`,
   `--no-context-files`, `--approve`/`-a`, `--no-approve`/`-na`, `--skill`,
   `--no-skills`/`-ns`, `--prompt-template`, `--no-prompt-templates`/`-np`,
-  `--compact [instructions]` y `--mode rpc`.
+  `--compact [instructions]`, `--mode rpc` y adjuntos `@file` de texto/imágenes
+  para el primer prompt.
 - Timestamps de mensajes con `tau_wall_ms()` (Unix ms); duraciones siguen en
   reloj monotónico.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`, `stb_image 2.30`,
   `stb_image_resize2 2.18` y `stb_image_write 1.16` (commit
   `003501f6d7a8668ce8b6d875e34dd97ad0d5d5b5`).
-- 63 tests CTest base (44 unitarios + 19 CLI), verdes en Debug/Release GCC,
+- 69 tests CTest base (45 unitarios + 24 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan; con Python 3 se agregan `cli_rpc_python`,
-  `cli_rpc_concurrency`, `cli_rpc_bash_abort` y `cli_rpc_bash_context`, para 67
-  tests. macOS clang también compila y pasa los 67 tests en CI. `test_embedded`
-  compila solo con headers públicos y cubre 151 checks, incluidos steering,
+  `cli_rpc_concurrency`, `cli_rpc_bash_abort` y `cli_rpc_bash_context`, para 73
+  tests. Con Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 74
+  tests. macOS clang también compila y pasa la suite en CI para el commit
+  publicado; esta rebanada local queda pendiente de CI. `test_embedded`
+  compila solo con headers públicos y cubre 185 checks, incluidos steering,
   follow-up, `clear_queues`, la vista tipada de mensajes e imágenes, el resize
-  con hint y la omisión de WebP sobredimensionado. `test_image` (67 checks) cubre pass-through, normalización de MIME,
-  resize, conversión BMP, WebP pequeño y WebP sobredimensionado, límites y
-  errores. `test_signal` cubre
-  instalación/restauración de handlers y `cli_rpc` verifica el orden del prompt
-  en preflight, el cierre por SIGTERM, las colas idle de
-  `steer`/`follow_up` con `queue_update`/`clear_queue`, imágenes base64, su
-  resize con hint y la omisión de WebP sobredimensionado, el streaming de
-  `bash` y `bashExecution` en
-  `get_messages`. `rpc_concurrency.py` usa un servidor HTTP local con SSE
-  pausado para probar controles e imágenes durante un prompt.
-  `rpc_bash_abort.py` prueba la cancelación real y `rpc_bash_context.py` la
-  proyección incluida/excluida. `rpc_client.py` es un cliente externo que habla
-  el protocolo JSONL de punta a punta y verifica el backpressure escribiendo 300
-  comandos antes de leer la salida.
+  con hint, la omisión de WebP sobredimensionado y providers personalizados con
+  tool calls, usage y errores. `test_image` (82 checks) cubre pass-through,
+  detección de MIME, normalización, resize, conversión BMP, WebP pequeño y WebP
+  sobredimensionado, límites y errores. `test_attachments` (26 checks) cubre
+  texto, sólo imagen, archivo vacío, archivo inexistente y omisión de WebP
+  sobredimensionado. `test_signal` cubre instalación/restauración de handlers y
+  `cli_rpc` verifica el orden del prompt en preflight, el cierre por SIGTERM,
+  las colas idle de `steer`/`follow_up` con `queue_update`/`clear_queue`,
+  imágenes base64, su resize con hint y la omisión de WebP sobredimensionado,
+  el streaming de `bash` y `bashExecution` en `get_messages`. Los tests CLI
+  nuevos cubren `@file` de texto, `@file` de imagen, modo JSON, archivo
+  inexistente y rechazo de `@file` en RPC. `rpc_concurrency.py` usa un servidor HTTP local con SSE pausado
+  para probar controles e imágenes durante un prompt. `rpc_bash_abort.py` prueba
+  la cancelación real y `rpc_bash_context.py` la proyección incluida/excluida.
+  `rpc_client.py` es un cliente externo que habla el protocolo JSONL de punta a
+  punta y verifica el backpressure escribiendo 300 comandos antes de leer la
+  salida. `rpc_pi_client.mjs` usa el `RpcClient` real de pi con un shim stdio,
+  provider faux, prompt con imagen, stats y `bash`; se registra sólo si hay Node
+  >=22 y la fuente de pi.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
   En Apple se define `_DARWIN_C_SOURCE` para exponer `mkdtemp()`.
 
@@ -346,10 +365,13 @@ proveedores.
   síncrono, eventos JSON, sesión opcional, `tau_client_steer`,
   `tau_client_follow_up`, `tau_client_clear_queues`, variantes con imágenes
   (`tau_client_prompt_images`, `tau_client_steer_images`,
-  `tau_client_follow_up_images`) y una vista tipada de mensajes e imágenes
-  (`tau_client_message_at`, `tau_client_message_image_at`). No expone streaming
-  incremental propio ni providers personalizados; solo se permite un prompt a
-  la vez. Una sesión existente debe tener el mismo cwd que el cliente.
+  `tau_client_follow_up_images`), una vista tipada de mensajes e imágenes
+  (`tau_client_message_at`, `tau_client_message_image_at`) y providers
+  personalizados con `provider_fn`/`provider_ctx`. El provider personalizado
+  devuelve una respuesta completa (texto, tool calls, stop reason, usage y
+  error); no hay streaming incremental de tokens a nivel de provider. Solo se
+  permite un prompt a la vez. Una sesión existente debe tener el mismo cwd que
+  el cliente.
 - `rpc.h` sigue siendo una interfaz interna de la CLI, no un ABI público.
 
 ### Pendientes (M5+)
@@ -358,12 +380,14 @@ Orden propuesto para retomar:
 
 1. TUI (M6), diferida hasta validar la paridad non-interactive.
 
-La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes
-(ver `RESUMEN-40.md` y `RESUMEN-42.md`). `branch_summary`/`custom_message`
-también están integrados en la proyección de contexto, `get_messages`,
-`messageCount` y `export_html` (ver `RESUMEN-39.md`). Las imágenes base64 de RPC
-y de la API C ya se normalizan/redimensionan según los límites del modelo (ver
-`RESUMEN-41.md` y `RESUMEN-42.md`).
+La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
+providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
+`RESUMEN-43.md`). `branch_summary`/`custom_message` también están integrados en
+la proyección de contexto, `get_messages`, `messageCount` y `export_html` (ver
+`RESUMEN-39.md`). Las imágenes base64 de RPC y de la API C ya se
+normalizan/redimensionan según los límites del modelo (ver `RESUMEN-41.md` y
+`RESUMEN-42.md`). La CLI acepta adjuntos `@file` de texto e imágenes (ver
+`RESUMEN-43.md`).
 
 ## 3. M2 - pi-ai fase 1 (cerrado)
 
@@ -597,21 +621,24 @@ RPC y API C.
 
 ### M5 - RPC y API C
 
-Estado: completado para el alcance inicial (2026-10-27); quedan follow-ups
+Estado: completado para el alcance inicial (2026-10-28); quedan follow-ups
 opcionales. El bucle JSONL y la superficie inicial de comandos están
 implementados, incluidos `bash` con `bashExecution`/streaming/abort real,
 `export_html` autocontenido con temas/Markdown/renderers, la respuesta de
 `prompt` en preflight, el cierre por señales, un cliente RPC externo en Python,
-la cola idle de `steer`/`follow_up` con `queue_update`/`clear_queue`, imágenes
-base64 normalizadas en `prompt`/`steer`/`follow_up` y el procesamiento de
-controles durante un prompt. La API C estable está disponible en
-`include/tau/`, se instala/exporta con `find_package(tau)` y añade
-steering/follow-up, imágenes y una vista tipada de mensajes. macOS compila y
-pasa los 67 tests en CI. El backpressure de stdout usa I/O bloqueante; stdin se
-drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
-`RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,
-`RESUMEN-40.md`, `RESUMEN-41.md` y `RESUMEN-42.md`). Ver `RESUMEN-27.md` a
-`RESUMEN-42.md` para el estado y los pendientes ordenados.
+un cliente TypeScript de pi con shim stdio, la cola idle de
+`steer`/`follow_up` con `queue_update`/`clear_queue`, imágenes base64
+normalizadas en `prompt`/`steer`/`follow_up` y el procesamiento de controles
+durante un prompt. La API C estable está disponible en `include/tau/`, se
+instala/exporta con `find_package(tau)` y añade steering/follow-up, imágenes,
+una vista tipada de mensajes y providers personalizados. La CLI
+`--print`/`--mode json` acepta adjuntos `@file`. macOS compila y pasa la suite
+en CI para el commit publicado; la rebanada local de 74 tests queda pendiente
+de CI. El backpressure de stdout usa I/O bloqueante; stdin se drena en un hilo
+lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
+`RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`, `RESUMEN-40.md`,
+`RESUMEN-41.md`, `RESUMEN-42.md` y `RESUMEN-43.md`). Ver `RESUMEN-27.md` a
+`RESUMEN-43.md` para el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
@@ -624,14 +651,20 @@ drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
 - Imágenes base64 en `prompt`/`steer`/`follow_up`, incluidas colas idle y
   durante un prompt, persistencia y `get_messages`, normalizadas a los límites
   del modelo. (hecha; ver `RESUMEN-41.md` y `RESUMEN-42.md`)
+- Adjuntos `@file` en `--print`/`--mode json` para texto e imágenes. (hecha;
+  ver `RESUMEN-43.md`)
 - Paridad de `bash`. (hecha: `bashExecution`, `bash_execution_update`, abort
   real y buffer rodante; ver `RESUMEN-36.md`)
 - Paridad HTML. (hecha: template autocontenido, temas, Markdown, metadatos,
   renderers de tools, `bashExecution`, compaction, branch summary y custom
   messages; ver `RESUMEN-37.md` y `RESUMEN-39.md`)
-- API C estable en `include/tau/` con steering/follow-up, imágenes y vista
-  tipada de mensajes. (hecha; ver `RESUMEN-40.md` y `RESUMEN-42.md`)
-- Cliente de prueba de `pi` apuntando a `tau`. (pendiente)
+- API C estable en `include/tau/` con steering/follow-up, imágenes, vista
+  tipada de mensajes y providers personalizados. (hecha; ver `RESUMEN-40.md`,
+  `RESUMEN-42.md` y `RESUMEN-43.md`)
+- Cliente de prueba de `pi` apuntando a `tau`. (hecho: `test/rpc_pi_client.mjs`
+  con el `RpcClient` real, shim stdio, provider faux, imagen, stats y `bash`;
+  test opcional `cli_rpc_pi_client` con Node >=22 y la fuente de pi; ver
+  `RESUMEN-43.md`)
 
 ## 5. Decisiones y supuestos
 
@@ -745,4 +778,10 @@ drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
     en colas, sesión y `get_messages` (ver `RESUMEN-41.md`).
 59. [x] Normalizar/redimensionar imágenes según límites de modelo y exponerlas
     en la API C (ver `RESUMEN-42.md`).
-60. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
+60. [x] Añadir adjuntos `@file` de texto/imágenes a `--print`/`--mode json` y
+    detección de MIME por bytes (ver `RESUMEN-43.md`).
+61. [x] Añadir providers personalizados a la API C con respuesta completa,
+    tool calls, usage y errores (ver `RESUMEN-43.md`).
+62. [x] Probar el `RpcClient` real de pi contra `tau` con un shim stdio (ver
+    `RESUMEN-43.md`).
+63. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.

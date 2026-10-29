@@ -132,6 +132,115 @@ static uint32_t read_le32(const unsigned char *p) {
 		   ((uint32_t)p[3] << 24);
 }
 
+static uint16_t read_le16(const unsigned char *p) {
+	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t read_be32(const unsigned char *p) {
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) |
+		   (uint32_t)p[3];
+}
+
+static bool starts_with(const unsigned char *data, size_t len, const unsigned char *prefix,
+						size_t prefix_len) {
+	return len >= prefix_len && memcmp(data, prefix, prefix_len) == 0;
+}
+
+static bool starts_with_ascii(const unsigned char *data, size_t len, size_t offset,
+							  const char *text) {
+	size_t text_len = strlen(text);
+
+	return len >= offset + text_len && memcmp(data + offset, text, text_len) == 0;
+}
+
+static bool png_animated(const unsigned char *data, size_t len) {
+	size_t offset = 8;
+
+	while (offset + 8 <= len) {
+		uint32_t chunk_len = read_be32(data + offset);
+
+		if (starts_with_ascii(data, len, offset + 4, "acTL")) {
+			return true;
+		}
+		if (starts_with_ascii(data, len, offset + 4, "IDAT")) {
+			return false;
+		}
+		if (chunk_len > len - offset - 8 || chunk_len > SIZE_MAX - offset - 12) {
+			return false;
+		}
+		offset += 8 + chunk_len + 4;
+	}
+	return false;
+}
+
+static bool bmp_valid(const unsigned char *data, size_t len) {
+	uint32_t declared_file_size;
+	uint32_t pixel_offset;
+	uint32_t dib_size;
+	uint16_t planes;
+	uint16_t bits;
+
+	if (len < 26) {
+		return false;
+	}
+	declared_file_size = read_le32(data + 2);
+	pixel_offset = read_le32(data + 10);
+	dib_size = read_le32(data + 14);
+	if (declared_file_size != 0 && declared_file_size < 26) {
+		return false;
+	}
+	if (pixel_offset < 14 + dib_size) {
+		return false;
+	}
+	if (declared_file_size != 0 && pixel_offset >= declared_file_size) {
+		return false;
+	}
+	if (dib_size == 12) {
+		planes = read_le16(data + 22);
+		bits = read_le16(data + 24);
+	} else if (dib_size >= 40 && dib_size <= 124) {
+		if (len < 30) {
+			return false;
+		}
+		planes = read_le16(data + 26);
+		bits = read_le16(data + 28);
+	} else {
+		return false;
+	}
+	return planes == 1 && (bits == 1 || bits == 4 || bits == 8 || bits == 16 || bits == 24 ||
+						   bits == 32);
+}
+
+const char *tau_image_detect_mime(const void *data, size_t len) {
+	const unsigned char *bytes = (const unsigned char *)data;
+	static const unsigned char png_signature[8] = {0x89, 0x50, 0x4e, 0x47,
+												   0x0d, 0x0a, 0x1a, 0x0a};
+
+	if (bytes == NULL || len == 0) {
+		return NULL;
+	}
+	if (starts_with(bytes, len, (const unsigned char *)"\xff\xd8\xff", 3)) {
+		return len >= 4 && bytes[3] == 0xf7 ? NULL : "image/jpeg";
+	}
+	if (starts_with(bytes, len, png_signature, sizeof(png_signature))) {
+		if (len >= 16 && read_be32(bytes + 8) == 13 && starts_with_ascii(bytes, len, 12, "IHDR") &&
+			!png_animated(bytes, len)) {
+			return "image/png";
+		}
+		return NULL;
+	}
+	if (starts_with_ascii(bytes, len, 0, "GIF87a") || starts_with_ascii(bytes, len, 0, "GIF89a")) {
+		return "image/gif";
+	}
+	if (starts_with_ascii(bytes, len, 0, "RIFF") && starts_with_ascii(bytes, len, 8, "WEBP")) {
+		return "image/webp";
+	}
+	if (starts_with_ascii(bytes, len, 0, "BM") && bmp_valid(bytes, len)) {
+		return "image/bmp";
+	}
+	return NULL;
+}
+
 static bool webp_dimensions(const unsigned char *data, size_t len, uint32_t *width,
 							uint32_t *height) {
 	const unsigned char *chunk;

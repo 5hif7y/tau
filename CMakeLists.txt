@@ -82,6 +82,7 @@ add_library(tau_core STATIC
 	src/agent/types.c
 	src/ai/anthropic.c
 	src/api/client.c
+	src/coding/attachments.c
 	src/coding/bash_exec.c
 	src/coding/compaction.c
 	src/coding/events.c

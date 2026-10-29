@@ -2,6 +2,16 @@ file(GLOB tau_test_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.
 
 find_package(Threads REQUIRED)
 find_package(Python3 COMPONENTS Interpreter QUIET)
+find_program(NODE_EXECUTABLE node)
+set(TAU_PI_RPC_CLIENT "" CACHE FILEPATH
+	"Path to pi's modes/rpc/rpc-client.ts for the optional interop test")
+if(NOT TAU_PI_RPC_CLIENT)
+	set(_tau_pi_rpc_client_candidate
+		"${CMAKE_CURRENT_SOURCE_DIR}/../../pi/packages/coding-agent/src/modes/rpc/rpc-client.ts")
+	if(EXISTS "${_tau_pi_rpc_client_candidate}")
+		set(TAU_PI_RPC_CLIENT "${_tau_pi_rpc_client_candidate}")
+	endif()
+endif()
 
 add_library(tau_test_support STATIC support/test_server.c support/test_fixture.c)
 target_include_directories(tau_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -45,6 +55,28 @@ add_test(NAME cli_json_events COMMAND tau --mode json --no-session --model faux/
 	--faux-text "json hello" hi)
 set_tests_properties(cli_json_events PROPERTIES PASS_REGULAR_EXPRESSION "\"type\":\"agent_end\"")
 
+add_test(NAME cli_print_image COMMAND tau --print --no-session --model faux/faux
+	--faux-text "image hello" @${CMAKE_CURRENT_SOURCE_DIR}/fixtures/images/1x1.png)
+set_tests_properties(cli_print_image PROPERTIES PASS_REGULAR_EXPRESSION "image hello")
+
+add_test(NAME cli_json_image_attachment COMMAND tau --mode json --no-session --model faux/faux
+	--faux-text "image hello" @${CMAKE_CURRENT_SOURCE_DIR}/fixtures/images/1x1.png describe)
+set_tests_properties(cli_json_image_attachment PROPERTIES
+	PASS_REGULAR_EXPRESSION "\"mimeType\":\"image/png\"")
+
+add_test(NAME cli_json_text_attachment COMMAND tau --mode json --no-session --model faux/faux
+	--faux-text "text hello" @${CMAKE_CURRENT_SOURCE_DIR}/fixtures/ai/anthropic_text.sse summarize)
+set_tests_properties(cli_json_text_attachment PROPERTIES
+	PASS_REGULAR_EXPRESSION "anthropic_text.sse")
+
+add_test(NAME cli_attachment_missing COMMAND tau --print --no-session --model faux/faux
+	@${CMAKE_CURRENT_SOURCE_DIR}/fixtures/does-not-exist.txt)
+set_tests_properties(cli_attachment_missing PROPERTIES WILL_FAIL TRUE)
+
+add_test(NAME cli_attachment_rpc COMMAND tau --mode rpc --no-session --model faux/faux
+	@${CMAKE_CURRENT_SOURCE_DIR}/fixtures/images/1x1.png)
+set_tests_properties(cli_attachment_rpc PROPERTIES WILL_FAIL TRUE)
+
 add_test(NAME cli_json_tools COMMAND tau --mode json --no-session --model faux/faux
 	--tools read,write --exclude-tools write --faux-text "tools hello" hi)
 set_tests_properties(cli_json_tools PROPERTIES PASS_REGULAR_EXPRESSION "\"type\":\"agent_end\"")
@@ -77,6 +109,18 @@ if(Python3_Interpreter_FOUND)
 		${CMAKE_CURRENT_SOURCE_DIR}/rpc_bash_abort.py $<TARGET_FILE:tau>)
 	add_test(NAME cli_rpc_bash_context COMMAND ${Python3_EXECUTABLE}
 		${CMAKE_CURRENT_SOURCE_DIR}/rpc_bash_context.py $<TARGET_FILE:tau>)
+endif()
+
+if(NODE_EXECUTABLE AND TAU_PI_RPC_CLIENT AND EXISTS "${TAU_PI_RPC_CLIENT}")
+	execute_process(COMMAND ${NODE_EXECUTABLE} -e
+		"process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)"
+		RESULT_VARIABLE _tau_node_strip_result OUTPUT_QUIET ERROR_QUIET)
+	if(_tau_node_strip_result EQUAL 0)
+		add_test(NAME cli_rpc_pi_client COMMAND ${NODE_EXECUTABLE} --experimental-strip-types
+			${CMAKE_CURRENT_SOURCE_DIR}/rpc_pi_client.mjs $<TARGET_FILE:tau>
+			${TAU_PI_RPC_CLIENT})
+		set_tests_properties(cli_rpc_pi_client PROPERTIES TIMEOUT 60)
+	endif()
 endif()
 
 add_test(NAME cli_prompts COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_prompts.sh

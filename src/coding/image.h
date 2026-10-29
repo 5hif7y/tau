@@ -39,6 +39,14 @@ void tau_image_result_init(tau_image_result *result);
 void tau_image_result_free(tau_image_result *result);
 
 /*
+ * Sniff the supported image MIME type from the leading bytes of a file.
+ * Returns a static MIME string, or NULL when the bytes are not a supported
+ * PNG, JPEG, GIF, WebP or BMP image. Animated PNG files are rejected, matching
+ * pi's file attachment behavior.
+ */
+const char *tau_image_detect_mime(const void *data, size_t len);
+
+/*
  * Normalize one image for a provider request. PNG, JPEG, GIF, WebP and BMP are
  * accepted. Images already within the dimensions and encoded size limits are
  * returned byte-for-byte with their MIME type normalized. BMP is converted to

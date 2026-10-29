@@ -17,15 +17,21 @@
 #include "platform/proc.h"
 #include "platform/time.h"
 
+#include "yyjson.h"
+
 #include <stdlib.h>
 #include <string.h>
 
 struct tau_client {
 	tau_ai_provider faux_provider;
+	tau_ai_provider custom_provider;
 	tau_ai_faux faux;
 	tau_ai_auth auth;
 	const tau_ai_provider *provider;
 	const tau_ai_model *model_info;
+	tau_client_provider_fn provider_fn;
+	void *provider_ctx;
+	tau_str provider_id;
 	tau_str model_id;
 	tau_str base_url;
 	tau_str cwd;
@@ -452,6 +458,7 @@ void tau_client_free(tau_client *client) {
 	tau_coding_tools_free(&client->tools);
 	tau_ai_faux_free(&client->faux);
 	tau_ai_auth_free(&client->auth);
+	tau_str_free(&client->provider_id);
 	tau_str_free(&client->model_id);
 	tau_str_free(&client->base_url);
 	tau_str_free(&client->cwd);
@@ -459,6 +466,276 @@ void tau_client_free(tau_client *client) {
 	tau_str_free(&client->last_text);
 	tau_str_free(&client->message_text);
 	free(client);
+}
+
+static tau_ai_stop_reason custom_stop_reason(const char *name, size_t tool_call_count) {
+	if (name == NULL) {
+		return tool_call_count != 0 ? TAU_AI_STOP_TOOL_USE : TAU_AI_STOP_STOP;
+	}
+	if (strcmp(name, "tool_use") == 0 || strcmp(name, "tool_call") == 0) {
+		return TAU_AI_STOP_TOOL_USE;
+	}
+	if (strcmp(name, "length") == 0) {
+		return TAU_AI_STOP_LENGTH;
+	}
+	if (strcmp(name, "error") == 0) {
+		return TAU_AI_STOP_ERROR;
+	}
+	return TAU_AI_STOP_STOP;
+}
+
+static int request_add_str(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key,
+						   const char *value, tau_err *err) {
+	if (!yyjson_mut_obj_add_strcpy(doc, obj, key, value != NULL ? value : "")) {
+		tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int request_add_messages(yyjson_mut_doc *doc, yyjson_mut_val *root,
+								const tau_ai_message *messages, size_t count, tau_err *err) {
+	yyjson_mut_val *array = yyjson_mut_arr(doc);
+	size_t i;
+
+	if (array == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+		return TAU_ERR_NOMEM;
+	}
+	for (i = 0; i < count; i++) {
+		tau_str json;
+		yyjson_doc *parsed;
+		yyjson_val *value;
+		yyjson_mut_val *copy;
+		int rc;
+
+		tau_str_init(&json);
+		rc = tau_session_message_to_json(&messages[i], &json, err);
+		if (rc != TAU_OK) {
+			tau_str_free(&json);
+			return rc;
+		}
+		parsed = yyjson_read(json.data, json.len, YYJSON_READ_NOFLAG);
+		tau_str_free(&json);
+		if (parsed == NULL) {
+			tau_err_set(err, TAU_ERR_JSON, "client", "failed to parse provider message");
+			return TAU_ERR_JSON;
+		}
+		value = yyjson_doc_get_root(parsed);
+		copy = value != NULL ? yyjson_val_mut_copy(doc, value) : NULL;
+		yyjson_doc_free(parsed);
+		if (copy == NULL || !yyjson_mut_arr_append(array, copy)) {
+			tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+			return TAU_ERR_NOMEM;
+		}
+	}
+	if (!yyjson_mut_obj_add_val(doc, root, "messages", array)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int request_add_tools(yyjson_mut_doc *doc, yyjson_mut_val *root,
+							 const tau_ai_tool *tools, size_t count, tau_err *err) {
+	yyjson_mut_val *array = yyjson_mut_arr(doc);
+	size_t i;
+
+	if (array == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+		return TAU_ERR_NOMEM;
+	}
+	for (i = 0; i < count; i++) {
+		yyjson_mut_val *tool = yyjson_mut_obj(doc);
+		yyjson_mut_val *parameters = NULL;
+		const char *parameters_json =
+			tools[i].parameters_json != NULL && tools[i].parameters_json[0] != '\0'
+				? tools[i].parameters_json
+				: "{}";
+		yyjson_doc *parsed = yyjson_read(parameters_json, strlen(parameters_json),
+										 YYJSON_READ_NOFLAG);
+
+		if (tool == NULL) {
+			tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+			return TAU_ERR_NOMEM;
+		}
+		if (parsed != NULL) {
+			yyjson_val *value = yyjson_doc_get_root(parsed);
+			parameters = value != NULL ? yyjson_val_mut_copy(doc, value) : NULL;
+			yyjson_doc_free(parsed);
+		}
+		if (parameters == NULL) {
+			parameters = yyjson_mut_obj(doc);
+		}
+		if (parameters == NULL ||
+			!yyjson_mut_obj_add_strcpy(doc, tool, "name",
+									   tools[i].name != NULL ? tools[i].name : "") ||
+			!yyjson_mut_obj_add_strcpy(doc, tool, "description",
+									   tools[i].description != NULL ? tools[i].description : "") ||
+			!yyjson_mut_obj_add_val(doc, tool, "parameters", parameters) ||
+			!yyjson_mut_arr_append(array, tool)) {
+			tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+			return TAU_ERR_NOMEM;
+		}
+	}
+	if (!yyjson_mut_obj_add_val(doc, root, "tools", array)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+		return TAU_ERR_NOMEM;
+	}
+	return TAU_OK;
+}
+
+static int client_request_json(const tau_client *client, const tau_ai_request *request,
+							   tau_str *out, tau_err *err) {
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	char *json;
+	size_t len = 0;
+	int rc;
+
+	doc = yyjson_mut_doc_new(NULL);
+	if (doc == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+		return TAU_ERR_NOMEM;
+	}
+	root = yyjson_mut_obj(doc);
+	if (root == NULL) {
+		yyjson_mut_doc_free(doc);
+		tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+		return TAU_ERR_NOMEM;
+	}
+	yyjson_mut_doc_set_root(doc, root);
+	rc = request_add_str(doc, root, "provider", request->provider, err);
+	if (rc == TAU_OK) {
+		rc = request_add_str(doc, root, "model", request->model, err);
+	}
+	if (rc == TAU_OK) {
+		rc = request_add_str(doc, root, "systemPrompt", request->system_prompt, err);
+	}
+	if (rc == TAU_OK) {
+		rc = request_add_str(doc, root, "baseUrl",
+							 client->base_url.len != 0 ? client->base_url.data : "", err);
+	}
+	if (rc == TAU_OK) {
+		rc = request_add_str(doc, root, "apiKey", request->api_key, err);
+	}
+	if (rc == TAU_OK && !yyjson_mut_obj_add_uint(doc, root, "maxTokens", request->max_tokens)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+		rc = TAU_ERR_NOMEM;
+	}
+	if (rc == TAU_OK && request->has_temperature &&
+		!yyjson_mut_obj_add_real(doc, root, "temperature", request->temperature)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory building provider request");
+		rc = TAU_ERR_NOMEM;
+	}
+	if (rc == TAU_OK) {
+		rc = request_add_str(doc, root, "thinkingLevel", request->thinking_level, err);
+	}
+	if (rc == TAU_OK) {
+		rc = request_add_messages(doc, root, request->messages, request->message_len, err);
+	}
+	if (rc == TAU_OK) {
+		rc = request_add_tools(doc, root, request->tools, request->tool_len, err);
+	}
+	if (rc == TAU_OK) {
+		json = yyjson_mut_write(doc, YYJSON_WRITE_NOFLAG, &len);
+		if (json == NULL) {
+			tau_err_set(err, TAU_ERR_NOMEM, "client", "out of memory serializing provider request");
+			rc = TAU_ERR_NOMEM;
+		} else {
+			rc = tau_str_set(out, json, len, err);
+			free(json);
+		}
+	}
+	yyjson_mut_doc_free(doc);
+	return rc;
+}
+
+static int client_custom_stream(void *state, const tau_ai_request *request, const char *base_url,
+								tau_ai_event_cb on_event, void *ctx, tau_err *err) {
+	tau_client *client = (tau_client *)state;
+	tau_client_provider_response response;
+	tau_error public_error;
+	tau_ai_message message;
+	tau_ai_event event;
+	tau_str request_json;
+	size_t i;
+	int rc;
+
+	(void)base_url;
+	memset(&response, 0, sizeof(response));
+	public_error_clear(&public_error);
+	tau_str_init(&request_json);
+	rc = client_request_json(client, request, &request_json, err);
+	if (rc != TAU_OK) {
+		tau_str_free(&request_json);
+		return rc;
+	}
+	if (client->provider_fn(client->provider_ctx,
+							request_json.data != NULL ? request_json.data : "", &response,
+							&public_error) != 0) {
+		tau_str_free(&request_json);
+		tau_err_set(err, TAU_ERR_PROVIDER, "client", "%s",
+					public_error.message[0] != '\0' ? public_error.message
+													: "custom provider failed");
+		return TAU_ERR_PROVIDER;
+	}
+	tau_str_free(&request_json);
+	if (response.tool_call_count != 0 && response.tool_calls == NULL) {
+		tau_err_set(err, TAU_ERR_PROVIDER, "client", "custom provider returned no tool calls");
+		return TAU_ERR_PROVIDER;
+	}
+
+	tau_ai_message_init(&message, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_wall_ms());
+	rc = tau_ai_message_set_meta(&message, request->provider, request->model, err);
+	if (rc == TAU_OK && response.text != NULL && response.text[0] != '\0') {
+		tau_ai_content *content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, err);
+
+		if (content == NULL) {
+			rc = err != NULL && err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+		} else {
+			rc = tau_ai_content_set_text(content, response.text, strlen(response.text), err);
+		}
+	}
+	for (i = 0; rc == TAU_OK && i < response.tool_call_count; i++) {
+		const tau_client_tool_call *call = &response.tool_calls[i];
+		tau_ai_content *content;
+
+		if (call->id == NULL || call->name == NULL) {
+			tau_err_set(err, TAU_ERR_PROVIDER, "client",
+						"custom provider tool calls require id and name");
+			rc = TAU_ERR_PROVIDER;
+			break;
+		}
+		content = tau_ai_message_add(&message, TAU_AI_CONTENT_TOOL_CALL, err);
+		if (content == NULL) {
+			rc = err != NULL && err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+		} else {
+			rc = tau_ai_content_set_tool_call(content, call->id, call->name,
+											  call->arguments_json != NULL ? call->arguments_json
+																		   : "{}",
+											  err);
+		}
+	}
+	if (rc == TAU_OK) {
+		message.usage.input = response.input_tokens;
+		message.usage.output = response.output_tokens;
+		message.usage.cache_read = response.cache_read_tokens;
+		message.usage.cache_write = response.cache_write_tokens;
+		message.usage.cost_total = response.cost_total;
+		message.stop_reason = custom_stop_reason(response.stop_reason, response.tool_call_count);
+		if (response.error_message != NULL) {
+			rc = tau_ai_message_set_error(&message, response.error_message, err);
+		}
+	}
+	if (rc == TAU_OK) {
+		memset(&event, 0, sizeof(event));
+		event.type = TAU_AI_EVENT_DONE;
+		event.message = &message;
+		on_event(&event, ctx);
+	}
+	tau_ai_message_free(&message);
+	return rc;
 }
 
 tau_client *tau_client_new(const tau_client_config *config, tau_error *error) {
@@ -485,6 +762,7 @@ tau_client *tau_client_new(const tau_client_config *config, tau_error *error) {
 	tau_ai_auth_init(&client->auth);
 	tau_ai_faux_init(&client->faux);
 	tau_coding_tools_init(&client->tools);
+	tau_str_init(&client->provider_id);
 	tau_str_init(&client->model_id);
 	tau_str_init(&client->base_url);
 	tau_str_init(&client->cwd);
@@ -502,23 +780,34 @@ tau_client *tau_client_new(const tau_client_config *config, tau_error *error) {
 	if (rc != TAU_OK) {
 		goto fail;
 	}
-	model_info = tau_ai_catalog_find(spec.provider, spec.id);
-	client->model_info = model_info;
-	if (strcmp(spec.provider, "faux") == 0) {
-		api = "faux";
-	} else if (model_info != NULL) {
-		api = model_info->api;
-	} else if (strcmp(spec.provider, "anthropic") == 0) {
-		api = "anthropic-messages";
-	} else if (strcmp(spec.provider, "openai") == 0) {
-		api = "openai-completions";
+	client->provider_fn = config->provider_fn;
+	client->provider_ctx = config->provider_ctx;
+	if (client->provider_fn != NULL) {
+		api = "custom";
+		model_info = NULL;
+		client->model_info = NULL;
 	} else {
-		tau_err_set(&err, TAU_ERR_INVALID, "client", "unknown provider '%s'",
-					spec.provider);
-		rc = TAU_ERR_INVALID;
-		goto fail;
+		model_info = tau_ai_catalog_find(spec.provider, spec.id);
+		client->model_info = model_info;
+		if (strcmp(spec.provider, "faux") == 0) {
+			api = "faux";
+		} else if (model_info != NULL) {
+			api = model_info->api;
+		} else if (strcmp(spec.provider, "anthropic") == 0) {
+			api = "anthropic-messages";
+		} else if (strcmp(spec.provider, "openai") == 0) {
+			api = "openai-completions";
+		} else {
+			tau_err_set(&err, TAU_ERR_INVALID, "client", "unknown provider '%s'",
+						spec.provider);
+			rc = TAU_ERR_INVALID;
+			goto fail;
+		}
 	}
-	rc = tau_str_set(&client->model_id, spec.id, strlen(spec.id), &err);
+	rc = tau_str_set(&client->provider_id, spec.provider, strlen(spec.provider), &err);
+	if (rc == TAU_OK) {
+		rc = tau_str_set(&client->model_id, spec.id, strlen(spec.id), &err);
+	}
 	if (rc != TAU_OK) {
 		goto fail;
 	}
@@ -534,7 +823,12 @@ tau_client *tau_client_new(const tau_client_config *config, tau_error *error) {
 				   ? config->thinking_level
 				   : (spec.has_thinking ? spec.thinking : NULL);
 
-	if (strcmp(api, "faux") == 0) {
+	if (client->provider_fn != NULL) {
+		client->custom_provider.api = client->provider_id.data;
+		client->custom_provider.state = client;
+		client->custom_provider.stream = client_custom_stream;
+		client->provider = &client->custom_provider;
+	} else if (strcmp(api, "faux") == 0) {
 		const char *text = config->faux_text != NULL ? config->faux_text : "faux response";
 
 		rc = tau_ai_faux_set_text(&client->faux, text, strlen(text), &err);
@@ -585,7 +879,9 @@ tau_client *tau_client_new(const tau_client_config *config, tau_error *error) {
 		agent_config.base_url = client->base_url.len != 0 ? client->base_url.data : NULL;
 		agent_config.api_key = client->provider == &client->faux_provider
 								 ? NULL
-								 : client->auth.api_key;
+								 : (client->provider == &client->custom_provider
+										? config->api_key
+										: client->auth.api_key);
 		agent_config.model = tau_str_cstr(&client->model_id);
 		agent_config.system_prompt = tau_str_cstr(&client->system_prompt);
 		agent_config.tools = client->tool_list;

@@ -1,7 +1,12 @@
 # RESUMEN-42 - Normalización de imágenes y API C de imágenes
 
 Fecha: 2026-10-28
-Estado: implementado y verificado en las cinco matrices locales (67/67).
+Estado: implementado y verificado en las cinco matrices locales (67/67 en esa
+rebanada).
+
+Nota posterior: `RESUMEN-43.md` agrega adjuntos `@file`, detección de MIME por
+bytes, providers personalizados en la API C y el cliente TypeScript de pi. La
+suite actual tiene 74 tests y `test_embedded` 185 checks.
 
 ## Objetivo
 
@@ -140,8 +145,10 @@ sin APIs específicas de Linux.
 
 - WebP sobredimensionado se omite en vez de convertirse; stb no soporta resize
   WebP.
-- La API C no expone streaming incremental ni providers personalizados.
-- `--print`/CLI no acepta imágenes en esta rebanada; el alcance es RPC y API C.
+- La API C no expone streaming incremental de tokens a nivel de provider. Desde
+  `RESUMEN-43.md` acepta providers personalizados con respuesta completa.
+- `--print`/CLI no aceptaba imágenes en esa rebanada; desde `RESUMEN-43.md`
+  acepta adjuntos `@file` de texto e imágenes.
 - La TUI (M6) sigue diferida.
 
 ## Siguiente

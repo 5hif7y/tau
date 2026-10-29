@@ -12,14 +12,16 @@ During a prompt, the RPC loop accepts `steer`, `follow_up`, `abort`,
 `clear_queue`, and `prompt` with `streamingBehavior`; `abort_bash` cancels a
 running RPC `bash`. Other commands are deferred until the run settles. The
 stable embedded C API is available in `include/tau/` as an opaque `tau_client`
-with install/export support, steering/follow-up queues, prompt images, and a
-typed message view that includes image blocks. All seven built-in coding tools (`read`, `write`, `edit`, `ls`,
+with install/export support, steering/follow-up queues, prompt images, custom
+providers, and a typed message view that includes image blocks. All seven
+built-in coding tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep`, and `bash`) are implemented, along with the JSONL v3 session core
 (branch/fork/clone, storage discovery, session CLI flags, and v1/v2 migration),
 automatic and manual context compaction, session usage/cost totals, project
 trust, skill discovery and `/skill:name` expansion, prompt-template discovery
 and expansion, `custom_message`/`branch_summary` context projection, and
-`--mode json`. The I/O runtime (reactor, streams, HTTP, SSE), core
+`--mode json`. `--print` and `--mode json` accept pi-style `@file` text and image
+attachments for the first prompt. The I/O runtime (reactor, streams, HTTP, SSE), core
 crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
 deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
@@ -57,18 +59,20 @@ records pi-compatible `bashExecution` entries, streams
 pi's preflight timing and `SIGINT`/`SIGTERM`/`SIGHUP` shut the loop down
 cleanly. The embedded C API is available in `include/tau/`. An optional
 external Python RPC client, a delayed-SSE concurrency test, and dedicated
-`bash` abort/context tests exercise the protocol end-to-end. See
-[RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
+`bash` abort/context tests exercise the protocol end-to-end. The real pi
+`RpcClient` is also exercised through a stdio shim when Node >=22 and pi's
+source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUMEN-28.md),
 [RESUMEN-29.md](RESUMEN-29.md), [RESUMEN-30.md](RESUMEN-30.md),
 [RESUMEN-31.md](RESUMEN-31.md), [RESUMEN-32.md](RESUMEN-32.md),
 [RESUMEN-33.md](RESUMEN-33.md), [RESUMEN-34.md](RESUMEN-34.md),
 [RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md),
 [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
 [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
-[RESUMEN-41.md](RESUMEN-41.md), and [RESUMEN-42.md](RESUMEN-42.md). macOS
-compiles and passes the full suite in CI.
-stdout uses blocking pipe backpressure,
-while stdin is drained by a reader thread into an in-memory queue.
+[RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md), and
+[RESUMEN-43.md](RESUMEN-43.md). macOS compiles and passes the full suite in CI
+for the latest published commit; the local attachment/custom-provider slice
+still needs a macOS CI run. Stdout uses blocking pipe backpressure, while stdin
+is drained by a reader thread into an in-memory queue.
 
 Optional follow-up:
 
@@ -99,7 +103,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md),
   [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
   [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
-  [RESUMEN-41.md](RESUMEN-41.md), and [RESUMEN-42.md](RESUMEN-42.md)
+  [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md), and
+  [RESUMEN-43.md](RESUMEN-43.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -136,12 +141,16 @@ Requirements:
 - Python 3 is optional; when found, CMake registers the `cli_rpc_python`
   external-client test plus the concurrency, `bash` abort, and `bash` context
   tests.
+- Node >=22 and a sibling `pi` checkout are optional; when both are found, CMake
+  registers `cli_rpc_pi_client`. Pass `-DTAU_PI_RPC_CLIENT=<path>` to use a
+  different `rpc-client.ts`.
 
 ## Usage
 
 ```sh
 ./build/tau models list
 ./build/tau --print "hello" --model faux/faux
+./build/tau --print --model faux/faux @README.md "summarize this file"
 ./build/tau --print "hello" --model anthropic/claude-sonnet-4-5
 ./build/tau --mode json --no-session --model faux/faux "hello"
 ./build/tau --mode json --session /tmp/session.jsonl --model faux/faux "hello"
@@ -151,6 +160,15 @@ printf '%s\n' '{"id":"1","type":"get_state"}' \
   '{"id":"2","type":"prompt","message":"hello"}' |
   ./build/tau --mode rpc --session /tmp/rpc-session.jsonl --model faux/faux
 ```
+
+Arguments beginning with `@` attach a file to the first prompt of `--print` or
+`--mode json`. Text files are wrapped as
+`<file name="absolute-path">\ncontent\n</file>\n`; images are attached as image
+content with the same normalization as RPC. Empty files are skipped, missing
+files or directories are fatal, and an image-only prompt is allowed. Supported
+image types are detected from the file bytes: PNG/APNG, JPEG/JFIF, GIF, WebP,
+and BMP (APNG and JPEG marker `0xff 0xf7` are rejected). RPC clients use the
+`images` array instead.
 
 `--print` accepts `--model provider/id[:thinking]`, `--system` /
 `--system-prompt`, `--append-system-prompt`, `--no-context-files`,
@@ -200,7 +218,8 @@ hint instead of failing the whole prompt. Images survive queueing, session
 persistence, `get_messages`, and event serialization. During a prompt, `steer`, `follow_up`,
 `abort`, `clear_queue`, and `prompt` with `streamingBehavior` are handled at
 agent event boundaries; every other command, including read-only queries and a
-`prompt` without `streamingBehavior`, is deferred until the run settles. `get_available_models` lists catalog models whose provider has
+`prompt` without `streamingBehavior`, is deferred until the run settles.
+`get_available_models` lists catalog models whose provider has
 credentials, plus the current model and `faux`; model switches validate
 credentials, persist a `model_change` entry, and carry or clamp the thinking
 level. Session commands create in-memory sessions when the current session is
@@ -286,8 +305,34 @@ running prompt; `tau_client_clear_queues()` drops pending messages.
 typed view with role, timestamp, content count, image count, and concatenated
 text/tool-result text. `tau_client_message_image_at()` returns a borrowed
 `tau_client_image_view` for a top-level image or an image inside a tool-result
-part. Custom providers are not part of this first slice. An existing session
-must have the same cwd as the client.
+part. An existing session must have the same cwd as the client.
+
+Set `config.provider_fn` and `config.provider_ctx` to replace catalog provider
+and auth lookup with a custom provider. The callback receives a compact JSON
+request (`provider`, `model`, `systemPrompt`, `baseUrl`, `apiKey`, `maxTokens`,
+optional `temperature`, `thinkingLevel`, `messages`, and `tools`) and fills a
+`tau_client_provider_response` with borrowed text, tool calls, stop reason,
+usage/cost, and an optional error. It returns 0 on success and nonzero on
+failure. The callback is synchronous and returns a complete response; it does
+not provide token-level streaming, although agent events still arrive through
+`on_event`.
+
+```c
+static int my_provider(void *ctx, const char *request_json,
+                       tau_client_provider_response *response, tau_error *error) {
+	(void)ctx;
+	(void)request_json;
+	(void)error;
+	response->text = "hello from my provider";
+	response->stop_reason = "stop";
+	return 0;
+}
+
+/* ... */
+config.model = "my-provider/my-model";
+config.provider_fn = my_provider;
+config.provider_ctx = NULL;
+```
 
 ## Layout
 
@@ -312,8 +357,9 @@ must have the same cwd as the client.
   execution (ANSI/control sanitization, 2000-line/50-KiB tail, full-output temp
   file), `export_html` for self-contained active-branch HTML with themes,
   Markdown, metadata, tool renderers, and `bashExecution` cards, `image` for
-  MIME normalization, PNG/JPEG/GIF/BMP decode, resize, PNG/JPEG re-encoding,
-  WebP dimension checks and model-facing hints, JSONL v3
+  MIME sniffing/normalization, PNG/JPEG/GIF/BMP decode, resize, PNG/JPEG
+  re-encoding, WebP dimension checks and model-facing hints, `attachments` for
+  pi-style `@file` text/image prompt assembly, JSONL v3
   sessions (branching, fork, branch extraction, default-directory discovery,
   recent/ID lookup, session CLI flags, active-branch history, v1/v2 migration),
   automatic and manual context compaction, session usage/cost aggregation,
@@ -327,33 +373,38 @@ must have the same cwd as the client.
   caller-owned `tau_error`, config, event callback, typed message view with
   borrowed image views, prompt/steer/follow-up images, and version macros.
 - `src/api/` — embedded client facade over the agent, session, tools, auth, and
-  providers; normalizes prompt images, persists `message_end` messages, and
-  serializes events.
+  providers; supports custom provider callbacks, normalizes prompt images,
+  persists `message_end` messages, and serializes events.
 - `src/cli/` — CLI entry point, `tau models list`, `tau --print`,
   `tau --mode json`, `tau --mode rpc`, and `tau --compact` with session
-  selection, tool filtering, project-trust overrides, and skill/prompt
-  template flags. The RPC loop lives in `rpc.c`.
+  selection, tool filtering, project-trust overrides, skill/prompt template
+  flags, and `@file` attachments. The RPC loop lives in `rpc.c`.
 - `cmake/` — installed `tauConfig.cmake` package with `find_dependency(CURL)`.
 - `test/` — CTest suites, shared assertions, the local HTTP test server, ported
-  SSE fixtures with provenance, and the optional Python RPC client.
+  SSE fixtures with provenance, the optional Python RPC client, and the optional
+  pi `RpcClient` interop test.
 - `third_party/` — pinned `yyjson`, `utf8proc`, and the stb image libraries.
 - `docs/` — port plan.
 
 ## Current verification
 
-63 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+69 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 GCC/Clang ASan/UBSan+LSan. When Python 3 is available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`, and
-`cli_rpc_bash_context`, for 67 tests. macOS clang also builds and passes all 67
-tests in CI. `test_agent` runs 401 checks, `test_coding_tools` runs 248 checks,
+`cli_rpc_bash_context`, for 73 tests. When Node >=22 and pi's source are
+available, CMake also adds `cli_rpc_pi_client`, for 74 tests. macOS clang builds
+and passes the suite in CI for the latest published commit; the new local
+attachment/custom-provider slice still needs a macOS CI run. `test_agent` runs
+401 checks, `test_coding_tools` runs 248 checks,
 `test_session` runs 581 checks, `test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,
 `test_trust` runs 134 checks, `test_usage` runs 154 checks,
 `test_bash_exec` runs 53 checks, `test_export_html` runs 132 checks,
-`test_signal` runs 11 checks, `test_image` runs 67 checks, and `test_embedded`
-runs 151 checks against the public headers only. A staged install was consumed
+`test_signal` runs 11 checks, `test_image` runs 82 checks,
+`test_attachments` runs 26 checks, and `test_embedded` runs 185 checks against
+the public headers only. A staged install was consumed
 by an external
 `find_package(tau)` project and ran a faux prompt successfully. The `cli_rpc`
 shell test covers the RPC command loop, events, prompt preflight ordering,
@@ -363,8 +414,10 @@ discovery, idle steering/follow-up queues, image attachments, image resizing
 with dimension hints, `clear_queue`, `bash` streaming, `bashExecution`
 persistence and `get_messages`,
 `excludeFromContext`, `custom_message`/`branch_summary` projection,
-`export_html`, error responses, EOF shutdown, and clean SIGTERM shutdown.
-`test/rpc_client.py` spawns `tau --mode rpc` with the faux provider and checks
+`export_html`, error responses, EOF shutdown, and clean SIGTERM shutdown. CLI
+attachment tests cover text and image `@file` prompts, JSON MIME output,
+missing-file failure, and rejection under RPC. `test/rpc_client.py` spawns
+`tau --mode rpc` with the faux provider and checks
 `get_state`, prompt response ordering, messages, last text, `bash`, and clean
 EOF exit through a separate Python process. It also writes 300 `get_state`
 commands before reading, then verifies all 300 responses after the stdout pipe
@@ -373,5 +426,7 @@ instead of dying from `SIGPIPE`. The delayed-SSE `rpc_concurrency.py` test
 exercises controls during a prompt and verifies image attachments on live
 steering and follow-up messages. `rpc_bash_abort.py` verifies real cancellation
 and partial-output recording; `rpc_bash_context.py` verifies that included
-`bashExecution` text reaches the provider while excluded text does not. Tests
-use only local `127.0.0.1` servers and never contact external networks.
+`bashExecution` text reaches the provider while excluded text does not.
+`rpc_pi_client.mjs` runs pi's real `RpcClient` through a stdio shim against
+`tau`, using the faux provider for a prompt with an image, stats, and `bash`.
+Tests use only local `127.0.0.1` servers and never contact external networks.

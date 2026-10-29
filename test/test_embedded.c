@@ -352,6 +352,115 @@ static void test_images(const char *dir) {
 	free(webp);
 }
 
+typedef struct {
+	int calls;
+	bool saw_request;
+	bool saw_tool_result;
+} custom_state;
+
+static int custom_provider_cb(void *userdata, const char *request_json,
+							  tau_client_provider_response *response,
+							  tau_error *provider_error) {
+	custom_state *custom = (custom_state *)userdata;
+
+	(void)provider_error;
+	if (request_json == NULL || strstr(request_json, "\"messages\"") == NULL ||
+		strstr(request_json, "\"tools\"") == NULL) {
+		return 1;
+	}
+	custom->saw_request = true;
+	custom->calls++;
+	if (custom->calls == 1) {
+		static const tau_client_tool_call call = {
+			"call-1", "write", "{\"path\":\"custom.txt\",\"content\":\"custom tool\"}"};
+
+		response->tool_calls = &call;
+		response->tool_call_count = 1;
+		response->stop_reason = "tool_use";
+		return 0;
+	}
+	custom->saw_tool_result = strstr(request_json, "\"role\":\"toolResult\"") != NULL;
+	response->text = "custom done";
+	response->stop_reason = "stop";
+	response->input_tokens = 7;
+	response->output_tokens = 3;
+	response->cost_total = 0.25;
+	return 0;
+}
+
+static int custom_provider_fail_cb(void *userdata, const char *request_json,
+								   tau_client_provider_response *response,
+								   tau_error *provider_error) {
+	(void)userdata;
+	(void)request_json;
+	(void)response;
+	if (provider_error != NULL) {
+		provider_error->code = TAU_STATUS_PROVIDER;
+		snprintf(provider_error->message, sizeof(provider_error->message), "provider boom");
+	}
+	return 1;
+}
+
+static void test_custom_provider(const char *dir) {
+	custom_state state;
+	tau_client_config config;
+	tau_client *client;
+	tau_error error;
+
+	memset(&state, 0, sizeof(state));
+	memset(&config, 0, sizeof(config));
+	config.model = "custom/model";
+	config.cwd = dir;
+	config.tools = "write";
+	config.provider_ctx = &state;
+	config.provider_fn = custom_provider_cb;
+	client = tau_client_new(&config, &error);
+	TAU_CHECK(client != NULL);
+	if (client == NULL) {
+		fprintf(stderr, "test_embedded: custom provider new failed: %s\n", error.message);
+		return;
+	}
+	TAU_CHECK_INT_EQ(tau_client_prompt(client, "use the tool", &error), TAU_STATUS_OK);
+	TAU_CHECK(state.saw_request);
+	TAU_CHECK_INT_EQ(state.calls, 2);
+	TAU_CHECK(state.saw_tool_result);
+	TAU_CHECK_STR_EQ(tau_client_last_text(client), "custom done");
+	TAU_CHECK_INT_EQ(tau_client_message_count(client), 4);
+	check_message(client, 0, TAU_CLIENT_ROLE_USER, "use the tool");
+	check_message(client, 1, TAU_CLIENT_ROLE_ASSISTANT, "");
+	check_message(client, 2, TAU_CLIENT_ROLE_TOOL_RESULT, "Successfully wrote to custom.txt");
+	check_message(client, 3, TAU_CLIENT_ROLE_ASSISTANT, "custom done");
+	{
+		char path[512];
+		FILE *file;
+
+		TAU_CHECK(snprintf(path, sizeof(path), "%s/custom.txt", dir) > 0);
+		file = fopen(path, "rb");
+		TAU_CHECK(file != NULL);
+		if (file != NULL) {
+			char content[32] = {0};
+
+			TAU_CHECK(fread(content, 1, sizeof(content) - 1, file) != 0);
+			TAU_CHECK_STR_EQ(content, "custom tool");
+			(void)fclose(file);
+		}
+	}
+	tau_client_free(client);
+
+	memset(&config, 0, sizeof(config));
+	config.model = "custom/model";
+	config.cwd = dir;
+	config.provider_ctx = &state;
+	config.provider_fn = custom_provider_fail_cb;
+	client = tau_client_new(&config, &error);
+	TAU_CHECK(client != NULL);
+	if (client != NULL) {
+		TAU_CHECK_INT_EQ(tau_client_prompt(client, "fail", &error), TAU_STATUS_PROVIDER);
+		TAU_CHECK(strstr(error.message, "provider boom") != NULL);
+		tau_client_free(client);
+	}
+}
+
 static void test_errors(const char *dir) {
 	tau_client_config config;
 	tau_client *client;
@@ -387,6 +496,7 @@ int main(void) {
 	test_follow_up_and_clear(dir);
 	test_file_session(dir);
 	test_images(dir);
+	test_custom_provider(dir);
 	test_errors(dir);
 	if (snprintf(path, sizeof(path), "%s/session.jsonl", dir) > 0) {
 		(void)unlink(path);

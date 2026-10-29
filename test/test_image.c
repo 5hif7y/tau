@@ -160,6 +160,47 @@ static void test_limits_and_errors(void) {
 	tau_image_result_free(&result);
 }
 
+static void test_detect_mime(void) {
+	static const struct {
+		const char *fixture;
+		const char *mime;
+	} cases[] = {
+		{"images/1x1.png", "image/png"},
+		{"images/1x1.jpg", "image/jpeg"},
+		{"images/1x1.gif", "image/gif"},
+		{"images/1x1.webp", "image/webp"},
+		{"images/2x2.bmp", "image/bmp"},
+	};
+	tau_err err;
+	size_t i;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		char *data = NULL;
+		size_t len = 0;
+
+		TAU_CHECK_INT_EQ(tau_test_fixture_load(cases[i].fixture, &data, &len, &err), TAU_OK);
+		TAU_CHECK_STR_EQ(tau_image_detect_mime(data, len), cases[i].mime);
+		free(data);
+	}
+	TAU_CHECK(tau_image_detect_mime("plain text", 10) == NULL);
+	TAU_CHECK(tau_image_detect_mime(NULL, 0) == NULL);
+	{
+		const unsigned char jfif[] = {0xff, 0xd8, 0xff, 0xf7, 0x00};
+		const unsigned char png_header[] = {0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a};
+		unsigned char apng[41];
+
+		memset(apng, 0, sizeof(apng));
+		memcpy(apng, png_header, sizeof(png_header));
+		apng[11] = 0x0d;
+		memcpy(apng + 12, "IHDR", 4);
+		memcpy(apng + 37, "acTL", 4);
+
+		TAU_CHECK(tau_image_detect_mime(jfif, sizeof(jfif)) == NULL);
+		TAU_CHECK(tau_image_detect_mime(png_header, sizeof(png_header)) == NULL);
+		TAU_CHECK(tau_image_detect_mime(apng, sizeof(apng)) == NULL);
+	}
+}
+
 int main(void) {
 	test_passthrough_png();
 	test_mime_normalization();
@@ -168,5 +209,6 @@ int main(void) {
 	test_webp_passthrough();
 	test_webp_oversized();
 	test_limits_and_errors();
+	test_detect_mime();
 	TAU_TEST_REPORT("test_image");
 }
