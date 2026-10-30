@@ -78,10 +78,10 @@ La respuesta se adapta a un `tau_ai_message`:
 - `error_message` marca el mensaje como error;
 - un retorno distinto de cero del callback se traduce a `TAU_ERR_PROVIDER`.
 
-El provider personalizado es síncrono y devuelve una respuesta completa. No hay
-streaming incremental de tokens a nivel de provider; el callback de eventos del
-cliente sigue recibiendo los eventos del agente y el provider emite un único
-`done`.
+El provider personalizado es síncrono y devuelve una respuesta completa. También
+puede emitir deltas de texto con `emit_text`/`emit_ctx`, que llegan al callback
+de eventos como `message_update`; no hay streaming de tool calls ni de thinking
+y el provider emite un único `done`.
 
 El cliente copia el nombre del provider en `client->provider_id` antes de
 asignarlo a `custom_provider.api`. Esto evita un `stack-use-after-return`
@@ -127,7 +127,7 @@ pasa con `-DTAU_PI_RPC_CLIENT=...`. El test no necesita `node_modules` ni
 - `test_attachments`: 26 checks (texto, sólo imagen, `/dev/null`, archivo
   inexistente y omisión de WebP sobredimensionado).
 - `test_image`: 82 checks (incluye detección de MIME y APNG/JPEG rechazados).
-- `test_embedded`: 185 checks (incluye provider personalizado con tool call
+- `test_embedded`: 188 checks (incluye provider personalizado con tool call
   `write`, archivo `custom.txt`, segundo turno, usage y error del provider).
 - Tests CLI nuevos: `cli_print_image`, `cli_json_image_attachment`,
   `cli_json_text_attachment`, `cli_attachment_missing` y
@@ -154,8 +154,8 @@ de esta rebanada está verificada.
   decodifica WebP para redimensionarlo.
 - El backpressure de stdout sigue siendo bloqueante.
 - Los callbacks C de tools siguen siendo síncronos y no se solapan.
-- Los providers personalizados de la API C devuelven una respuesta completa, no
-  un stream de tokens; el callback de eventos no recibe deltas del provider.
+- Los providers personalizados de la API C devuelven una respuesta completa y
+  pueden emitir deltas de texto; no hay streaming de tool calls ni de thinking.
 - `@file` aplica al primer prompt de `--print`/`--mode json`; RPC usa el array
   `images`.
 - El test de interop es opcional: requiere Node >=22 y la fuente de `pi`.
@@ -166,8 +166,7 @@ El trabajo quedó en el commit `3a62d7a`, con la suite Linux 74/74 verde en las
 cinco configuraciones locales y CI verde en Linux y macOS.
 
 1. Follow-ups opcionales: stdout no bloqueante con cola, tools asíncronas para
-   overlap real, streaming de tokens en providers personalizados y
-   `extension_ui_*`/extensiones TS si entran en alcance.
+   overlap real y `extension_ui_*`/extensiones TS si entran en alcance.
 2. Retomar M6 (TUI) después de validar los follow-ups opcionales.
 
 La lista transparente y actualizada vive en `TODO.md`.

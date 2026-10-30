@@ -14,7 +14,8 @@ reanudación está en `PLAN-1.md`.
 - `--print`, `--mode json`, RPC JSONL y API C embebida.
 - Adjuntos `@file` de texto e imágenes en `--print`/`--mode json`.
 - Imágenes base64 normalizadas/redimensionadas en RPC y API C.
-- Providers personalizados en la API C con respuesta completa.
+- Providers personalizados en la API C, con respuesta completa y streaming
+  opcional de texto mediante `emit_text`/`emit_ctx`.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
 - 74/74 tests en local (69 base + 4 Python + `cli_rpc_pi_client`).
 - CI Linux y macOS verde para `3a62d7a`.
@@ -33,14 +34,12 @@ Ordenados por impacto. Ninguno bloquea el alcance actual.
    consumidor lento no detenga el agente. Hoy el pipe bloquea.
 2. **Tools asíncronas**: API de callbacks asíncronos para overlap real. Hoy los
    callbacks C son síncronos y sólo se conserva el orden de eventos de `pi`.
-3. **Streaming de providers personalizados**: emitir deltas de tokens en la API
-   C en vez de una respuesta completa.
-4. **Extensiones**: `extension_ui_*` y compatibilidad con extensiones
+3. **Extensiones**: `extension_ui_*` y compatibilidad con extensiones
    TypeScript, sólo si se decide incorporarlas al alcance.
 
 ## Siguiente hito
 
-5. **M6 (TUI)**: retomar después de validar o aceptar los pendientes
+4. **M6 (TUI)**: retomar después de validar o aceptar los pendientes
    anteriores.
 
 ## Verificación

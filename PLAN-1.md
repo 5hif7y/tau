@@ -17,7 +17,8 @@ TypeScript de pi con shim stdio y un lector de stdin que permite
 Las imágenes base64 de RPC y de la API C se normalizan/redimensionan según los
 límites del modelo, y la API C expone vistas de imágenes. La CLI
 `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes, y la API C
-acepta providers personalizados con respuesta completa. macOS compila y pasa la
+acepta providers personalizados con respuesta completa y streaming opcional de
+texto. macOS compila y pasa la
 suite completa en CI para `3a62d7a`, incluidos Linux y macOS. La paridad opcional
 de HTML está cerrada. El backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
 `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`, `RESUMEN-32.md`,
@@ -240,7 +241,7 @@ proveedores.
   tests. Con Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 74
   tests. macOS clang también compila y pasa la suite en CI para el commit
   publicado; esta rebanada local queda pendiente de CI. `test_embedded`
-  compila solo con headers públicos y cubre 185 checks, incluidos steering,
+  compila solo con headers públicos y cubre 188 checks, incluidos steering,
   follow-up, `clear_queues`, la vista tipada de mensajes e imágenes, el resize
   con hint, la omisión de WebP sobredimensionado y providers personalizados con
   tool calls, usage y errores. `test_image` (82 checks) cubre pass-through,
@@ -369,8 +370,8 @@ proveedores.
   (`tau_client_message_at`, `tau_client_message_image_at`) y providers
   personalizados con `provider_fn`/`provider_ctx`. El provider personalizado
   devuelve una respuesta completa (texto, tool calls, stop reason, usage y
-  error); no hay streaming incremental de tokens a nivel de provider. Solo se
-  permite un prompt a la vez. Una sesión existente debe tener el mismo cwd que
+  error) y puede emitir deltas de texto con `emit_text`/`emit_ctx`; no hay
+  streaming de tool calls ni de thinking. Solo se permite un prompt a la vez. Una sesión existente debe tener el mismo cwd que
   el cliente.
 - `rpc.h` sigue siendo una interfaz interna de la CLI, no un ABI público.
 
@@ -384,8 +385,6 @@ transparente y operativa vive en `TODO.md`. Orden propuesto para retomar:
      consumidor deja de leer el pipe.
    - API asíncrona de tools para permitir overlap real; hoy los callbacks C son
      síncronos y sólo se conserva el orden de eventos de `pi`.
-   - Streaming incremental de tokens en providers personalizados de la API C;
-     hoy devuelven una respuesta completa.
    - `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
      decide incorporarlas al alcance.
 2. Retomar M6 (TUI) después de validar los follow-ups opcionales.
@@ -795,7 +794,8 @@ lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 62. [x] Probar el `RpcClient` real de pi contra `tau` con un shim stdio (ver
     `RESUMEN-43.md`).
 63. [x] Publicar `3a62d7a` y verificar la suite completa en CI macOS clang.
-64. [ ] Decidir y ejecutar follow-ups opcionales: stdout no bloqueante, tools
-    asíncronas, streaming de providers personalizados y
-    `extension_ui_*`/extensiones TS (ver `TODO.md`).
-65. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
+64. [x] Añadir streaming opcional de texto a los providers personalizados de la
+    API C (`emit_text`/`emit_ctx`).
+65. [ ] Decidir y ejecutar follow-ups opcionales: stdout no bloqueante, tools
+    asíncronas y `extension_ui_*`/extensiones TS (ver `TODO.md`).
+66. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.

@@ -651,14 +651,64 @@ static int client_request_json(const tau_client *client, const tau_ai_request *r
 	return rc;
 }
 
+typedef struct {
+	tau_ai_event_cb on_event;
+	void *ctx;
+	tau_ai_message *partial;
+	tau_ai_content *text_content;
+	tau_str text;
+	bool started;
+} custom_emit_state;
+
+static int custom_emit_text(void *userdata, const char *text, size_t len, tau_error *error) {
+	custom_emit_state *emit = (custom_emit_state *)userdata;
+	tau_ai_event event;
+	tau_err emit_err;
+	int rc;
+
+	if (emit == NULL || emit->text_content == NULL) {
+		return 0;
+	}
+	tau_err_clear(&emit_err);
+	rc = tau_str_append(&emit->text, text != NULL ? text : "", len, &emit_err);
+	if (rc == TAU_OK) {
+		rc = tau_ai_content_set_text(emit->text_content, emit->text.data, emit->text.len,
+									 &emit_err);
+	}
+	if (rc != TAU_OK) {
+		public_error_from_internal(error, &emit_err, "out of memory streaming provider text");
+		return 1;
+	}
+	if (!emit->started) {
+		memset(&event, 0, sizeof(event));
+		event.type = TAU_AI_EVENT_TEXT_START;
+		event.content_index = 0;
+		event.partial = emit->partial;
+		emit->on_event(&event, emit->ctx);
+		emit->started = true;
+	}
+	memset(&event, 0, sizeof(event));
+	event.type = TAU_AI_EVENT_TEXT_DELTA;
+	event.content_index = 0;
+	event.delta = text;
+	event.delta_len = len;
+	event.partial = emit->partial;
+	emit->on_event(&event, emit->ctx);
+	return 0;
+}
+
 static int client_custom_stream(void *state, const tau_ai_request *request, const char *base_url,
 								tau_ai_event_cb on_event, void *ctx, tau_err *err) {
 	tau_client *client = (tau_client *)state;
 	tau_client_provider_response response;
 	tau_error public_error;
 	tau_ai_message message;
+	tau_ai_message partial;
 	tau_ai_event event;
+	custom_emit_state emit;
 	tau_str request_json;
+	const char *final_text;
+	size_t final_len;
 	size_t i;
 	int rc;
 
@@ -671,10 +721,32 @@ static int client_custom_stream(void *state, const tau_ai_request *request, cons
 		tau_str_free(&request_json);
 		return rc;
 	}
+	memset(&emit, 0, sizeof(emit));
+	tau_ai_message_init(&partial, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_wall_ms());
+	emit.on_event = on_event;
+	emit.ctx = ctx;
+	emit.partial = &partial;
+	emit.text_content = tau_ai_message_add(&partial, TAU_AI_CONTENT_TEXT, err);
+	if (emit.text_content == NULL) {
+		tau_str_free(&request_json);
+		tau_ai_message_free(&partial);
+		return err != NULL && err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+	}
+	rc = tau_ai_content_set_text(emit.text_content, "", 0, err);
+	if (rc != TAU_OK) {
+		tau_str_free(&request_json);
+		tau_ai_message_free(&partial);
+		return rc;
+	}
+	tau_str_init(&emit.text);
+	response.emit_text = custom_emit_text;
+	response.emit_ctx = &emit;
 	if (client->provider_fn(client->provider_ctx,
 							request_json.data != NULL ? request_json.data : "", &response,
 							&public_error) != 0) {
 		tau_str_free(&request_json);
+		tau_ai_message_free(&partial);
+		tau_str_free(&emit.text);
 		tau_err_set(err, TAU_ERR_PROVIDER, "client", "%s",
 					public_error.message[0] != '\0' ? public_error.message
 													: "custom provider failed");
@@ -682,19 +754,38 @@ static int client_custom_stream(void *state, const tau_ai_request *request, cons
 	}
 	tau_str_free(&request_json);
 	if (response.tool_call_count != 0 && response.tool_calls == NULL) {
+		tau_ai_message_free(&partial);
+		tau_str_free(&emit.text);
 		tau_err_set(err, TAU_ERR_PROVIDER, "client", "custom provider returned no tool calls");
 		return TAU_ERR_PROVIDER;
+	}
+	if (emit.started) {
+		memset(&event, 0, sizeof(event));
+		event.type = TAU_AI_EVENT_TEXT_END;
+		event.content_index = 0;
+		event.text = emit.text.data;
+		event.text_len = emit.text.len;
+		event.delta = emit.text.data;
+		event.delta_len = emit.text.len;
+		event.partial = &partial;
+		on_event(&event, ctx);
 	}
 
 	tau_ai_message_init(&message, TAU_AI_ROLE_ASSISTANT, (int64_t)tau_wall_ms());
 	rc = tau_ai_message_set_meta(&message, request->provider, request->model, err);
-	if (rc == TAU_OK && response.text != NULL && response.text[0] != '\0') {
+	final_text = response.text;
+	final_len = response.text != NULL ? strlen(response.text) : 0;
+	if (final_len == 0 && emit.text.len != 0) {
+		final_text = emit.text.data;
+		final_len = emit.text.len;
+	}
+	if (rc == TAU_OK && final_text != NULL && final_len != 0) {
 		tau_ai_content *content = tau_ai_message_add(&message, TAU_AI_CONTENT_TEXT, err);
 
 		if (content == NULL) {
 			rc = err != NULL && err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
 		} else {
-			rc = tau_ai_content_set_text(content, response.text, strlen(response.text), err);
+			rc = tau_ai_content_set_text(content, final_text, final_len, err);
 		}
 	}
 	for (i = 0; rc == TAU_OK && i < response.tool_call_count; i++) {
@@ -735,6 +826,8 @@ static int client_custom_stream(void *state, const tau_ai_request *request, cons
 		on_event(&event, ctx);
 	}
 	tau_ai_message_free(&message);
+	tau_ai_message_free(&partial);
+	tau_str_free(&emit.text);
 	return rc;
 }
 

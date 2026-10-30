@@ -104,6 +104,15 @@ typedef struct {
 } tau_client_tool_call;
 
 /*
+ * Optional text-delta emitter. The client sets emit_text/emit_ctx before
+ * invoking the provider callback. The provider may call emit_text one or more
+ * times before returning to stream text; return 0 on success and nonzero to
+ * cancel. The final response.text may repeat the streamed text.
+ */
+typedef int (*tau_client_provider_emit_fn)(void *userdata, const char *text, size_t len,
+										   tau_error *error);
+
+/*
  * Complete assistant response returned by a custom provider. All pointers are
  * borrowed for the duration of the provider callback; the client copies what it
  * needs. tool_calls may be NULL when tool_call_count is zero. stop_reason is
@@ -121,13 +130,18 @@ typedef struct {
 	uint64_t cache_read_tokens;
 	uint64_t cache_write_tokens;
 	double cost_total;
+	/* Set by the client; providers may call these to stream text deltas. */
+	tau_client_provider_emit_fn emit_text;
+	void *emit_ctx;
 } tau_client_provider_response;
 
 /*
  * Custom provider callback. request_json is a compact JSON object containing
  * provider, model, systemPrompt, messages, tools, maxTokens, temperature,
  * thinkingLevel, baseUrl and apiKey as applicable. Return 0 on success and fill
- * response; return nonzero on failure and fill error (error may be NULL).
+ * response; return nonzero on failure and fill error (error may be NULL). The
+ * client sets response->emit_text/emit_ctx before the call; invoke emit_text to
+ * stream text deltas, or leave it unused to return response->text at once.
  *
  * The callback runs synchronously inside tau_client_prompt(). It may call
  * tau_client_abort() to cancel the prompt, but must not call prompt/queue

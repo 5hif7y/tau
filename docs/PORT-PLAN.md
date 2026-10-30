@@ -722,7 +722,8 @@ imágenes raster sobredimensionadas se redimensionan/re-codifican. WebP
 sobredimensionado se omite con un hint de forma definitiva porque stb no
 decodifica WebP para redimensionarlo. La
 CLI acepta adjuntos `@file` de texto e imágenes, y la API C acepta providers
-personalizados con respuesta completa. La paridad de `bash` está cerrada: registra
+personalizados con respuesta completa y streaming opcional de texto. La paridad
+de `bash` está cerrada: registra
 `bashExecution`, emite `bash_execution_update`, soporta `abort_bash` real y
 proyecta el contexto con `excludeFromContext`. La paridad HTML también está
 cerrada: template autocontenido, temas claro/oscuro, Markdown server-side,
@@ -816,10 +817,11 @@ API C embebida:
   `provider`, `model`, `systemPrompt`, `baseUrl`, `apiKey`, `maxTokens`,
   `temperature` opcional, `thinkingLevel`, `messages` y `tools`; adapta texto,
   tool calls, stop reason, usage/costos y errores de la respuesta completa.
+  El provider también puede emitir deltas de texto con `emit_text`/`emit_ctx`.
 - CMake instala `libtau_core.a`, `libtau_yyjson.a`, `libtau_utf8proc.a`,
   `libtau_stb.a`, `include/tau/` y `tauConfig.cmake`/`tauTargets.cmake`; un
   consumidor externo con `find_package(tau)` compila y ejecuta un prompt faux.
-- `test_embedded` usa solo headers públicos y cubre 185 checks: sesión en
+- `test_embedded` usa solo headers públicos y cubre 188 checks: sesión en
   memoria, sesión en archivo, reapertura, eventos JSON, texto final, conteo de
   mensajes, ids/rutas, errores de configuración, steering, follow-up,
   `clear_queues`, vista tipada de mensajes y timestamps, prompt/steer/follow-up
@@ -892,9 +894,9 @@ Divergencias de M5:
   tool calls), y `tau_client_message_image_at` devuelve vistas prestadas de
   imágenes top-level o dentro de tool results. Un provider personalizado se
   registra con `provider_fn`/`provider_ctx` y devuelve una respuesta completa;
-  no hay streaming incremental de tokens a nivel de provider, aunque el callback
-  de eventos sigue recibiendo los eventos del agente y el provider emite un
-  único `done`. Los eventos se entregan como JSON con los nombres de `pi`.
+  también puede emitir deltas de texto con `emit_text`/`emit_ctx`. No hay
+  streaming de tool calls ni de thinking, y el provider sigue emitiendo un único
+  `done`. Los eventos se entregan como JSON con los nombres de `pi`.
 - `tau_client_new` exige `model`; no hay modelo por defecto. Una sesión
   existente debe tener el mismo cwd que el cliente.
 - La API C no carga settings, trust, `AGENTS.md`/`CLAUDE.md`, skills ni prompt
@@ -910,11 +912,9 @@ Follow-ups opcionales ordenados (detalle operativo en `TODO.md`):
    consumidor deja de leer el pipe.
 2. API asíncrona de tools para permitir overlap real; hoy los callbacks C son
    síncronos y sólo se conserva el orden de eventos de `pi`.
-3. Streaming incremental de tokens en providers personalizados de la API C;
-   hoy devuelven una respuesta completa.
-4. `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
+3. `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
    decide incorporarlas al alcance.
-5. Retomar M6 (TUI).
+4. Retomar M6 (TUI).
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y

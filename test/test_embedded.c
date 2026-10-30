@@ -18,6 +18,7 @@ typedef struct {
 	int agent_start;
 	int agent_end;
 	int message_end;
+	int message_update;
 	bool bad_event;
 	tau_client *client;
 	int queue_mode;
@@ -38,6 +39,9 @@ static void on_event(const tau_client_event *event, void *ctx) {
 	}
 	if (strcmp(event->type, "agent_end") == 0) {
 		state->agent_end++;
+	}
+	if (strcmp(event->type, "message_update") == 0) {
+		state->message_update++;
 	}
 	if (strcmp(event->type, "message_end") == 0) {
 		state->message_end++;
@@ -380,6 +384,11 @@ static int custom_provider_cb(void *userdata, const char *request_json,
 		return 0;
 	}
 	custom->saw_tool_result = strstr(request_json, "\"role\":\"toolResult\"") != NULL;
+	if (response->emit_text != NULL &&
+		(response->emit_text(response->emit_ctx, "custom ", 7, provider_error) != 0 ||
+		 response->emit_text(response->emit_ctx, "done", 4, provider_error) != 0)) {
+		return 1;
+	}
 	response->text = "custom done";
 	response->stop_reason = "stop";
 	response->input_tokens = 7;
@@ -403,17 +412,21 @@ static int custom_provider_fail_cb(void *userdata, const char *request_json,
 
 static void test_custom_provider(const char *dir) {
 	custom_state state;
+	event_state events;
 	tau_client_config config;
 	tau_client *client;
 	tau_error error;
 
 	memset(&state, 0, sizeof(state));
+	memset(&events, 0, sizeof(events));
 	memset(&config, 0, sizeof(config));
 	config.model = "custom/model";
 	config.cwd = dir;
 	config.tools = "write";
 	config.provider_ctx = &state;
 	config.provider_fn = custom_provider_cb;
+	config.on_event = on_event;
+	config.event_ctx = &events;
 	client = tau_client_new(&config, &error);
 	TAU_CHECK(client != NULL);
 	if (client == NULL) {
@@ -424,6 +437,9 @@ static void test_custom_provider(const char *dir) {
 	TAU_CHECK(state.saw_request);
 	TAU_CHECK_INT_EQ(state.calls, 2);
 	TAU_CHECK(state.saw_tool_result);
+	TAU_CHECK(events.message_update >= 2);
+	TAU_CHECK(events.message_end >= 4);
+	TAU_CHECK(!events.bad_event);
 	TAU_CHECK_STR_EQ(tau_client_last_text(client), "custom done");
 	TAU_CHECK_INT_EQ(tau_client_message_count(client), 4);
 	check_message(client, 0, TAU_CLIENT_ROLE_USER, "use the tool");

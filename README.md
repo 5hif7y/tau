@@ -79,10 +79,8 @@ Optional follow-ups, in priority order (tracked transparently in
 1. Add a queued non-blocking stdout writer so a slow consumer cannot stall the
    agent.
 2. Add an asynchronous tool-callback API for real execution overlap.
-3. Stream provider tokens from embedded custom providers instead of returning
-   complete responses.
-4. Support `extension_ui_*` and TypeScript extensions only if they enter scope.
-5. Resume M6 (TUI).
+3. Support `extension_ui_*` and TypeScript extensions only if they enter scope.
+4. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -322,9 +320,10 @@ request (`provider`, `model`, `systemPrompt`, `baseUrl`, `apiKey`, `maxTokens`,
 optional `temperature`, `thinkingLevel`, `messages`, and `tools`) and fills a
 `tau_client_provider_response` with borrowed text, tool calls, stop reason,
 usage/cost, and an optional error. It returns 0 on success and nonzero on
-failure. The callback is synchronous and returns a complete response; it does
-not provide token-level streaming, although agent events still arrive through
-`on_event`.
+failure. The callback is synchronous and returns a complete response; it may
+call `response->emit_text(response->emit_ctx, text, len, error)` to stream text
+deltas through the normal agent events, but tool-call and thinking deltas are
+not streamed.
 
 ```c
 static int my_provider(void *ctx, const char *request_json,
@@ -412,7 +411,7 @@ attachment/custom-provider slice still needs a macOS CI run. `test_agent` runs
 `test_trust` runs 134 checks, `test_usage` runs 154 checks,
 `test_bash_exec` runs 53 checks, `test_export_html` runs 132 checks,
 `test_signal` runs 11 checks, `test_image` runs 82 checks,
-`test_attachments` runs 26 checks, and `test_embedded` runs 185 checks against
+`test_attachments` runs 26 checks, and `test_embedded` runs 188 checks against
 the public headers only. A staged install was consumed
 by an external
 `find_package(tau)` project and ran a faux prompt successfully. The `cli_rpc`
