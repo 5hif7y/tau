@@ -150,7 +150,8 @@ de esta rebanada está verificada.
 
 ## Límites y divergencias
 
-- Un WebP sobredimensionado se omite con hint; `stb` no soporta resize WebP.
+- Un WebP sobredimensionado se omite con hint de forma definitiva; `stb` no
+  decodifica WebP para redimensionarlo.
 - El backpressure de stdout sigue siendo bloqueante.
 - Los callbacks C de tools siguen siendo síncronos y no se solapan.
 - Los providers personalizados de la API C devuelven una respuesta completa, no
@@ -164,10 +165,9 @@ de esta rebanada está verificada.
 El trabajo quedó en el commit `3a62d7a`, con la suite Linux 74/74 verde en las
 cinco configuraciones locales y CI verde en Linux y macOS.
 
-1. Follow-ups opcionales: stdout no bloqueante con cola, resize/omisión
-   definitiva de WebP, tools asíncronas para overlap real, streaming de tokens
-   en providers personalizados y `extension_ui_*`/extensiones TS si entran en
-   alcance.
+1. Follow-ups opcionales: stdout no bloqueante con cola, tools asíncronas para
+   overlap real, streaming de tokens en providers personalizados y
+   `extension_ui_*`/extensiones TS si entran en alcance.
 2. Retomar M6 (TUI) después de validar los follow-ups opcionales.
 
 La lista transparente y actualizada vive en `TODO.md`.

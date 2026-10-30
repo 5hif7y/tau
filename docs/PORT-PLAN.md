@@ -719,7 +719,8 @@ instalada/exportada. Las imágenes base64 de RPC y de la API C se normalizan a
 los límites del modelo (2000x2000, 4.5 MiB de base64, JPEG calidad 80):
 PNG/JPEG/GIF/WebP pequeños pasan sin cambios, BMP se convierte a PNG y las
 imágenes raster sobredimensionadas se redimensionan/re-codifican. WebP
-sobredimensionado se omite con un hint porque stb no puede redimensionarlo. La
+sobredimensionado se omite con un hint de forma definitiva porque stb no
+decodifica WebP para redimensionarlo. La
 CLI acepta adjuntos `@file` de texto e imágenes, y la API C acepta providers
 personalizados con respuesta completa. La paridad de `bash` está cerrada: registra
 `bashExecution`, emite `bash_execution_update`, soporta `abort_bash` real y
@@ -791,10 +792,10 @@ Entregables:
 - Node >=22 y la fuente de `pi` son opcionales sólo para
   `cli_rpc_pi_client`; el test usa un shim stdio y no requiere `node_modules` ni
   `dist` de `pi`.
-- Verificación de compilación y suite en macOS. (hecha en CI para el commit
-  publicado; macOS clang pasa la suite de 67 tests del commit anterior. La
-  rebanada de 74 tests queda pendiente de CI; ver `RESUMEN-32.md`,
-  `RESUMEN-35.md`, `RESUMEN-36.md`, `RESUMEN-37.md` y `RESUMEN-43.md`)
+- Verificación de compilación y suite en macOS. (hecha en CI para `3a62d7a`;
+  macOS clang pasa los 74 tests, incluida la rebanada de adjuntos y providers
+  personalizados; ver `RESUMEN-32.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
+  `RESUMEN-37.md` y `RESUMEN-43.md`)
 
 API C embebida:
 
@@ -907,15 +908,13 @@ Follow-ups opcionales ordenados (detalle operativo en `TODO.md`):
 
 1. Escritor de stdout no bloqueante con cola, para no bloquear el agente si el
    consumidor deja de leer el pipe.
-2. Redimensionar WebP sobredimensionado (hoy se omite con hint) o fijar la
-   omisión como comportamiento definitivo.
-3. API asíncrona de tools para permitir overlap real; hoy los callbacks C son
+2. API asíncrona de tools para permitir overlap real; hoy los callbacks C son
    síncronos y sólo se conserva el orden de eventos de `pi`.
-4. Streaming incremental de tokens en providers personalizados de la API C;
+3. Streaming incremental de tokens en providers personalizados de la API C;
    hoy devuelven una respuesta completa.
-5. `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
+4. `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
    decide incorporarlas al alcance.
-6. Retomar M6 (TUI).
+5. Retomar M6 (TUI).
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y

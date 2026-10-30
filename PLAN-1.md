@@ -382,8 +382,6 @@ transparente y operativa vive en `TODO.md`. Orden propuesto para retomar:
 1. Follow-ups opcionales non-interactive, en orden de impacto:
    - Escritor de stdout no bloqueante con cola, para no bloquear el agente si el
      consumidor deja de leer el pipe.
-   - Redimensionar WebP sobredimensionado (hoy se omite con hint) o fijar la
-     omisión como comportamiento definitivo.
    - API asíncrona de tools para permitir overlap real; hoy los callbacks C son
      síncronos y sólo se conserva el orden de eventos de `pi`.
    - Streaming incremental de tokens en providers personalizados de la API C;
@@ -797,7 +795,7 @@ lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 62. [x] Probar el `RpcClient` real de pi contra `tau` con un shim stdio (ver
     `RESUMEN-43.md`).
 63. [x] Publicar `3a62d7a` y verificar la suite completa en CI macOS clang.
-64. [ ] Decidir y ejecutar follow-ups opcionales: stdout no bloqueante,
-    resize/omisión definitiva de WebP, tools asíncronas, streaming de providers
-    personalizados y `extension_ui_*`/extensiones TS (ver `TODO.md`).
+64. [ ] Decidir y ejecutar follow-ups opcionales: stdout no bloqueante, tools
+    asíncronas, streaming de providers personalizados y
+    `extension_ui_*`/extensiones TS (ver `TODO.md`).
 65. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.

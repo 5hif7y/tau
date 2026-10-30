@@ -78,13 +78,11 @@ Optional follow-ups, in priority order (tracked transparently in
 
 1. Add a queued non-blocking stdout writer so a slow consumer cannot stall the
    agent.
-2. Resize oversized WebP images (currently omitted with a hint), or make the
-   omission permanent.
-3. Add an asynchronous tool-callback API for real execution overlap.
-4. Stream provider tokens from embedded custom providers instead of returning
+2. Add an asynchronous tool-callback API for real execution overlap.
+3. Stream provider tokens from embedded custom providers instead of returning
    complete responses.
-5. Support `extension_ui_*` and TypeScript extensions only if they enter scope.
-6. Resume M6 (TUI).
+4. Support `extension_ui_*` and TypeScript extensions only if they enter scope.
+5. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -223,7 +221,9 @@ before they enter the transcript: PNG/JPEG/GIF/WebP within 2000x2000 and
 oversized raster images are resized and re-encoded (PNG first, then JPEG
 quality 80 and lower fallbacks). A dimension hint is appended to the user text
 when an image is resized; an image that cannot be processed is omitted with a
-hint instead of failing the whole prompt. Images survive queueing, session
+hint instead of failing the whole prompt. Oversized WebP is always omitted with
+a hint: `stb` cannot decode WebP, so resizing it is an accepted limitation.
+Images survive queueing, session
 persistence, `get_messages`, and event serialization. During a prompt, `steer`, `follow_up`,
 `abort`, `clear_queue`, and `prompt` with `streamingBehavior` are handled at
 agent event boundaries; every other command, including read-only queries and a

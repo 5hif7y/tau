@@ -19,24 +19,28 @@ reanudación está en `PLAN-1.md`.
 - 74/74 tests en local (69 base + 4 Python + `cli_rpc_pi_client`).
 - CI Linux y macOS verde para `3a62d7a`.
 
+## Límites aceptados (no son pendientes)
+
+- **WebP sobredimensionado**: se omite con un hint. `stb` no decodifica WebP,
+  así que no se puede redimensionar sin agregar otra dependencia. Decisión
+  definitiva (2026-10-29).
+
 ## Pendientes opcionales non-interactive
 
 Ordenados por impacto. Ninguno bloquea el alcance actual.
 
 1. **stdout no bloqueante**: agregar un escritor con cola para que un
    consumidor lento no detenga el agente. Hoy el pipe bloquea.
-2. **WebP sobredimensionado**: redimensionarlo o fijar la omisión con hint como
-   comportamiento definitivo. `stb` no soporta resize WebP.
-3. **Tools asíncronas**: API de callbacks asíncronos para overlap real. Hoy los
+2. **Tools asíncronas**: API de callbacks asíncronos para overlap real. Hoy los
    callbacks C son síncronos y sólo se conserva el orden de eventos de `pi`.
-4. **Streaming de providers personalizados**: emitir deltas de tokens en la API
+3. **Streaming de providers personalizados**: emitir deltas de tokens en la API
    C en vez de una respuesta completa.
-5. **Extensiones**: `extension_ui_*` y compatibilidad con extensiones
+4. **Extensiones**: `extension_ui_*` y compatibilidad con extensiones
    TypeScript, sólo si se decide incorporarlas al alcance.
 
 ## Siguiente hito
 
-6. **M6 (TUI)**: retomar después de validar o aceptar los pendientes
+5. **M6 (TUI)**: retomar después de validar o aceptar los pendientes
    anteriores.
 
 ## Verificación
