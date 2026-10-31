@@ -24,6 +24,7 @@
 #include "platform/fs.h"
 #include "platform/path.h"
 #include "platform/proc.h"
+#include "platform/stdout_writer.h"
 
 #ifndef TAU_VERSION
 #define TAU_VERSION "0.0.0"
@@ -95,6 +96,7 @@ static int parse_u32(const char *text, uint32_t *out) {
 
 typedef struct {
 	tau_session *session;
+	tau_stdout_writer *writer;
 	bool failed;
 } json_event_output;
 
@@ -116,12 +118,12 @@ static void json_event_cb(const tau_agent_event *event, void *ctx) {
 		tau_str_free(&json);
 		return;
 	}
-	if (fwrite(json.data, 1, json.len, stdout) != json.len || fputc('\n', stdout) == EOF) {
+	if (tau_stdout_writer_write(out->writer, json.data, json.len, &err) != TAU_OK ||
+		tau_stdout_writer_write(out->writer, "\n", 1, &err) != TAU_OK) {
 		out->failed = true;
 		tau_str_free(&json);
 		return;
 	}
-	(void)fflush(stdout);
 	if (event->type == TAU_AGENT_EVENT_MESSAGE_END && event->message != NULL) {
 		rc = tau_session_append_message(out->session, event->message, NULL, &err);
 		if (rc != TAU_OK) {
@@ -134,6 +136,7 @@ static void json_event_cb(const tau_agent_event *event, void *ctx) {
 
 typedef struct {
 	tau_session *session;
+	tau_stdout_writer *writer;
 	bool failed;
 	bool wrote;
 	char last;
@@ -151,7 +154,8 @@ static void text_event_cb(const tau_agent_event *event, void *ctx) {
 		const tau_ai_event *ai = event->ai_event;
 
 		if (ai->type == TAU_AI_EVENT_TEXT_DELTA && ai->delta != NULL && ai->delta_len != 0) {
-			if (fwrite(ai->delta, 1, ai->delta_len, stdout) != ai->delta_len) {
+			if (tau_stdout_writer_write(out->writer, ai->delta, ai->delta_len, &err) !=
+				TAU_OK) {
 				out->failed = true;
 				return;
 			}
@@ -203,27 +207,22 @@ static int make_compaction_provider(const tau_ai_provider *provider, bool use_fa
 	return TAU_OK;
 }
 
-static int write_stdout(const char *data, size_t len) {
-	if (len != 0 && fwrite(data, 1, len, stdout) != len) {
-		return TAU_ERR_IO;
-	}
-	return TAU_OK;
+static int write_stdout(tau_stdout_writer *writer, const char *data, size_t len,
+						tau_err *err) {
+	return tau_stdout_writer_write(writer, data, len, err);
 }
 
-static int emit_compaction_start(bool json) {
+static int emit_compaction_start(tau_stdout_writer *writer, bool json, tau_err *err) {
 	const char *line = "{\"type\":\"compaction_start\",\"reason\":\"manual\"}\n";
 
 	if (!json) {
 		return TAU_OK;
 	}
-	if (write_stdout(line, strlen(line)) != TAU_OK) {
-		return TAU_ERR_IO;
-	}
-	(void)fflush(stdout);
-	return TAU_OK;
+	return write_stdout(writer, line, strlen(line), err);
 }
 
-static int emit_compaction_end(bool json, const tau_compaction_result *result, tau_err *err) {
+static int emit_compaction_end(tau_stdout_writer *writer, bool json,
+							   const tau_compaction_result *result, tau_err *err) {
 	tau_str result_json;
 	tau_str event;
 	int rc = TAU_OK;
@@ -247,14 +246,12 @@ static int emit_compaction_end(bool json, const tau_compaction_result *result, t
 							 "\"result\":null,\"aborted\":false,\"willRetry\":false}");
 	}
 	if (rc == TAU_OK) {
-		rc = write_stdout(event.data, event.len);
-		if (rc == TAU_OK && fputc('\n', stdout) == EOF) {
-			rc = TAU_ERR_IO;
+		rc = write_stdout(writer, event.data, event.len, err);
+		if (rc == TAU_OK) {
+			rc = write_stdout(writer, "\n", 1, err);
 		}
 	}
-	if (rc == TAU_OK) {
-		(void)fflush(stdout);
-	} else if (err != NULL && err->code == TAU_OK) {
+	if (rc != TAU_OK && (err == NULL || err->code == TAU_OK)) {
 		tau_err_set(err, TAU_ERR_IO, "cli", "failed to write stdout");
 	}
 	tau_str_free(&event);
@@ -411,6 +408,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	tau_skills skills;
 	json_event_output out;
 	text_event_output text_out;
+	tau_stdout_writer *stdout_writer = NULL;
 	tau_err err;
 	char default_model[256];
 	const char *api;
@@ -961,6 +959,16 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		(void)fflush(stdout);
 	}
 
+	if (!rpc) {
+		rc = tau_stdout_writer_new(&stdout_writer, &err);
+		if (rc != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			goto cleanup;
+		}
+		out.writer = stdout_writer;
+		text_out.writer = stdout_writer;
+	}
+
 	if (compact) {
 		tau_ai_provider summary_provider;
 		tau_compaction_options options;
@@ -969,7 +977,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		rc = make_compaction_provider(provider, use_faux, &compaction_faux,
 									  &compaction_faux_ready, &summary_provider, &err);
 		if (rc == TAU_OK) {
-			rc = emit_compaction_start(json);
+			rc = emit_compaction_start(stdout_writer, json, &err);
 			if (rc != TAU_OK) {
 				tau_err_set(&err, rc, "cli", "failed to write stdout");
 			}
@@ -988,20 +996,20 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 			tau_compaction_result_init(&result);
 			rc = tau_compaction_run(session, &options, &result, &err);
 			{
-				int end_rc = emit_compaction_end(json, &result, &err);
+				int end_rc = emit_compaction_end(stdout_writer, json, &result, &err);
 
 				if (end_rc != TAU_OK && rc == TAU_OK) {
 					rc = end_rc;
 				}
 			}
 			if (rc == TAU_OK && !json) {
-				rc = write_stdout(result.summary, strlen(result.summary));
-				if (rc == TAU_OK && fputc('\n', stdout) == EOF) {
-					rc = TAU_ERR_IO;
+				rc = write_stdout(stdout_writer, result.summary, strlen(result.summary),
+								  &err);
+				if (rc == TAU_OK) {
+					rc = write_stdout(stdout_writer, "\n", 1, &err);
 				}
 			}
 			if (rc == TAU_OK) {
-				(void)fflush(stdout);
 				exit_code = 0;
 			} else {
 				if (err.code == TAU_OK) {
@@ -1160,7 +1168,10 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		goto cleanup;
 	}
 	if (!json && text_out.wrote && text_out.last != '\n') {
-		putchar('\n');
+		if (tau_stdout_writer_write(stdout_writer, "\n", 1, &err) != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", err.message);
+			goto cleanup;
+		}
 	}
 	{
 		const tau_ai_message *last = NULL;
@@ -1213,6 +1224,17 @@ cleanup:
 	tau_str_free(&source_path);
 	tau_str_free(&session_dir);
 	tau_str_free(&cwd);
+	if (stdout_writer != NULL) {
+		tau_err close_err;
+
+		tau_err_clear(&close_err);
+		if (tau_stdout_writer_close(stdout_writer, &close_err) != TAU_OK) {
+			fprintf(stderr, "tau: %s\n", close_err.message);
+			if (exit_code == 0) {
+				exit_code = 1;
+			}
+		}
+	}
 	return exit_code;
 }
 

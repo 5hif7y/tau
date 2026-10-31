@@ -16,6 +16,7 @@
 #include "platform/fs.h"
 #include "platform/path.h"
 #include "platform/signal.h"
+#include "platform/stdout_writer.h"
 #include "platform/thread.h"
 #include "platform/time.h"
 
@@ -63,13 +64,20 @@ typedef struct {
 	/* Commands received during a prompt that must run after it settles. */
 	tau_vec deferred; /* char * */
 	rpc_input *input;
+	tau_stdout_writer *writer;
 } rpc_state;
 
 /*
- * Async-signal-safe shutdown flag. This is the only mutable global in the RPC
- * layer; it is set by rpc_signal_handler() and polled by tau_rpc_loop().
+ * Async-signal-safe shutdown flag. It is set by rpc_signal_handler() and
+ * polled by tau_rpc_loop().
  */
 static volatile sig_atomic_t rpc_stop_signal = 0;
+
+/*
+ * Active RPC state for the queued stdout writer. The pointer is set and
+ * cleared by tau_rpc_loop() on the main thread; no other thread reads it.
+ */
+static rpc_state *rpc_active_state = NULL;
 
 static void rpc_signal_handler(int signo) {
 	rpc_stop_signal = signo;
@@ -92,6 +100,13 @@ static void rpc_input_set_error(rpc_input *input, const tau_err *err) {
 	input->eof = true;
 	tau_cond_signal(input->cond);
 	tau_mutex_unlock(input->mutex);
+}
+
+static void rpc_writer_failed(void *ctx) {
+	tau_err err;
+
+	tau_err_set(&err, TAU_ERR_IO, "rpc", "failed to write stdout");
+	rpc_input_set_error((rpc_input *)ctx, &err);
 }
 
 static int rpc_input_push(rpc_input *input, char *line, tau_err *err) {
@@ -540,15 +555,17 @@ static const char *error_text(const tau_err *err, const char *fallback) {
 }
 
 static int write_line(const char *data, size_t len, tau_err *err) {
-	if (fwrite(data, 1, len, stdout) != len || fputc('\n', stdout) == EOF) {
-		tau_err_set(err, TAU_ERR_IO, "rpc", "failed to write stdout");
-		return TAU_ERR_IO;
+	int rc;
+
+	if (rpc_active_state == NULL || rpc_active_state->writer == NULL) {
+		tau_err_set(err, TAU_ERR_STATE, "rpc", "stdout writer is not active");
+		return TAU_ERR_STATE;
 	}
-	if (fflush(stdout) != 0) {
-		tau_err_set(err, TAU_ERR_IO, "rpc", "failed to flush stdout");
-		return TAU_ERR_IO;
+	rc = tau_stdout_writer_write(rpc_active_state->writer, data, len, err);
+	if (rc == TAU_OK) {
+		rc = tau_stdout_writer_write(rpc_active_state->writer, "\n", 1, err);
 	}
-	return TAU_OK;
+	return rc;
 }
 
 static int send_doc(yyjson_mut_doc *doc, tau_err *err) {
@@ -3936,6 +3953,11 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 	state.steering_mode = TAU_AGENT_QUEUE_ONE_AT_A_TIME;
 	state.follow_up_mode = TAU_AGENT_QUEUE_ONE_AT_A_TIME;
 	state.auto_retry = true;
+	rc = tau_stdout_writer_new(&state.writer, err);
+	if (rc != TAU_OK) {
+		return rc;
+	}
+	rpc_active_state = &state;
 	rc = tau_vec_init(&state.steering, sizeof(tau_ai_message), err);
 	if (rc == TAU_OK) {
 		rc = tau_vec_init(&state.follow_up, sizeof(tau_ai_message), err);
@@ -3947,6 +3969,8 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 		rpc_queue_free(&state.steering);
 		rpc_queue_free(&state.follow_up);
 		tau_vec_free(&state.deferred);
+		rpc_active_state = NULL;
+		(void)tau_stdout_writer_close(state.writer, NULL);
 		return rc;
 	}
 	rpc_stop_signal = 0;
@@ -3955,6 +3979,8 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 		rpc_queue_free(&state.steering);
 		rpc_queue_free(&state.follow_up);
 		tau_vec_free(&state.deferred);
+		rpc_active_state = NULL;
+		(void)tau_stdout_writer_close(state.writer, NULL);
 		return rc;
 	}
 	rc = rpc_input_init(&input, err);
@@ -3963,9 +3989,12 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 		rpc_queue_free(&state.steering);
 		rpc_queue_free(&state.follow_up);
 		tau_vec_free(&state.deferred);
+		rpc_active_state = NULL;
+		(void)tau_stdout_writer_close(state.writer, NULL);
 		return rc;
 	}
 	state.input = &input;
+	tau_stdout_writer_set_failure_cb(state.writer, rpc_writer_failed, &input);
 
 	for (;;) {
 		char *line;
@@ -3985,6 +4014,19 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 		free(line);
 		if (rc != TAU_OK) {
 			break;
+		}
+	}
+	rpc_active_state = NULL;
+	tau_stdout_writer_set_failure_cb(state.writer, NULL, NULL);
+	{
+		tau_err close_err;
+
+		tau_err_clear(&close_err);
+		if (tau_stdout_writer_close(state.writer, &close_err) != TAU_OK && rc == TAU_OK) {
+			rc = close_err.code != TAU_OK ? close_err.code : TAU_ERR_IO;
+			if (err != NULL) {
+				*err = close_err;
+			}
 		}
 	}
 	rpc_input_free(&input);

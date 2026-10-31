@@ -174,10 +174,12 @@ Ver `RESUMEN-37.md` para el detalle de implementación y verificación.
 
 - **Crecimiento de la cola de entrada**: si el productor escribe más rápido que
   el agente, las líneas quedan en memoria. Es una cola dinámica sin límite
-  explícito; el cierre marca la cola como cerrada y hace `join` del lector. El
-  backpressure de stdout sigue bloqueando al hilo principal.
+  explícito; el cierre marca la cola como cerrada y hace `join` del lector.
+  La cola de stdout sí está acotada a 16 MiB y un hilo escritor la drena; si se
+  llena, el productor recibe `TAU_ERR_AGAIN` en vez de bloquearse.
 - **Condiciones de carrera**: el agente/sesión nunca salen del hilo principal.
-  La cola y el flag de cierre son los únicos objetos compartidos.
+  Las colas de entrada/salida, sus flags de cierre y el callback de fallo del
+  writer son los únicos objetos compartidos.
 - **Respuestas fuera de orden**: los comandos de control se ejecutan al vuelo;
   los demás se difieren. Se documenta y se prueba el orden de los controles.
 - **`bash` largo**: `abort_bash` se aplica en la siguiente consulta del flag

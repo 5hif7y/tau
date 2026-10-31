@@ -152,7 +152,8 @@ de esta rebanada está verificada.
 
 - Un WebP sobredimensionado se omite con hint de forma definitiva; `stb` no
   decodifica WebP para redimensionarlo.
-- El backpressure de stdout sigue siendo bloqueante.
+- El backpressure de stdout era bloqueante en esta rebanada; se resolvió
+  después con el writer con cola de `RESUMEN-44.md`.
 - Los callbacks C de tools siguen siendo síncronos y no se solapan.
 - Los providers personalizados de la API C devuelven una respuesta completa y
   pueden emitir deltas de texto; no hay streaming de tool calls ni de thinking.
@@ -163,10 +164,12 @@ de esta rebanada está verificada.
 ## Siguiente
 
 El trabajo quedó en el commit `3a62d7a`, con la suite Linux 74/74 verde en las
-cinco configuraciones locales y CI verde en Linux y macOS.
+cinco configuraciones locales y CI verde en Linux y macOS. La rebanada posterior
+del writer de stdout (`RESUMEN-44.md`) añade un test y deja la suite en 75/75.
 
-1. Follow-ups opcionales: stdout no bloqueante con cola, tools asíncronas para
-   overlap real y `extension_ui_*`/extensiones TS si entran en alcance.
+1. Follow-ups opcionales: tools asíncronas para overlap real y
+   `extension_ui_*`/extensiones TS si entran en alcance. El writer de stdout se
+   completó en `RESUMEN-44.md`.
 2. Retomar M6 (TUI) después de validar los follow-ups opcionales.
 
 La lista transparente y actualizada vive en `TODO.md`.

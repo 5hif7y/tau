@@ -1,6 +1,6 @@
 # PLAN-1 - Plan de acción inmediato
 
-Fecha: 2026-10-29
+Fecha: 2026-10-30
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive;
 quedan follow-ups opcionales. `--mode rpc` implementa el bucle JSONL,
 prompt/eventos, inspección de sesión, stats,
@@ -20,11 +20,12 @@ límites del modelo, y la API C expone vistas de imágenes. La CLI
 acepta providers personalizados con respuesta completa y streaming opcional de
 texto. macOS compila y pasa la
 suite completa en CI para `3a62d7a`, incluidos Linux y macOS. La paridad opcional
-de HTML está cerrada. El backpressure de stdout sigue siendo bloqueante. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
+de HTML está cerrada. El writer de stdout usa una cola acotada y un hilo
+dedicado. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
 `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`, `RESUMEN-32.md`,
 `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`, `RESUMEN-40.md`,
-`RESUMEN-41.md`, `RESUMEN-42.md` y `RESUMEN-43.md`. M4
+`RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md` y `RESUMEN-44.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -95,6 +96,8 @@ Documentos relacionados:
   modelo y API C de imágenes.
 - `RESUMEN-43.md`: adjuntos `@file`, sniffing de MIME, providers personalizados
   en la API C e interop con el cliente TypeScript de pi.
+- `RESUMEN-44.md`: writer de stdout no bloqueante con cola acotada y hilo
+  dedicado para CLI y RPC.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -319,9 +322,10 @@ proveedores.
   run falla después de aceptar el prompt, no se envía una segunda respuesta de
   error; los eventos del agente llevan el fallo.
 - `SIGINT`, `SIGTERM` y `SIGHUP` se manejan con `sigaction` y un flag
-  `sig_atomic_t`; `SIGPIPE` se ignora para detectar stdout cerrado como error de
-  I/O. Una señal durante un prompt se comprueba en el callback de eventos y
-  aborta el agente en ese límite.
+  `sig_atomic_t`; `SIGPIPE` se ignora y el hilo escritor convierte un stdout
+  cerrado en error de I/O, que despierta al bucle RPC. Una señal durante un
+  prompt se comprueba en el callback de eventos y aborta el agente en ese
+  límite.
 - `bash` registra entradas `bashExecution` compatibles con `pi`, emite
   `bash_execution_update` con el `id` de la petición y usa un buffer rodante.
   `get_messages` devuelve mensajes con la forma de agente de `pi`, incluidas
@@ -377,12 +381,11 @@ proveedores.
 
 ### Pendientes (M5+)
 
-Estado tras `3a62d7a`: 74/74 en local y CI verde en Linux y macOS. La lista
+Estado actual: 75/75 en local; CI verde en Linux y macOS para `3a62d7a`. El
+writer de stdout se añadió después de ese commit y aún no pasó por CI. La lista
 transparente y operativa vive en `TODO.md`. Orden propuesto para retomar:
 
 1. Follow-ups opcionales non-interactive, en orden de impacto:
-   - Escritor de stdout no bloqueante con cola, para no bloquear el agente si el
-     consumidor deja de leer el pipe.
    - API asíncrona de tools para permitir overlap real; hoy los callbacks C son
      síncronos y sólo se conserva el orden de eventos de `pi`.
    - `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
@@ -642,18 +645,20 @@ durante un prompt. La API C estable está disponible en `include/tau/`, se
 instala/exporta con `find_package(tau)` y añade steering/follow-up, imágenes,
 una vista tipada de mensajes y providers personalizados. La CLI
 `--print`/`--mode json` acepta adjuntos `@file`. macOS compila y pasa la suite
-en CI para el commit publicado; la rebanada local de 74 tests queda pendiente
-de CI. El backpressure de stdout usa I/O bloqueante; stdin se drena en un hilo
-lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
-`RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`, `RESUMEN-40.md`,
-`RESUMEN-41.md`, `RESUMEN-42.md` y `RESUMEN-43.md`). Ver `RESUMEN-27.md` a
-`RESUMEN-43.md` para el estado y los pendientes ordenados.
+en CI para el commit publicado; la rebanada local de 75 tests queda pendiente
+de CI. El writer de stdout usa una cola acotada de 16 MiB y un hilo dedicado;
+stdin se drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
+`RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,
+`RESUMEN-40.md`, `RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md` y
+`RESUMEN-44.md`). Ver `RESUMEN-27.md` a `RESUMEN-44.md` para el estado y los
+pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
-- Backpressure stdout. (hecha: I/O bloqueante con `fwrite`/`fflush` y prueba de
-  300 respuestas; stdin usa una cola con hilo lector; ver `RESUMEN-34.md` y
-  `RESUMEN-35.md`)
+- Backpressure stdout. (hecha: cola acotada de 16 MiB con hilo escritor y
+  callback de fallo; CLI y RPC usan el mismo módulo de writer; prueba de 300
+  respuestas y cierre de stdout; stdin usa una cola con hilo lector; ver
+  `RESUMEN-34.md`, `RESUMEN-35.md` y `RESUMEN-44.md`)
 - Concurrencia de control durante un prompt. (hecha: `steer`, `follow_up`,
   `abort`, `clear_queue` y `prompt` con `streamingBehavior`; ver
   `RESUMEN-35.md`)
@@ -679,9 +684,10 @@ lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 
 1. **C99 + POSIX.1-2008**, no C11. Sin `stdatomic.h` ni `threads.h`.
 2. **Un hilo dueño del agente** para I/O. El hilo principal conserva agente,
-   sesión, providers, tools y stdout; un hilo lector sólo drena stdin a una
-   cola mutex/cond. `pthread` se usa en RPC y en fixtures de test. El
-   backpressure de stdout es el bloqueo natural del pipe; no hay hilo escritor.
+   sesión, providers y tools; un hilo lector drena stdin a una cola mutex/cond
+   y un hilo escritor drena la cola de stdout hacia el pipe. `pthread` se usa
+   en RPC, en el writer y en fixtures de test. La cola de stdout está acotada a
+   16 MiB para evitar crecimiento sin límite.
 3. **libcurl** es la única dependencia dinámica obligatoria.
 4. **yyjson** se usa para lectura/escritura hasta M4.
 5. **`tau_json` requiere `tau_json_init`** (o `= {0}`) antes del primer uso.
@@ -771,8 +777,9 @@ lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 50. [x] Verificar macOS: compilación y suite completa en CI (ver `RESUMEN-32.md` y `RESUMEN-35.md`).
 51. [x] Encolar `steer`/`follow_up` en idle, emitir `queue_update` y devolver
     `clear_queue` (ver `RESUMEN-33.md`).
-52. [x] Documentar y probar el backpressure de stdout con I/O bloqueante; stdin
-    se drena en un hilo lector (ver `RESUMEN-34.md` y `RESUMEN-35.md`).
+52. [x] Documentar y probar el backpressure de stdout; stdin se drena en un
+    hilo lector y stdout en un hilo escritor con cola acotada (ver
+    `RESUMEN-34.md`, `RESUMEN-35.md` y `RESUMEN-44.md`).
 53. [x] Paridad de `bashExecution`/`bash_execution_update`/abort y proyección
     de contexto (ver `RESUMEN-36.md`).
 54. [x] Paridad opcional de HTML (template, temas, Markdown, metadatos,
@@ -796,6 +803,8 @@ lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 63. [x] Publicar `3a62d7a` y verificar la suite completa en CI macOS clang.
 64. [x] Añadir streaming opcional de texto a los providers personalizados de la
     API C (`emit_text`/`emit_ctx`).
-65. [ ] Decidir y ejecutar follow-ups opcionales: stdout no bloqueante, tools
-    asíncronas y `extension_ui_*`/extensiones TS (ver `TODO.md`).
-66. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
+65. [x] Añadir un writer de stdout no bloqueante con cola acotada, hilo
+    dedicado y callback de fallo para CLI y RPC (ver `RESUMEN-44.md`).
+66. [ ] Decidir y ejecutar follow-ups opcionales: tools asíncronas y
+    `extension_ui_*`/extensiones TS (ver `TODO.md`).
+67. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.

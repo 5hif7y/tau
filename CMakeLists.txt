@@ -126,6 +126,7 @@ add_library(tau_core STATIC
 	src/platform/posix/signal.c
 	src/platform/posix/thread.c
 	src/platform/posix/time.c
+	src/platform/stdout_writer.c
 )
 target_include_directories(tau_core PUBLIC
 	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>

@@ -68,19 +68,19 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md),
 [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
 [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
-[RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md), and
-[RESUMEN-43.md](RESUMEN-43.md). Linux and macOS compile and pass the full suite
-in CI for `3a62d7a`. Stdout uses blocking pipe backpressure, while stdin is
-drained by a reader thread into an in-memory queue.
+[RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
+[RESUMEN-43.md](RESUMEN-43.md), and [RESUMEN-44.md](RESUMEN-44.md). Linux and
+macOS compile and pass the full suite in CI for `3a62d7a`; the stdout writer
+slice was verified locally and still needs a macOS CI run. Stdout is queued to
+a bounded 16 MiB in-memory buffer drained by a writer thread, while stdin is
+drained by a reader thread into its own queue.
 
 Optional follow-ups, in priority order (tracked transparently in
 [TODO.md](TODO.md)):
 
-1. Add a queued non-blocking stdout writer so a slow consumer cannot stall the
-   agent.
-2. Add an asynchronous tool-callback API for real execution overlap.
-3. Support `extension_ui_*` and TypeScript extensions only if they enter scope.
-4. Resume M6 (TUI).
+1. Add an asynchronous tool-callback API for real execution overlap.
+2. Support `extension_ui_*` and TypeScript extensions only if they enter scope.
+3. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -108,8 +108,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-35.md](RESUMEN-35.md), [RESUMEN-36.md](RESUMEN-36.md),
   [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
   [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
-  [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md), and
-  [RESUMEN-43.md](RESUMEN-43.md)
+  [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
+  [RESUMEN-43.md](RESUMEN-43.md), and [RESUMEN-44.md](RESUMEN-44.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -234,11 +234,13 @@ in-memory, persist file-backed sessions in the current session directory, and
 store display names as `session_info` entries. `switch_session` currently
 rejects sessions whose stored cwd differs from the process cwd. The loop exits
 cleanly on EOF. The prompt response is sent in preflight. A reader thread
-drains stdin into a mutex-protected queue; the main thread remains the sole
-owner of the agent, session, providers, tools, and stdout. Controls are drained
-from the agent event callback, so `abort` is applied at the next event boundary
-(including during SSE streaming). Writes block on a full stdout pipe; read
-errors and closed stdout become `TAU_ERR_IO`. `bash`
+drains stdin into a mutex-protected queue, and a writer thread drains a bounded
+16 MiB stdout queue; the main thread remains the sole owner of the agent,
+session, providers, and tools. Controls are drained from the agent event
+callback, so `abort` is applied at the next event boundary (including during
+SSE streaming). A full stdout queue becomes `TAU_ERR_AGAIN`; read errors and
+closed stdout become `TAU_ERR_IO`, and a writer failure wakes the RPC loop so
+it exits instead of hanging. `bash`
 runs in the session cwd, combines stdout/stderr, strips
 ANSI/control bytes, normalizes CR, replaces invalid UTF-8, and returns the last
 2000 lines or 50 KiB plus `fullOutputPath` when truncated. It streams sanitized
@@ -396,13 +398,14 @@ config.provider_ctx = NULL;
 
 ## Current verification
 
-69 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+70 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 GCC/Clang ASan/UBSan+LSan. When Python 3 is available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`, and
-`cli_rpc_bash_context`, for 73 tests. When Node >=22 and pi's source are
-available, CMake also adds `cli_rpc_pi_client`, for 74 tests. macOS clang builds
-and passes the suite in CI for the latest published commit; the new local
-attachment/custom-provider slice still needs a macOS CI run. `test_agent` runs
+`cli_rpc_bash_context`, for 74 tests. When Node >=22 and pi's source are
+available, CMake also adds `cli_rpc_pi_client`, for 75 tests. macOS clang builds
+and passes the suite in CI for the latest published commit; the local
+attachment/custom-provider and stdout-writer slices still need a macOS CI run.
+`test_agent` runs
 401 checks, `test_coding_tools` runs 248 checks,
 `test_session` runs 581 checks, `test_model` runs 62 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
@@ -411,8 +414,9 @@ attachment/custom-provider slice still needs a macOS CI run. `test_agent` runs
 `test_trust` runs 134 checks, `test_usage` runs 154 checks,
 `test_bash_exec` runs 53 checks, `test_export_html` runs 132 checks,
 `test_signal` runs 11 checks, `test_image` runs 82 checks,
-`test_attachments` runs 26 checks, and `test_embedded` runs 188 checks against
-the public headers only. A staged install was consumed
+`test_attachments` runs 26 checks, `test_stdout_writer` runs 13 checks, and
+`test_embedded` runs 188 checks against the public headers only. A staged
+install was consumed
 by an external
 `find_package(tau)` project and ran a faux prompt successfully. The `cli_rpc`
 shell test covers the RPC command loop, events, prompt preflight ordering,

@@ -1,6 +1,6 @@
 # Plan de port: pi (TypeScript) a tau (C99)
 
-Fecha: 2026-10-29
+Fecha: 2026-10-30
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive
 (2026-10-29); quedan follow-ups opcionales. El bucle RPC JSONL cubre
@@ -12,13 +12,14 @@ thinking levels, modos de cola, descubrimiento de comandos, `bash` y
 disponible en `include/tau/` con instalación/export, providers personalizados,
 la respuesta de `prompt` se emite en preflight, el cierre por señales está
 implementado, hay un cliente RPC externo en Python, un cliente TypeScript de
-pi con shim stdio y un lector de stdin que permite controles durante un prompt.
+pi con shim stdio, un lector de stdin que permite controles durante un prompt y
+un writer de stdout con cola acotada.
 La CLI `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes con
 sniffing de MIME. La paridad de `bash` está cerrada (registro, streaming y abort
 real) y la paridad HTML también (template autocontenido, temas, Markdown,
 metadatos y renderers). Linux y macOS compilan y pasan la suite completa en CI
 para `3a62d7a`; la lista transparente de pendientes está en `TODO.md`. El
-backpressure de stdout sigue siendo bloqueante. M4
+writer de stdout usa una cola acotada de 16 MiB con un hilo dedicado. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
@@ -707,12 +708,13 @@ respuestas/eventos por stdout. Comandos soportados:
 resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
 
-Estado actual (2026-10-28): los 69 tests CTest base pasan en Debug GCC, Release
+Estado actual (2026-10-30): los 70 tests CTest base pasan en Debug GCC, Release
 GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agregan
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort` y
-`cli_rpc_bash_context`, para 73 tests. Con Node >=22 y la fuente de pi se agrega
-`cli_rpc_pi_client`, para 74 tests. Linux y macOS clang compilan y pasan la
-suite en CI para `3a62d7a`. La
+`cli_rpc_bash_context`, para 74 tests. Con Node >=22 y la fuente de pi se agrega
+`cli_rpc_pi_client`, para 75 tests. Linux y macOS clang compilan y pasan la
+suite en CI para `3a62d7a`; el writer de stdout se verificó localmente y queda
+pendiente de CI. La
 superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado y la API C está
 instalada/exportada. Las imágenes base64 de RPC y de la API C se normalizan a
@@ -738,8 +740,9 @@ RPC canónicos), `RESUMEN-33.md` (cola idle de steering/follow-up),
 (`custom_message`/`branch_summary`), `RESUMEN-40.md` (API C con
 steering/follow-up y mensajes tipados), `RESUMEN-41.md` (imágenes base64 en
 RPC), `RESUMEN-42.md` (normalización/redimensionado de imágenes y API C de
-imágenes) y `RESUMEN-43.md` (adjuntos `@file`, MIME, providers personalizados e
-interop con el cliente de pi). En idle,
+imágenes), `RESUMEN-43.md` (adjuntos `@file`, MIME, providers personalizados e
+interop con el cliente de pi) y `RESUMEN-44.md` (writer de stdout con cola).
+En idle,
 `steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y
 se entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas
 listas. `prompt`, `steer` y `follow_up` aceptan el array `images` de `pi` con
@@ -768,10 +771,12 @@ Entregables:
 - Adjuntos `@file` en `--print`/`--mode json` para texto e imágenes, con
   detección de MIME por bytes y las mismas reglas de normalización. (hecha; ver
   `RESUMEN-43.md`)
-- Backpressure en stdout. (hecha: `fwrite`/`fflush` bloqueantes; un pipe lleno
-  bloquea al productor/consumidor, EPIPE y errores de flush se convierten en
-  `TAU_ERR_IO`; prueba de 300 respuestas en `RESUMEN-34.md`. stdin se drena en
-  un hilo lector con cola mutex/cond; ver `RESUMEN-35.md`)
+- Backpressure en stdout. (hecha: cola acotada de 16 MiB y hilo escritor;
+  `fwrite`/`fflush` ocurren fuera del hilo del agente, EPIPE y errores de flush
+  se convierten en `TAU_ERR_IO`, y una cola llena devuelve `TAU_ERR_AGAIN`.
+  El callback de fallo despierta al bucle RPC; prueba de 300 respuestas y
+  cierre de stdout en `RESUMEN-34.md` y `RESUMEN-44.md`. stdin se drena en un
+  hilo lector con cola mutex/cond; ver `RESUMEN-35.md`)
 - Cierre ordenado por SIGINT/SIGTERM/SIGHUP y respuesta de `prompt` en
   preflight. (hecho)
 - API C estable (`include/tau/`) para SDK embebido, con steering/follow-up,
@@ -794,9 +799,10 @@ Entregables:
   `cli_rpc_pi_client`; el test usa un shim stdio y no requiere `node_modules` ni
   `dist` de `pi`.
 - Verificación de compilación y suite en macOS. (hecha en CI para `3a62d7a`;
-  macOS clang pasa los 74 tests, incluida la rebanada de adjuntos y providers
-  personalizados; ver `RESUMEN-32.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
-  `RESUMEN-37.md` y `RESUMEN-43.md`)
+  macOS clang pasó los 74 tests de esa rebanada. El writer de stdout queda
+  pendiente de la siguiente ejecución de CI; ver `RESUMEN-32.md`,
+  `RESUMEN-35.md`, `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-43.md` y
+  `RESUMEN-44.md`)
 
 API C embebida:
 
@@ -837,10 +843,12 @@ Divergencias de M5:
   se difiere para conservar el orden. `pi` rechaza ese `prompt`; `tau` lo
   difiere (divergencia deliberada). Si el provider aún no envió un evento SSE,
   `abort` espera a ese evento.
-- RPC usa un hilo lector de stdin y un hilo principal dueño del agente, la
-  sesión y stdout. El lector encola líneas en una cola mutex/cond; no hay
-  backpressure de entrada, sólo el bloqueo del pipe de stdout. Ver
-  `RESUMEN-34.md` y `RESUMEN-35.md`.
+- RPC usa un hilo lector de stdin, un hilo escritor de stdout y un hilo
+  principal dueño del agente y la sesión. El lector encola líneas en una cola
+  mutex/cond; el writer encola bloques de salida en una cola acotada. No hay
+  backpressure de entrada; una cola de stdout llena devuelve `TAU_ERR_AGAIN` y
+  un stdout cerrado despierta al bucle principal con `TAU_ERR_IO`. Ver
+  `RESUMEN-34.md`, `RESUMEN-35.md` y `RESUMEN-44.md`.
 - La respuesta de `prompt` se envía en preflight, antes de `agent_start`, y
   `agent_settled` después del run (también si falla o se aborta). Un fallo
   posterior a la respuesta no genera una segunda respuesta de error.
@@ -908,13 +916,11 @@ Divergencias de M5:
 
 Follow-ups opcionales ordenados (detalle operativo en `TODO.md`):
 
-1. Escritor de stdout no bloqueante con cola, para no bloquear el agente si el
-   consumidor deja de leer el pipe.
-2. API asíncrona de tools para permitir overlap real; hoy los callbacks C son
+1. API asíncrona de tools para permitir overlap real; hoy los callbacks C son
    síncronos y sólo se conserva el orden de eventos de `pi`.
-3. `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
+2. `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
    decide incorporarlas al alcance.
-4. Retomar M6 (TUI).
+3. Retomar M6 (TUI).
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
