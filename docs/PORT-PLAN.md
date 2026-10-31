@@ -594,7 +594,7 @@ Implementado:
   tests de los adaptadores verifican la cancelación en vuelo y que no hay
   reintento.
 
-Divergencia aceptada:
+Comportamiento aceptado:
 
 - Los callbacks síncronos (`execute`) se ejecutan uno por uno aunque el batch
   sea paralelo, para conservar el orden de eventos de `pi`.
@@ -606,6 +606,9 @@ Divergencia aceptada:
 - El worker no debe llamar a `tau_agent_tool_update` ni a otros hooks del
   agente desde otro hilo; sólo debe llenar el `tau_agent_tool_result` y llamar
   a `tau_agent_tool_job_complete`.
+- El agente bloquea mientras espera el job, así que el worker necesita otro
+  hilo/tarea. En embedded single-thread sin event loop separado se usa
+  `execute`.
 
 Aceptación: los tests de `packages/agent/test` relevantes portados y verdes;
 orden de eventos idéntico al de `pi` en escenarios con colas, tools paralelas y

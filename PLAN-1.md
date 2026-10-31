@@ -274,7 +274,7 @@ proveedores.
 - CI Linux gcc/clang, macOS clang y sanitizers; `libcurl` instalado en CI.
   En Apple se define `_DARWIN_C_SOURCE` para exponer `mkdtemp()`.
 
-### Divergencia aceptada de M3
+### Comportamiento de M3
 
 - Los callbacks C síncronos se serializan para conservar el orden de eventos.
   `TAU_AGENT_TOOL_PARALLEL` mantiene el scheduling de `pi`, y la API

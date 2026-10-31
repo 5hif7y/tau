@@ -67,6 +67,9 @@ reanudación está en `PLAN-1.md`.
   preservar el orden de eventos. Para overlap real hay que usar `start` +
   `tau_agent_tool_job_complete`; el worker no debe llamar a
   `tau_agent_tool_update` ni a otros hooks del agente desde otro hilo.
+- **Jobs asíncronos y embedded**: el loop del agente bloquea mientras espera el
+  job. El worker debe correr en otro hilo/tarea (pthread o RTOS); en un sistema
+  single-thread sin event loop separado hay que usar `execute` síncrono.
 - **Providers personalizados de la API C**: respuesta completa y streaming
   opcional de texto; no hay streaming de tool calls ni de thinking.
 - **API C embebida**: no carga settings, trust, `AGENTS.md`/`CLAUDE.md`, skills

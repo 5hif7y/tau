@@ -56,6 +56,9 @@ Comportamiento:
   otros hooks del agente desde otro hilo.
 - Los callbacks síncronos (`execute`) siguen serializados para conservar el
   orden de eventos de `pi`.
+- El agente bloquea mientras espera el job, así que el worker debe correr en
+  otro hilo/tarea. En embedded single-thread sin event loop separado se usa
+  `execute`.
 
 Implementación:
 
