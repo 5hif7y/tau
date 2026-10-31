@@ -18,10 +18,9 @@ Las imágenes base64 de RPC y de la API C se normalizan/redimensionan según los
 límites del modelo, y la API C expone vistas de imágenes. La CLI
 `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes, y la API C
 acepta providers personalizados con respuesta completa y streaming opcional de
-texto. macOS compila y pasa la
-suite completa en CI para `3a62d7a`, incluidos Linux y macOS. La paridad opcional
-de HTML está cerrada. El writer de stdout usa una cola acotada y un hilo
-dedicado. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
+texto. Linux y macOS compilan y pasan la suite completa en CI para `d9b197d`.
+La paridad opcional de HTML está cerrada. El writer de stdout usa una cola
+acotada y un hilo dedicado. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
 `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`, `RESUMEN-32.md`,
 `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`, `RESUMEN-40.md`,
@@ -238,21 +237,22 @@ proveedores.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`, `stb_image 2.30`,
   `stb_image_resize2 2.18` y `stb_image_write 1.16` (commit
   `003501f6d7a8668ce8b6d875e34dd97ad0d5d5b5`).
-- 69 tests CTest base (45 unitarios + 24 CLI), verdes en Debug/Release GCC,
+- 70 tests CTest base (45 unitarios + 25 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan; con Python 3 se agregan `cli_rpc_python`,
-  `cli_rpc_concurrency`, `cli_rpc_bash_abort` y `cli_rpc_bash_context`, para 73
-  tests. Con Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 74
-  tests. macOS clang también compila y pasa la suite en CI para el commit
-  publicado; esta rebanada local queda pendiente de CI. `test_embedded`
-  compila solo con headers públicos y cubre 188 checks, incluidos steering,
-  follow-up, `clear_queues`, la vista tipada de mensajes e imágenes, el resize
-  con hint, la omisión de WebP sobredimensionado y providers personalizados con
-  tool calls, usage y errores. `test_image` (82 checks) cubre pass-through,
-  detección de MIME, normalización, resize, conversión BMP, WebP pequeño y WebP
-  sobredimensionado, límites y errores. `test_attachments` (26 checks) cubre
-  texto, sólo imagen, archivo vacío, archivo inexistente y omisión de WebP
-  sobredimensionado. `test_signal` cubre instalación/restauración de handlers y
-  `cli_rpc` verifica el orden del prompt en preflight, el cierre por SIGTERM,
+  `cli_rpc_concurrency`, `cli_rpc_bash_abort` y `cli_rpc_bash_context`, para 74
+  tests. Con Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 75
+  tests. macOS clang también compila y pasa la suite en CI para `d9b197d`.
+  `test_embedded` compila solo con headers públicos y cubre 188 checks,
+  incluidos steering, follow-up, `clear_queues`, la vista tipada de mensajes e
+  imágenes, el resize con hint, la omisión de WebP sobredimensionado y
+  providers personalizados con tool calls, usage y errores. `test_image` (82
+  checks) cubre pass-through, detección de MIME, normalización, resize,
+  conversión BMP, WebP pequeño y WebP sobredimensionado, límites y errores.
+  `test_attachments` (26 checks) cubre texto, sólo imagen, archivo vacío,
+  archivo inexistente y omisión de WebP sobredimensionado. `test_stdout_writer`
+  (13 checks) cubre orden, drenaje y cierre del writer. `test_signal` cubre
+  instalación/restauración de handlers y `cli_rpc` verifica el orden del prompt
+  en preflight, el cierre por SIGTERM,
   las colas idle de `steer`/`follow_up` con `queue_update`/`clear_queue`,
   imágenes base64, su resize con hint y la omisión de WebP sobredimensionado,
   el streaming de `bash` y `bashExecution` en `get_messages`. Los tests CLI
@@ -381,9 +381,8 @@ proveedores.
 
 ### Pendientes (M5+)
 
-Estado actual: 75/75 en local; CI verde en Linux y macOS para `3a62d7a`. El
-writer de stdout se añadió después de ese commit y aún no pasó por CI. La lista
-transparente y operativa vive en `TODO.md`. Orden propuesto para retomar:
+Estado actual: 75/75 en local y CI verde en los seis jobs para `d9b197d`. La
+lista transparente y operativa vive en `TODO.md`. Orden propuesto para retomar:
 
 1. Follow-ups opcionales non-interactive, en orden de impacto:
    - API asíncrona de tools para permitir overlap real; hoy los callbacks C son
@@ -645,9 +644,9 @@ durante un prompt. La API C estable está disponible en `include/tau/`, se
 instala/exporta con `find_package(tau)` y añade steering/follow-up, imágenes,
 una vista tipada de mensajes y providers personalizados. La CLI
 `--print`/`--mode json` acepta adjuntos `@file`. macOS compila y pasa la suite
-en CI para el commit publicado; la rebanada local de 75 tests queda pendiente
-de CI. El writer de stdout usa una cola acotada de 16 MiB y un hilo dedicado;
-stdin se drena en un hilo lector (ver `RESUMEN-34.md`, `RESUMEN-35.md`,
+de 75 tests en CI para `d9b197d`. El writer de stdout usa una cola acotada de
+16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
+`RESUMEN-34.md`, `RESUMEN-35.md`,
 `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,
 `RESUMEN-40.md`, `RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md` y
 `RESUMEN-44.md`). Ver `RESUMEN-27.md` a `RESUMEN-44.md` para el estado y los

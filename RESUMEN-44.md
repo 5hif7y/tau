@@ -1,7 +1,8 @@
 # RESUMEN-44 - Writer de stdout no bloqueante con cola
 
 Fecha: 2026-10-30
-Estado: implementado y verificado en las cinco matrices locales (75/75).
+Estado: implementado y verificado en las cinco matrices locales y en CI
+(75/75, commit `d9b197d`).
 
 ## Objetivo
 
@@ -53,6 +54,8 @@ se limpia en `tau_rpc_loop()` desde el hilo principal; sólo se usa para que
   cierre de stdout con salida I/O.
 - Suite completa: 75/75 en Debug GCC, Release GCC, Debug Clang, GCC
   ASan/UBSan+LSan y Clang ASan/UBSan+LSan.
+- CI verde en los seis jobs (Linux gcc/clang Debug y Release, Linux clang
+  ASan/UBSan y macOS clang) para `d9b197d`.
 
 ## Límites y divergencias
 

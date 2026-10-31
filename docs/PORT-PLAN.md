@@ -18,7 +18,7 @@ La CLI `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes con
 sniffing de MIME. La paridad de `bash` está cerrada (registro, streaming y abort
 real) y la paridad HTML también (template autocontenido, temas, Markdown,
 metadatos y renderers). Linux y macOS compilan y pasan la suite completa en CI
-para `3a62d7a`; la lista transparente de pendientes está en `TODO.md`. El
+para `d9b197d`; la lista transparente de pendientes está en `TODO.md`. El
 writer de stdout usa una cola acotada de 16 MiB con un hilo dedicado. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
@@ -713,8 +713,7 @@ GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agregan
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort` y
 `cli_rpc_bash_context`, para 74 tests. Con Node >=22 y la fuente de pi se agrega
 `cli_rpc_pi_client`, para 75 tests. Linux y macOS clang compilan y pasan la
-suite en CI para `3a62d7a`; el writer de stdout se verificó localmente y queda
-pendiente de CI. La
+suite en CI para `d9b197d`, incluido el writer de stdout. La
 superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado y la API C está
 instalada/exportada. Las imágenes base64 de RPC y de la API C se normalizan a
@@ -798,11 +797,10 @@ Entregables:
 - Node >=22 y la fuente de `pi` son opcionales sólo para
   `cli_rpc_pi_client`; el test usa un shim stdio y no requiere `node_modules` ni
   `dist` de `pi`.
-- Verificación de compilación y suite en macOS. (hecha en CI para `3a62d7a`;
-  macOS clang pasó los 74 tests de esa rebanada. El writer de stdout queda
-  pendiente de la siguiente ejecución de CI; ver `RESUMEN-32.md`,
-  `RESUMEN-35.md`, `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-43.md` y
-  `RESUMEN-44.md`)
+- Verificación de compilación y suite en macOS. (hecha en CI para `d9b197d`;
+  macOS clang pasa los 75 tests, incluida la rebanada del writer de stdout; ver
+  `RESUMEN-32.md`, `RESUMEN-35.md`, `RESUMEN-36.md`, `RESUMEN-37.md`,
+  `RESUMEN-43.md` y `RESUMEN-44.md`)
 
 API C embebida:
 
@@ -935,7 +933,7 @@ equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
 durante un prompt (hecho); paridad de `bash` (hecho); paridad HTML (hecho);
 imágenes base64 en `prompt`/`steer`/`follow_up` con normalización por límites
 de modelo (hecho); adjuntos `@file` (hecho); providers personalizados en la API
-C (hecho); compilación y suite verdes en Linux y macOS (hecho para `3a62d7a`).
+C (hecho); compilación y suite verdes en Linux y macOS (hecho para `d9b197d`).
 El cliente Python propio y el cliente TypeScript `RpcClient` de pi
 funcionan como pruebas de interoperabilidad (el segundo con shim stdio y Node
 >=22). Queda M6.

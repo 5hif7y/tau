@@ -1,10 +1,9 @@
 # TODO - pendientes de tau
 
 Fecha: 2026-10-30
-Estado: M0-M5 completados para el alcance non-interactive. Último commit
-publicado: `3a62d7a`, con CI verde en los seis jobs (Linux gcc/clang Debug y
-Release, Linux clang ASan/UBSan y macOS clang). La rebanada actual del writer
-de stdout está verificada en local y pendiente de verificación en CI.
+Estado: M0-M5 completados para el alcance non-interactive. Commit actual:
+`d9b197d`, con CI verde en los seis jobs (Linux gcc/clang Debug y Release,
+Linux clang ASan/UBSan y macOS clang).
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -20,8 +19,7 @@ reanudación está en `PLAN-1.md`.
 - stdout no bloqueante con cola y hilo escritor, usado por CLI y RPC.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
 - 75/75 tests en local (70 base + 4 Python + `cli_rpc_pi_client`).
-- CI Linux y macOS verde para `3a62d7a`; la rebanada del writer de stdout queda
-  pendiente de CI.
+- CI Linux y macOS verde para `d9b197d` en los seis jobs.
 
 ## Límites aceptados (no son pendientes)
 
