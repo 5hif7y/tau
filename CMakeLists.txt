@@ -79,6 +79,7 @@ endif()
 add_library(tau_core STATIC
 	src/agent/agent.c
 	src/agent/loop.c
+	src/agent/tool_job.c
 	src/agent/types.c
 	src/ai/anthropic.c
 	src/api/client.c

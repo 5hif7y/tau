@@ -1,8 +1,10 @@
 #include "platform/thread.h"
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 struct tau_mutex {
 	pthread_mutex_t impl;
@@ -105,6 +107,32 @@ int tau_cond_wait(tau_cond *cond, tau_mutex *mutex, tau_err *err) {
 	rc = pthread_cond_wait(&cond->impl, &mutex->impl);
 	if (rc != 0) {
 		return thread_error(err, "pthread_cond_wait", rc);
+	}
+	return TAU_OK;
+}
+
+int tau_cond_timedwait(tau_cond *cond, tau_mutex *mutex, uint32_t timeout_ms, tau_err *err) {
+	struct timespec deadline;
+	uint64_t nanos;
+	int rc;
+
+	if (cond == NULL || mutex == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "thread", "null condition or mutex");
+		return TAU_ERR_INVALID;
+	}
+	if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) {
+		return thread_error(err, "clock_gettime", errno);
+	}
+	nanos = (uint64_t)deadline.tv_nsec + (uint64_t)(timeout_ms % 1000u) * 1000000u;
+	deadline.tv_sec += (time_t)(timeout_ms / 1000u) + (time_t)(nanos / 1000000000u);
+	deadline.tv_nsec = (long)(nanos % 1000000000u);
+	rc = pthread_cond_timedwait(&cond->impl, &mutex->impl, &deadline);
+	if (rc == ETIMEDOUT) {
+		tau_err_clear(err);
+		return TAU_ERR_TIMEOUT;
+	}
+	if (rc != 0) {
+		return thread_error(err, "pthread_cond_timedwait", rc);
 	}
 	return TAU_OK;
 }

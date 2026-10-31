@@ -225,9 +225,9 @@ int tau_agent__set_tools(tau_agent *agent, const tau_agent_tool *tools, size_t t
 	}
 	for (i = 0; i < tool_len; i++) {
 		if (tools[i].name == NULL || tools[i].name[0] == '\0' ||
-			tools[i].execute == NULL) {
+			(tools[i].execute == NULL && tools[i].start == NULL)) {
 			tau_err_set(err, TAU_ERR_INVALID, "agent",
-						"tool %zu requires a name and execute callback", i);
+						"tool %zu requires a name and execute or start callback", i);
 			return TAU_ERR_INVALID;
 		}
 	}
@@ -315,9 +315,9 @@ tau_agent *tau_agent_new(const tau_agent_config *config, tau_err *err) {
 
 		for (i = 0; i < config->tool_len; i++) {
 			if (config->tools[i].name == NULL || config->tools[i].name[0] == '\0' ||
-				config->tools[i].execute == NULL) {
+				(config->tools[i].execute == NULL && config->tools[i].start == NULL)) {
 				tau_err_set(err, TAU_ERR_INVALID, "agent",
-							"tool %zu requires a name and execute callback", i);
+							"tool %zu requires a name and execute or start callback", i);
 				return NULL;
 			}
 		}

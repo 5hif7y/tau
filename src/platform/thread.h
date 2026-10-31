@@ -1,6 +1,8 @@
 #ifndef TAU_PLATFORM_THREAD_H
 #define TAU_PLATFORM_THREAD_H
 
+#include <stdint.h>
+
 #include "core/err.h"
 
 /*
@@ -20,6 +22,8 @@ void tau_mutex_unlock(tau_mutex *mutex);
 int tau_cond_init(tau_cond **out, tau_err *err);
 void tau_cond_free(tau_cond *cond);
 int tau_cond_wait(tau_cond *cond, tau_mutex *mutex, tau_err *err);
+/* Wait at most timeout_ms. Returns TAU_ERR_TIMEOUT when the deadline expires. */
+int tau_cond_timedwait(tau_cond *cond, tau_mutex *mutex, uint32_t timeout_ms, tau_err *err);
 void tau_cond_signal(tau_cond *cond);
 
 int tau_thread_start(tau_thread **out, void *(*fn)(void *), void *arg, tau_err *err);

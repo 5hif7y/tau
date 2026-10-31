@@ -73,6 +73,25 @@ typedef struct tau_agent_tool_result {
 typedef int (*tau_agent_prepare_arguments_fn)(const char *arguments_json, tau_str *out,
 											  void *userdata, tau_err *err);
 
+/*
+ * Asynchronous tool execution. The agent owns result and job for the duration
+ * of the call. start() may fill result and call tau_agent_tool_job_complete()
+ * before returning, or retain job and complete it from another thread. When
+ * start() returns TAU_OK the agent waits until the job is completed. Returning
+ * an error from start() fails the tool immediately and invalidates job.
+ *
+ * tau_agent_tool_job_aborted() may be polled by the worker so it can finish
+ * early after tau_agent_abort(). The optional cancel() callback is invoked once
+ * on the agent thread when an abort is observed while waiting.
+ */
+typedef struct tau_agent_tool_job tau_agent_tool_job;
+
+typedef int (*tau_agent_tool_start_fn)(tau_agent *agent, const tau_agent_tool_call *call,
+									   tau_agent_tool_result *result,
+									   tau_agent_tool_job *job, void *userdata,
+									   tau_err *err);
+typedef void (*tau_agent_tool_cancel_fn)(tau_agent_tool_job *job, void *userdata);
+
 typedef struct tau_agent_tool {
 	const char *name;
 	const char *description;
@@ -82,6 +101,8 @@ typedef struct tau_agent_tool {
 				   tau_agent_tool_result *result, void *userdata, tau_err *err);
 	void *userdata;
 	tau_agent_prepare_arguments_fn prepare_arguments;
+	tau_agent_tool_start_fn start;
+	tau_agent_tool_cancel_fn cancel;
 } tau_agent_tool;
 
 typedef struct {
@@ -251,6 +272,11 @@ int tau_agent_tool_result_set_details(tau_agent_tool_result *result, const char 
 									  tau_err *err);
 int tau_agent_tool_result_set_error(tau_agent_tool_result *result, const char *text, size_t len,
 									tau_err *err);
+
+/* Mark an asynchronous tool job as complete. Safe to call from any thread. */
+int tau_agent_tool_job_complete(tau_agent_tool_job *job);
+/* Whether an abort was observed while the agent waits for this job. */
+bool tau_agent_tool_job_aborted(tau_agent_tool_job *job);
 
 const char *tau_agent_event_type_name(tau_agent_event_type type);
 const char *tau_agent_turn_action_name(tau_agent_turn_action action);

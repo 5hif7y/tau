@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "agent/internal.h"
+#include "agent/tool_job.h"
 #include "platform/time.h"
 #include "yyjson.h"
 
@@ -602,6 +603,33 @@ static int prepare_tool_arguments(const tau_agent_tool *tool, tau_agent_tool_cal
 	return TAU_OK;
 }
 
+static int start_tool_async(tau_agent *agent, const tau_agent_tool *tool,
+							const tau_agent_tool_call *call, tau_agent_tool_result *result,
+							tau_agent_tool_job **job_out, tau_err *err) {
+	tau_agent_tool_job *job;
+	int rc;
+
+	*job_out = NULL;
+	job = tau_agent__tool_job_new(result, tool->cancel, tool->userdata, err);
+	if (job == NULL) {
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	rc = tool->start(agent, call, result, job, tool->userdata, err);
+	if (rc != TAU_OK) {
+		tau_agent__tool_job_free(job);
+		return rc;
+	}
+	*job_out = job;
+	return TAU_OK;
+}
+
+static int wait_tool_async(tau_agent *agent, tau_agent_tool_job *job, tau_err *err) {
+	int rc = tau_agent__tool_job_wait(job, &agent->aborted, err);
+
+	tau_agent__tool_job_free(job);
+	return rc;
+}
+
 static int execute_tool_batch_sequential(tau_agent *agent, const tau_ai_message *assistant,
 										 size_t *result_start, size_t *result_count,
 										 bool *terminate, tau_err *err) {
@@ -681,7 +709,18 @@ static int execute_tool_batch_sequential(tau_agent *agent, const tau_ai_message 
 					} else {
 						uint64_t start_ms = tau_now_ms();
 						tau_err_clear(&tool_err);
-						rc = tool->execute(agent, &call, &result, tool->userdata, &tool_err);
+						if (tool->start != NULL) {
+							tau_agent_tool_job *job = NULL;
+
+							rc = start_tool_async(agent, tool, &call, &result, &job,
+												  &tool_err);
+							if (rc == TAU_OK) {
+								rc = wait_tool_async(agent, job, &tool_err);
+							}
+						} else {
+							rc = tool->execute(agent, &call, &result, tool->userdata,
+											   &tool_err);
+						}
 						result.duration_ms = tau_now_ms() - start_ms;
 						if (rc != TAU_OK) {
 							if (result.text == NULL || result.text_len == 0) {
@@ -735,6 +774,8 @@ typedef struct {
 	const tau_agent_tool *tool;
 	tau_agent_tool_result result;
 	tau_str prepared_args;
+	tau_agent_tool_job *job;
+	uint64_t start_ms;
 	bool pending;
 } tool_batch_item;
 
@@ -878,26 +919,74 @@ static int execute_tool_batch_parallel(tau_agent *agent, const tau_ai_message *a
 			continue;
 		}
 		item->pending = true;
+		item->start_ms = tau_now_ms();
+		if (item->tool->start != NULL) {
+			rc = start_tool_async(agent, item->tool, &item->call, &item->result,
+								  &item->job, &tool_err);
+			if (rc != TAU_OK) {
+				set_result_error(&item->result, tool_err.message[0] != '\0'
+												 ? tool_err.message
+												 : "tool execution failed");
+				emit_tool_end(agent, &item->call, &item->result);
+				item->pending = false;
+			}
+			rc = TAU_OK;
+		}
 		item_count++;
 	}
 
+	/*
+	 * Async jobs are already running. Execute synchronous tools while they
+	 * make progress, then wait for the async jobs in call order.
+	 */
 	for (i = 0; i < item_count; i++) {
 		tool_batch_item *item = &items[i];
 
-		if (!item->pending) {
+		if (!item->pending || item->job != NULL) {
 			continue;
 		}
 		if (agent->aborted) {
 			set_result_error(&item->result, "Operation aborted");
 		} else {
 			tau_err tool_err;
-			uint64_t start_ms = tau_now_ms();
+			uint64_t start_ms = item->start_ms;
 			int tool_rc;
 
 			tau_err_clear(&tool_err);
 			tool_rc = item->tool->execute(agent, &item->call, &item->result,
 										  item->tool->userdata, &tool_err);
 			item->result.duration_ms = tau_now_ms() - start_ms;
+			if (tool_rc != TAU_OK) {
+				if (item->result.text == NULL || item->result.text_len == 0) {
+					set_result_error(&item->result, tool_err.message[0] != '\0'
+														? tool_err.message
+														: "tool execution failed");
+				} else {
+					item->result.is_error = true;
+				}
+			}
+			if (agent->config.after_tool_call != NULL) {
+				agent->config.after_tool_call(agent, &item->call, &item->result,
+											  agent->config.after_tool_ctx);
+			}
+		}
+		emit_tool_end(agent, &item->call, &item->result);
+	}
+
+	for (i = 0; i < item_count; i++) {
+		tool_batch_item *item = &items[i];
+
+		if (!item->pending || item->job == NULL) {
+			continue;
+		}
+		{
+			tau_err tool_err;
+			int tool_rc;
+
+			tau_err_clear(&tool_err);
+			tool_rc = wait_tool_async(agent, item->job, &tool_err);
+			item->job = NULL;
+			item->result.duration_ms = tau_now_ms() - item->start_ms;
 			if (tool_rc != TAU_OK) {
 				if (item->result.text == NULL || item->result.text_len == 0) {
 					set_result_error(&item->result, tool_err.message[0] != '\0'

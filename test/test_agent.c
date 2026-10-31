@@ -2,6 +2,7 @@
 #include "agent/loop.h"
 #include "ai/faux.h"
 #include "ai/provider.h"
+#include "platform/thread.h"
 #include "test.h"
 #include "yyjson.h"
 
@@ -931,7 +932,7 @@ static void test_tool_then_text(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	agent = make_agent(&script, &rec, tools, 1, &err);
 	TAU_CHECK(agent != NULL);
 	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
@@ -977,7 +978,7 @@ static void test_prepare_tool_arguments(void) {
 		"edit", "Edit text",
 		"{\"type\":\"object\",\"properties\":{\"edits\":{\"type\":\"array\"}},"
 		"\"required\":[\"edits\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, edit_execute, &script, prepare_edit_arguments};
+		TAU_AGENT_TOOL_EXEC_INHERIT, edit_execute, &script, prepare_edit_arguments, NULL, NULL};
 	agent = make_agent(&script, &rec, tools, 1, &err);
 	TAU_CHECK(agent != NULL);
 	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "edit", &err), TAU_OK);
@@ -1005,7 +1006,7 @@ static void test_before_tool_call_mutates_args(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, raw_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, raw_execute, &script, NULL, NULL, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1043,7 +1044,7 @@ static void test_length_truncated_tool(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	agent = make_agent(&script, &rec, tools, 1, &err);
 	TAU_CHECK(agent != NULL);
 	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
@@ -1073,7 +1074,7 @@ static void test_terminate_all_tool_batch(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	agent = make_agent(&script, &rec, tools, 1, &err);
 	TAU_CHECK(agent != NULL);
 	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
@@ -1100,7 +1101,7 @@ static void test_mixed_terminate_tool_batch(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	agent = make_agent(&script, &rec, tools, 1, &err);
 	TAU_CHECK(agent != NULL);
 	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
@@ -1130,7 +1131,7 @@ static void test_structured_tool_result(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, image_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, image_execute, &script, NULL, NULL, NULL};
 	agent = make_agent(&script, &rec, tools, 1, &err);
 	TAU_CHECK(agent != NULL);
 	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
@@ -1329,6 +1330,188 @@ static void test_continue_with_queued_steering(void) {
 	tau_agent_free(agent);
 }
 
+typedef struct async_tool_ctx async_tool_ctx;
+
+typedef struct {
+	async_tool_ctx *ctx;
+	tau_agent_tool_job *job;
+	tau_agent_tool_result *result;
+	tau_thread *thread;
+	int index;
+} async_tool_item;
+
+struct async_tool_ctx {
+	tau_mutex *mutex;
+	tau_cond *cond;
+	async_tool_item items[2];
+	int next;
+	int started;
+	int completed;
+	bool overlap;
+	bool timeout;
+};
+
+static void *async_tool_worker(void *arg) {
+	async_tool_item *item = (async_tool_item *)arg;
+	async_tool_ctx *ctx = item->ctx;
+	tau_err err;
+	char text[32];
+
+	tau_mutex_lock(ctx->mutex);
+	while (ctx->started < 2 && !ctx->timeout) {
+		tau_err_clear(&err);
+		if (tau_cond_timedwait(ctx->cond, ctx->mutex, 2000u, &err) == TAU_ERR_TIMEOUT) {
+			ctx->timeout = true;
+			break;
+		}
+	}
+	if (ctx->started >= 2) {
+		ctx->overlap = true;
+	}
+	tau_mutex_unlock(ctx->mutex);
+
+	(void)snprintf(text, sizeof(text), "async:%d", item->index);
+	tau_err_clear(&err);
+	(void)tau_agent_tool_result_set_text(item->result, text, strlen(text), &err);
+	(void)tau_agent_tool_job_complete(item->job);
+
+	tau_mutex_lock(ctx->mutex);
+	ctx->completed++;
+	tau_cond_signal(ctx->cond);
+	tau_mutex_unlock(ctx->mutex);
+	return NULL;
+}
+
+static int async_tool_start(tau_agent *agent, const tau_agent_tool_call *call,
+							tau_agent_tool_result *result, tau_agent_tool_job *job,
+							void *userdata, tau_err *err) {
+	async_tool_ctx *ctx = (async_tool_ctx *)userdata;
+	async_tool_item *item;
+
+	(void)agent;
+	(void)call;
+	tau_mutex_lock(ctx->mutex);
+	if (ctx->next >= 2) {
+		tau_mutex_unlock(ctx->mutex);
+		tau_err_set(err, TAU_ERR_STATE, "test", "too many async tool calls");
+		return TAU_ERR_STATE;
+	}
+	item = &ctx->items[ctx->next++];
+	item->ctx = ctx;
+	item->job = job;
+	item->result = result;
+	item->index = ctx->started++;
+	tau_cond_signal(ctx->cond);
+	tau_mutex_unlock(ctx->mutex);
+	return tau_thread_start(&item->thread, async_tool_worker, item, err);
+}
+
+static int async_tool_start_sync(tau_agent *agent, const tau_agent_tool_call *call,
+								 tau_agent_tool_result *result, tau_agent_tool_job *job,
+								 void *userdata, tau_err *err) {
+	(void)agent;
+	(void)call;
+	(void)userdata;
+	(void)tau_agent_tool_result_set_text(result, "async-sync", 10, err);
+	(void)tau_agent_tool_job_complete(job);
+	return TAU_OK;
+}
+
+static void test_async_tool_sequential(void) {
+	script_ctx script;
+	agent_ctx rec;
+	tau_agent_tool tools[1];
+	tau_agent_config config;
+	tau_agent *agent;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TOOL_THEN_TEXT;
+	script.second_text = "done";
+	tools[0] = (tau_agent_tool){
+		"echo", "Async echo",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_EXEC_INHERIT, NULL, NULL, NULL, async_tool_start_sync, NULL};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.tool_mode = TAU_AGENT_TOOL_SEQUENTIAL;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "async-sync");
+	TAU_CHECK_INT_EQ(rec.tool_start_count, 1);
+	TAU_CHECK_INT_EQ(rec.tool_end_count, 1);
+	TAU_CHECK_STR_EQ(rec.tool_events, "SE");
+	tau_agent_free(agent);
+}
+
+static void test_async_tools_overlap(void) {
+	script_ctx script;
+	agent_ctx rec;
+	async_tool_ctx actx;
+	tau_agent_tool tools[1];
+	tau_agent_config config;
+	tau_agent *agent;
+	tau_err err;
+	const tau_ai_message *messages;
+	int i;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	memset(&actx, 0, sizeof(actx));
+	script.mode = SCRIPT_TWO_TOOLS;
+	script.second_text = "done";
+	tau_mutex_init(&actx.mutex, &err);
+	tau_cond_init(&actx.cond, &err);
+	tools[0] = (tau_agent_tool){
+		"echo", "Async echo",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_EXEC_PARALLEL, NULL, &actx, NULL, async_tool_start, NULL};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.tool_mode = TAU_AGENT_TOOL_PARALLEL;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	for (i = 0; i < actx.next; i++) {
+		tau_err_clear(&err);
+		TAU_CHECK_INT_EQ(tau_thread_join(actx.items[i].thread, &err), TAU_OK);
+	}
+	TAU_CHECK(actx.overlap);
+	TAU_CHECK(!actx.timeout);
+	TAU_CHECK_INT_EQ(actx.completed, 2);
+	TAU_CHECK_INT_EQ(script.calls, 2);
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 5);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "async:0");
+	TAU_CHECK_STR_EQ(messages[3].content[0].text, "async:1");
+	TAU_CHECK_STR_EQ(messages[4].content[0].text, "done");
+	TAU_CHECK_INT_EQ(rec.tool_start_count, 2);
+	TAU_CHECK_INT_EQ(rec.tool_end_count, 2);
+	TAU_CHECK_STR_EQ(rec.tool_events, "SSEE");
+	tau_agent_free(agent);
+	tau_mutex_free(actx.mutex);
+	tau_cond_free(actx.cond);
+}
+
 static void test_parallel_tool_events(void) {
 	script_ctx script;
 	tau_agent_tool tools[1];
@@ -1346,7 +1529,7 @@ static void test_parallel_tool_events(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_PARALLEL, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_PARALLEL, echo_execute, &script, NULL, NULL, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1397,7 +1580,7 @@ static void test_tool_execution_mode_forces_sequential(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_SEQUENTIAL, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_SEQUENTIAL, echo_execute, &script, NULL, NULL, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1501,7 +1684,7 @@ static void test_prepare_next_turn(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.thinking_level = "low";
@@ -1556,7 +1739,7 @@ static void test_prepare_next_turn_rejects_empty_model(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1593,12 +1776,12 @@ static void test_prepare_next_turn_replaces_tools(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	script.next_tools[0] = (tau_agent_tool){
 		"echo2", "Echo text 2",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	script.next_tool_len = 1;
 	config = (tau_agent_config){0};
 	config.model = "script-model";
@@ -1643,7 +1826,7 @@ static void test_prepare_next_turn_replaces_context(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	init_message(&script.next_context_message, TAU_AI_ROLE_USER, "canonical");
 	init_message(&script.next_message, TAU_AI_ROLE_USER, "prepared");
 	config = (tau_agent_config){0};
@@ -1695,12 +1878,12 @@ static void test_tool_failures_and_hooks(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	tools[1] = (tau_agent_tool){
 		"blocked", "Blocked tool",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, blocked_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, blocked_execute, &script, NULL, NULL, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1788,7 +1971,7 @@ static void test_abort_before_tool(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1910,7 +2093,7 @@ static void test_finish_turn_ordering(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -1953,7 +2136,7 @@ static void test_prepare_next_turn_steering(void) {
 		"echo", "Echo text",
 		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
 		"\"required\":[\"text\"]}",
-		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL};
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
 	config = (tau_agent_config){0};
 	config.model = "script-model";
 	config.tools = tools;
@@ -2081,6 +2264,8 @@ int main(void) {
 	test_clear_queues();
 	test_queue_one_at_a_time();
 	test_continue_with_queued_steering();
+	test_async_tool_sequential();
+	test_async_tools_overlap();
 	test_parallel_tool_events();
 	test_tool_execution_mode_forces_sequential();
 	test_transform_context();
