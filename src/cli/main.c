@@ -760,6 +760,11 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		api = "anthropic-messages";
 	} else if (strcmp(spec.provider, "openai") == 0) {
 		api = "openai-completions";
+	} else if (strcmp(spec.provider, "deepseek") == 0) {
+		api = "openai-completions";
+		if (base_url == NULL) {
+			base_url = "https://api.deepseek.com";
+		}
 	} else {
 		fprintf(stderr, "tau: unknown provider '%s'\n", spec.provider);
 		return 2;

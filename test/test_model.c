@@ -31,6 +31,11 @@ static void test_parse(void) {
 	TAU_CHECK_INT_EQ(tau_ai_model_parse("openai/gpt-5:off", &spec, &err), TAU_OK);
 	TAU_CHECK_STR_EQ(spec.id, "gpt-5");
 	TAU_CHECK_STR_EQ(spec.thinking, "off");
+
+	TAU_CHECK_INT_EQ(tau_ai_model_parse("deepseek/deepseek-flash:high", &spec, &err), TAU_OK);
+	TAU_CHECK_STR_EQ(spec.provider, "deepseek");
+	TAU_CHECK_STR_EQ(spec.id, "deepseek-flash");
+	TAU_CHECK_STR_EQ(spec.thinking, "high");
 }
 
 static void test_parse_invalid(void) {
@@ -82,7 +87,7 @@ static void test_catalog(void) {
 	size_t count;
 
 	count = tau_ai_catalog_count();
-	TAU_CHECK(count >= 4);
+	TAU_CHECK(count >= 6);
 	TAU_CHECK(tau_ai_catalog_default() == tau_ai_catalog_at(0));
 	TAU_CHECK(tau_ai_catalog_at(count) == NULL);
 
@@ -102,6 +107,26 @@ static void test_catalog(void) {
 	if (model != NULL) {
 		TAU_CHECK_STR_EQ(model->api, "openai-completions");
 		TAU_CHECK(!model->reasoning);
+	}
+	model = tau_ai_catalog_find("deepseek", "deepseek-flash");
+	TAU_CHECK(model != NULL);
+	if (model != NULL) {
+		TAU_CHECK_STR_EQ(model->api, "openai-completions");
+		TAU_CHECK_STR_EQ(model->base_url, "https://api.deepseek.com");
+		TAU_CHECK(model->reasoning);
+		TAU_CHECK(model->supports_tools);
+		TAU_CHECK(model->supports_images);
+		TAU_CHECK_INT_EQ(model->context_window, 1000000);
+		TAU_CHECK_INT_EQ(model->max_tokens, 384000);
+	}
+	model = tau_ai_catalog_find("deepseek", "deepseek-v4-pro");
+	TAU_CHECK(model != NULL);
+	if (model != NULL) {
+		TAU_CHECK_STR_EQ(model->api, "openai-completions");
+		TAU_CHECK_STR_EQ(model->base_url, "https://api.deepseek.com");
+		TAU_CHECK(model->reasoning);
+		TAU_CHECK(model->supports_tools);
+		TAU_CHECK(!model->supports_images);
 	}
 	TAU_CHECK(tau_ai_catalog_find("anthropic", "missing") == NULL);
 	TAU_CHECK(tau_ai_catalog_find("missing", "claude-sonnet-4-5") == NULL);

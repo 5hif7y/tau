@@ -890,6 +890,8 @@ tau_client *tau_client_new(const tau_client_config *config, tau_error *error) {
 			api = "anthropic-messages";
 		} else if (strcmp(spec.provider, "openai") == 0) {
 			api = "openai-completions";
+		} else if (strcmp(spec.provider, "deepseek") == 0) {
+			api = "openai-completions";
 		} else {
 			tau_err_set(&err, TAU_ERR_INVALID, "client", "unknown provider '%s'",
 						spec.provider);
@@ -906,6 +908,9 @@ tau_client *tau_client_new(const tau_client_config *config, tau_error *error) {
 	}
 	base_url = config->base_url != NULL ? config->base_url
 										: (model_info != NULL ? model_info->base_url : NULL);
+	if (base_url == NULL && strcmp(spec.provider, "deepseek") == 0) {
+		base_url = "https://api.deepseek.com";
+	}
 	if (base_url != NULL) {
 		rc = tau_str_set(&client->base_url, base_url, strlen(base_url), &err);
 		if (rc != TAU_OK) {
