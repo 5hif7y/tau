@@ -138,7 +138,7 @@ Se considera contrato público, y por tanto se replica:
 
 No se considera contrato:
 
-- La implementación interna de extensiones TS (ver sección 12).
+- La implementación interna de extensiones TS/JS (ver sección 12).
 - El bundle de npm, `pi update`, instaladores y binarios standalone de Bun.
 - La apariencia exacta del HTML export (el contrato es el contenido y que sea
   autocontenido).
@@ -293,7 +293,8 @@ int  tau_sched_run(tau_sched *s);   /* corre hasta que no queden tareas */
   contexto; los adaptadores lo consultan antes y después de cada evento SSE,
   abortan `curl_multi`, cierran SSE y emiten un error `canceled` una sola vez.
   El loop del agente lo conecta a `tau_agent_abort` y marca el mensaje con
-  `stopReason: "aborted"`, sin hilos ni flags compartidos.
+  `stopReason: "aborted"`. Los jobs asíncronos consultan el abort de forma
+  cooperativa y pueden cancelarse con el callback opcional `cancel`.
 
 Orden de eventos: el loop del agente es el único que decide el orden. Los
 adaptadores de proveedor solo emiten eventos `AssistantMessageEvent`; el loop
@@ -380,7 +381,7 @@ fixture no se marca como terminado.
 |---|---|
 | `telemetry` | Puerto mínimo: spans y no-op adapter. Sin exportadores en MVP. |
 | `mcp` | M8: cliente stdio + HTTP streamable. |
-| `codemode` | M8 opcional: QuickJS embebido o sandbox externo. |
+| `codemode` | M8 opcional: sandbox Lua; sin QuickJS/JavaScript. |
 | `chord` | Fuera de alcance; su RPC se solapa con el de `coding-agent`. |
 | `durable` | Fuera de alcance; solo si se implementa el modo servidor. |
 | `env` | Fuera de alcance; el sandbox de tools es del sistema operativo. |
@@ -490,7 +491,7 @@ Progreso 2026-10-23:
   tool result), usage, stop reasons, mensajes y eventos normalizados; helpers
   de ownership y nombres compatibles (`toolResult`, `toolUse`, etc.).
 - `src/ai/model.[ch]`: parser `provider/id[:thinking]`, niveles de thinking y
-  catálogo embebido inicial (Anthropic/OpenAI) con `tau models list`.
+  catálogo embebido (Anthropic/OpenAI/DeepSeek) con `tau models list`.
 - `src/ai/auth.[ch]`: precedencia clave explícita > `~/.pi/agent/auth.json` >
   variable de entorno; lectura y escritura del archivo con directorio `0700` y
   archivo `0600`, mapeo para Anthropic, OpenAI y proveedores comunes. Sin
@@ -560,10 +561,11 @@ Implementado:
 - Scheduling paralelo: todos los calls se preparan primero, los results
   inmediatos terminan durante la preparación y los preparados terminan antes de
   agregar los mensajes en orden de call. Los callbacks síncronos se ejecutan
-  serialmente, sin hilos. Una tool con `execution_mode` secuencial fuerza todo
-  el batch a modo secuencial, igual que `executionMode` de `pi`. El hook
-  `prepare_arguments` normaliza los argumentos antes de la validación, como
-  `prepareArguments` de `pi`.
+  serialmente. Las tools con `start` arrancan jobs asíncronos que pueden
+  solaparse; el agente espera sus resultados en orden de call. Una tool con
+  `execution_mode` secuencial fuerza todo el batch a modo secuencial, igual que
+  `executionMode` de `pi`. El hook `prepare_arguments` normaliza los argumentos
+  antes de la validación, como `prepareArguments` de `pi`.
 - Hooks `beforeToolCall` (block/terminate y reemplazo de argumentos sin
   revalidar), `afterToolCall` (override),
   `transformContext` (filtra/reordena `request->messages` antes de
@@ -594,16 +596,21 @@ Implementado:
 
 Divergencia aceptada:
 
-- Overlap real de ejecución de tools. El scheduling paralelo sigue el orden de
-  eventos de `pi`, pero los callbacks C síncronos se ejecutan uno por uno. No
-  hay hilos ni `stdatomic.h`; una API asíncrona de tools queda diferida hasta
-  que M4+ la necesite.
-- Los escenarios de `packages/agent/test/agent-loop.test.ts` que dependen de
-  overlap real no son representables con la API C actual.
+- Los callbacks síncronos (`execute`) se ejecutan uno por uno aunque el batch
+  sea paralelo, para conservar el orden de eventos de `pi`.
+- La API asíncrona (`start` + `tau_agent_tool_job_complete`) permite overlap
+  real. El agente inicia todos los jobs asíncronos, ejecuta los tools síncronos
+  mientras avanzan y espera los jobs en orden de llamada. `tau_agent_abort`
+  marca los jobs como abortados; el worker puede consultar
+  `tau_agent_tool_job_aborted` y el `cancel` opcional se invoca una vez.
+- El worker no debe llamar a `tau_agent_tool_update` ni a otros hooks del
+  agente desde otro hilo; sólo debe llenar el `tau_agent_tool_result` y llamar
+  a `tau_agent_tool_job_complete`.
 
 Aceptación: los tests de `packages/agent/test` relevantes portados y verdes;
 orden de eventos idéntico al de `pi` en escenarios con colas, tools paralelas y
-abortos. La aceptación se cumple salvo el overlap real, documentado arriba.
+abortos. La cobertura local incluye un test de overlap con dos jobs asíncronos
+y un test de `start` que completa de forma síncrona.
 
 ### M4 - Coding core (5-7 semanas)
 
@@ -914,11 +921,9 @@ Divergencias de M5:
 
 Follow-ups opcionales ordenados (detalle operativo en `TODO.md`):
 
-1. API asíncrona de tools para permitir overlap real; hoy los callbacks C son
-   síncronos y sólo se conserva el orden de eventos de `pi`.
-2. `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
-   decide incorporarlas al alcance.
-3. Retomar M6 (TUI).
+1. `extension_ui_*` para el host de extensiones C/Lua. La compatibilidad con
+   extensiones TypeScript queda fuera de alcance.
+2. Retomar M6 (TUI).
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -956,6 +961,12 @@ snapshots de render diferencial estables en Linux y macOS.
 
 ### M7 - Proveedores y auth restantes (4-6 semanas)
 
+Hecho: DeepSeek reutiliza `openai-completions` con `deepseek-flash` (1M de
+contexto, visión) y `deepseek-v4-pro` (1M, sin visión), base URL
+`https://api.deepseek.com` y `DEEPSEEK_API_KEY`.
+
+Pendiente:
+
 - `openai-responses`, `azure`, `google`, `vertex`, `mistral`.
 - `bedrock` con SigV4; `codex` con SSE y WebSocket.
 - OAuth: PKCE, callback server, device code, refresh y storage.
@@ -966,15 +977,27 @@ documentado. Sin secretos en logs.
 
 ### M8 - Extensiones, MCP y codemode (5-8 semanas)
 
-- Host de extensiones fuera de proceso con protocolo JSON-RPC documentado.
-- Carga de extensiones C (`dlopen`) como alternativa nativa.
+Propuesta recomendada: **Lua 5.4 embebido + ABI C versionada**.
+
+- Host Lua 5.4 en proceso, vendorizado y opcional (`TAU_WITH_LUA=OFF` mantiene
+  el core sin dependencias). Sin JIT, sin memoria ejecutable y con
+  cross-compile sencillo.
+- Extensiones nativas C mediante una ABI estable y registro estático para
+  embedded; `dlopen` sólo en plataformas que lo soporten.
 - Cliente MCP stdio y HTTP streamable; tools/resources expuestos al agente.
-- Codemode: QuickJS embebido con límites de CPU/memoria o proceso separado.
+- `extension_ui_*` como API del host C/Lua.
+- Codemode, si se mantiene: sandbox Lua con límites de CPU/memoria. Sin
+  QuickJS, JavaScript ni TypeScript.
+- Un host JSON-RPC fuera de proceso queda como opción de aislamiento para
+  desktop, no como requisito del embedded.
 
-Decisión pendiente: compatibilidad con extensiones TS. Ver sección 11.
+LuaJIT se descarta por defecto: implementa Lua 5.1, es específico de
+arquitectura, requiere memoria ejecutable para el JIT y complica el
+cross-compile. Si algún día se necesita rendimiento JIT, se evalúa como backend
+separado sin cambiar el contrato C/Lua.
 
-Aceptación: una extensión de ejemplo de `pi` se ejecuta sin cambios de lógica
-en el host externo; MCP conformance suite portada.
+Aceptación: una extensión C y una extensión Lua de ejemplo exponen una tool y
+un comando; MCP conformance suite portada; el core compila con Lua desactivado.
 
 ### M9 - Plataformas y endurecimiento (3-4 semanas)
 
@@ -996,7 +1019,7 @@ crashes en 24 h.
 | Paridad funcional amplia | M0-M9 | 12-18 meses |
 
 Son estimaciones de orden de magnitud, no compromisos. La paridad de
-extensiones TS y de `durable`/`chord` puede duplicar el extremo alto.
+extensiones C/Lua y de `durable`/`chord` puede duplicar el extremo alto.
 
 ## 9. Verificación y paridad
 
@@ -1056,15 +1079,16 @@ deterministas. Los escenarios con red se marcan `manual`.
 | Drift de APIs de proveedor | Medio | Fixtures versionados + refresh mensual desde `pi` |
 | Unicode/ancho de terminal | Medio | `utf8proc` + tabla `wcwidth` propia + tests |
 | Renderer diferencial | Alto | Port fiel + snapshots; no rediseñar en M6 |
-| Extensiones TS incompatibles | Alto | Decisión temprana en M3; contrato externo documentado |
+| Extensiones C/Lua incompatibles con pi | Alto | Contrato C/Lua documentado; no se promete compatibilidad TS |
 | Windows | Medio | Capa `platform` desde M0; no mezclar `#ifdef` en lógica |
 | Scope creep (`durable`, `chord`) | Alto | Fuera de alcance por defecto; requieren decisión explícita |
 | Presión de licencias | Bajo | Inventario `third_party/LICENSES.md` |
 
 ## 11. Decisiones abiertas
 
-1. **Extensiones**: ¿host fuera de proceso con JSON-RPC (recomendado), QuickJS
-   embebido, o ABI C? Afecta M8 y la compatibilidad con el ecosistema `pi`.
+1. **Extensiones**: propuesta Lua 5.4 embebido + ABI C. LuaJIT se descarta por
+   defecto por portabilidad/embedded. Un host JSON-RPC fuera de proceso queda
+   como opción de aislamiento en desktop. Sin TypeScript/JavaScript/QuickJS.
 2. **Plataformas**: ¿Linux primero y Windows solo si se pide? Propuesta: sí.
 3. **Dependencias**: ¿`libcurl` de sistema o vendorizado? Propuesta: sistema,
    con versión mínima y fallback estático en releases.
@@ -1078,7 +1102,8 @@ deterministas. Los escenarios con red se marcan `manual`.
 
 ## 12. Fuera de alcance (inicial)
 
-- Ejecutar extensiones TypeScript dentro del proceso con `jiti`.
+- Ejecutar extensiones TypeScript/JavaScript dentro del proceso (`jiti`,
+  QuickJS, V8) o cargar bundles de npm.
 - Bundles de npm, `pi update`, instaladores curl/powershell, binarios Bun.
 - `durable` (conversaciones/tareas durables), `chord` (estado replicado),
   `env` (sandbox), `evals`, `telemetry` más allá de un adapter no-op.

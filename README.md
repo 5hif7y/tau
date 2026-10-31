@@ -25,13 +25,15 @@ attachments for the first prompt. The I/O runtime (reactor, streams, HTTP, SSE),
 crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
 deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
-provider retries/backoff, the provider registry, auth-file storage, wire
-fixtures, and `tau --print` are implemented. The M3 first pass adds the opaque
-`Agent`, its loop, tool scheduling, steering/follow-up queues, hooks, and
-agent/turn/message events. `TAU_AGENT_TOOL_PARALLEL` follows pi's scheduling and
-event order while serializing the synchronous C callbacks; a tool marked
-`TAU_AGENT_TOOL_EXEC_SEQUENTIAL` forces its whole batch to run sequentially.
-Tools may also normalize arguments before validation with
+DeepSeek's OpenAI-compatible models, provider retries/backoff, the provider
+registry, auth-file storage, wire fixtures, and `tau --print` are implemented.
+The M3 first pass adds the opaque `Agent`, its loop, tool scheduling,
+steering/follow-up queues, hooks, and agent/turn/message events.
+`TAU_AGENT_TOOL_PARALLEL` follows pi's scheduling and event order. Synchronous
+callbacks still run one at a time; a tool can instead provide `start` and call
+`tau_agent_tool_job_complete()` from another thread, which allows real overlap.
+A tool marked `TAU_AGENT_TOOL_EXEC_SEQUENTIAL` forces its whole batch to run
+sequentially. Tools may also normalize arguments before validation with
 `prepare_arguments`; `before_tool_call` may replace the arguments used by
 `execute` without revalidation. `transform_context`, `prepare_request`, and
 `prepare_next_turn` hooks are available; the latter can append messages and
@@ -40,8 +42,8 @@ subsequent turns. Tool results support ordered text/image parts in addition to
 plain text and retained `details_json`. Abort
 is cooperative: when called from an agent event callback, the streaming
 providers stop at the next SSE event, emit a canceled error, and skip retries.
-M3 is closed with one accepted divergence: synchronous C tool callbacks do not
-overlap, although parallel scheduling and event order match `pi`. M4 now has
+M3 is closed; synchronous callbacks remain serialized, while the asynchronous
+`start`/job API covers real overlap. M4 now has
 the seven coding tools, tool allow/deny filtering (`--tools`, `--exclude-tools`,
 `--no-tools`), `--print` over the full agent loop, JSONL v3 session
 loading/appending/saving, branching and forking, branch extraction, default
@@ -69,17 +71,18 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
 [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
 [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
-[RESUMEN-43.md](RESUMEN-43.md), and [RESUMEN-44.md](RESUMEN-44.md). Linux and
-macOS compile and pass the full suite in CI for `d9b197d`, including the stdout
-writer slice. Stdout is queued to a bounded 16 MiB in-memory buffer drained by
-a writer thread, while stdin is drained by a reader thread into its own queue.
+[RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md), and
+[RESUMEN-45.md](RESUMEN-45.md). Linux and macOS compile and pass the full suite
+in CI for `8efb099`, including async tool jobs and the DeepSeek provider.
+Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
+thread, while stdin is drained by a reader thread into its own queue.
 
 Optional follow-ups, in priority order (tracked transparently in
 [TODO.md](TODO.md)):
 
-1. Add an asynchronous tool-callback API for real execution overlap.
-2. Support `extension_ui_*` and TypeScript extensions only if they enter scope.
-3. Resume M6 (TUI).
+1. Support `extension_ui_*` through the C/Lua extension host; TypeScript
+   extensions are out of scope.
+2. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -108,7 +111,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
   [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
   [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
-  [RESUMEN-43.md](RESUMEN-43.md), and [RESUMEN-44.md](RESUMEN-44.md)
+  [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md), and
+  [RESUMEN-45.md](RESUMEN-45.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -402,10 +406,10 @@ GCC/Clang ASan/UBSan+LSan. When Python 3 is available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`, and
 `cli_rpc_bash_context`, for 74 tests. When Node >=22 and pi's source are
 available, CMake also adds `cli_rpc_pi_client`, for 75 tests. macOS clang builds
-and passes the suite in CI for `d9b197d`, including the
-attachment/custom-provider and stdout-writer slices. `test_agent` runs
-401 checks, `test_coding_tools` runs 248 checks,
-`test_session` runs 581 checks, `test_model` runs 62 checks,
+and passes the suite in CI for `8efb099`, including the
+attachment/custom-provider, async-tool, DeepSeek, and stdout-writer slices.
+`test_agent` runs 423 checks, `test_coding_tools` runs 248 checks,
+`test_session` runs 581 checks, `test_model` runs 80 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,

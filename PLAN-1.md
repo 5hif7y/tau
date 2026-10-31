@@ -1,8 +1,9 @@
 # PLAN-1 - Plan de acción inmediato
 
-Fecha: 2026-10-30
+Fecha: 2026-10-31
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive;
-quedan follow-ups opcionales. `--mode rpc` implementa el bucle JSONL,
+quedan follow-ups opcionales. La API asíncrona de tools y DeepSeek ya están
+implementados. `--mode rpc` implementa el bucle JSONL,
 prompt/eventos, inspección de sesión, stats,
 compactación manual/automática, model switching (`set_model`/`cycle_model`),
 creación/cambio/fork/clone de sesión, nombres de sesión, thinking levels, modos
@@ -18,21 +19,23 @@ Las imágenes base64 de RPC y de la API C se normalizan/redimensionan según los
 límites del modelo, y la API C expone vistas de imágenes. La CLI
 `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes, y la API C
 acepta providers personalizados con respuesta completa y streaming opcional de
-texto. Linux y macOS compilan y pasan la suite completa en CI para `d9b197d`.
+texto. Linux y macOS compilan y pasan la suite completa en CI para `8efb099`.
 La paridad opcional de HTML está cerrada. El writer de stdout usa una cola
 acotada y un hilo dedicado. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
 `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`, `RESUMEN-32.md`,
 `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`, `RESUMEN-40.md`,
-`RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md` y `RESUMEN-44.md`. M4
+`RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md`, `RESUMEN-44.md` y
+`RESUMEN-45.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
 ramas), compactación
 automática y manual, totales de usage/costos por sesión, project trust, skills,
-prompt templates y `--mode json`. M3 (agent core) queda cerrado con una
-divergencia consciente: los callbacks C de tools son síncronos y no se
-solapan, aunque el scheduling paralelo y el orden de eventos siguen a `pi`.
+prompt templates y `--mode json`. M3 (agent core) queda cerrado: los callbacks
+C síncronos siguen ejecutándose de uno en uno para conservar el orden de
+eventos, y la API `start` + `tau_agent_tool_job_complete` permite overlap real
+para tools asíncronas.
 Este documento es el plan operativo para retomar el trabajo después de una
 compactación de contexto.
 
@@ -97,6 +100,8 @@ Documentos relacionados:
   en la API C e interop con el cliente TypeScript de pi.
 - `RESUMEN-44.md`: writer de stdout no bloqueante con cola acotada y hilo
   dedicado para CLI y RPC.
+- `RESUMEN-45.md`: tools asíncronas con `start`/job, cancelación cooperativa y
+  proveedor DeepSeek.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -213,8 +218,9 @@ proveedores.
   `abort_bash` real; durante un prompt procesa controles en el callback de
   eventos y difiere el resto; respuestas `success:false`, respuesta de
   `prompt` en preflight, `agent_settled` y cierre por SIGINT/SIGTERM/SIGHUP.
-- `src/platform/thread.h` y `src/platform/posix/thread.c`: mutex, condición,
-  hilo y join sobre pthreads para el lector RPC.
+- `src/platform/thread.h` y `src/platform/posix/thread.c`: mutex, condición
+  (con espera temporizada), hilo y join sobre pthreads para RPC, stdout y jobs
+  de tools asíncronas.
 - `src/coding/settings.[ch]`: capas `$TAU_CODING_AGENT_DIR/settings.json` y
   `<cwd>/.pi/settings.json`; `defaultProvider`, `defaultModel`,
   `defaultThinkingLevel`, `defaultTools` (resueltos contra las siete tools),
@@ -241,7 +247,7 @@ proveedores.
   Debug Clang y ASan/UBSan+LSan; con Python 3 se agregan `cli_rpc_python`,
   `cli_rpc_concurrency`, `cli_rpc_bash_abort` y `cli_rpc_bash_context`, para 74
   tests. Con Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 75
-  tests. macOS clang también compila y pasa la suite en CI para `d9b197d`.
+  tests. macOS clang también compila y pasa la suite en CI para `8efb099`.
   `test_embedded` compila solo con headers públicos y cubre 188 checks,
   incluidos steering, follow-up, `clear_queues`, la vista tipada de mensajes e
   imágenes, el resize con hint, la omisión de WebP sobredimensionado y
@@ -270,10 +276,10 @@ proveedores.
 
 ### Divergencia aceptada de M3
 
-- Los callbacks C de tools son síncronos, así que no hay overlap real de
-  ejecución. `TAU_AGENT_TOOL_PARALLEL` conserva el scheduling y el orden de
-  eventos de `pi`; una API asíncrona de tools queda diferida hasta que M4+ la
-  necesite.
+- Los callbacks C síncronos se serializan para conservar el orden de eventos.
+  `TAU_AGENT_TOOL_PARALLEL` mantiene el scheduling de `pi`, y la API
+  `start` + `tau_agent_tool_job_complete` permite overlap real para tools
+  asíncronas.
 
 ### Divergencias de M4
 
@@ -381,14 +387,12 @@ proveedores.
 
 ### Pendientes (M5+)
 
-Estado actual: 75/75 en local y CI verde en los seis jobs para `d9b197d`. La
+Estado actual: 75/75 en local y CI verde en los seis jobs para `8efb099`. La
 lista transparente y operativa vive en `TODO.md`. Orden propuesto para retomar:
 
-1. Follow-ups opcionales non-interactive, en orden de impacto:
-   - API asíncrona de tools para permitir overlap real; hoy los callbacks C son
-     síncronos y sólo se conserva el orden de eventos de `pi`.
-   - `extension_ui_*` y compatibilidad con extensiones TypeScript, sólo si se
-     decide incorporarlas al alcance.
+1. Follow-ups opcionales non-interactive:
+   - `extension_ui_*` para el host de extensiones C/Lua. La compatibilidad con
+     extensiones TypeScript queda fuera de alcance.
 2. Retomar M6 (TUI) después de validar los follow-ups opcionales.
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
@@ -545,7 +549,8 @@ Objetivo:
   `agent_start`, `turn_start`, `message_start`, `message_update`,
   `message_end`, `tool_execution_*`, `turn_end` y `agent_end`.
 - Scheduling secuencial y paralelo; el modo paralelo sigue el orden de eventos
-  de `pi` sin hilos, serializando los callbacks síncronos.
+  de `pi`, serializa los callbacks síncronos y permite jobs asíncronos con
+  `start`.
 
 Progreso 2026-10-23:
 
@@ -594,14 +599,12 @@ Progreso 2026-10-23:
   `finishTurn` pide continuar sin tools ni colas.
 - `tau_agent_loop_continue` rechaza transcript vacío, solo-system y último
   mensaje assistant, con los mismos casos que `pi`.
-- 373 checks en `test_agent`, 217 en `test_coding_tools`; 37 CTest en las cuatro
+- 423 checks en `test_agent`, 217 en `test_coding_tools`; 37 CTest en las cuatro
   configuraciones.
 
-M3 cerrado. La única divergencia es el overlap real de ejecución de tools: el
-scheduling paralelo y el orden de eventos son compatibles, pero los callbacks C
-síncronos no pueden solaparse sin una API asíncrona. Los escenarios de
-`packages/agent/test/agent-loop.test.ts` que dependen de overlap real no son
-representables con la API actual.
+M3 cerrado. El scheduling paralelo y el orden de eventos siguen a `pi`; los
+callbacks síncronos se serializan y la API asíncrona cubre los escenarios de
+overlap real de `packages/agent/test/agent-loop.test.ts`.
 
 Criterios de cierre (cumplidos):
 
@@ -644,13 +647,13 @@ durante un prompt. La API C estable está disponible en `include/tau/`, se
 instala/exporta con `find_package(tau)` y añade steering/follow-up, imágenes,
 una vista tipada de mensajes y providers personalizados. La CLI
 `--print`/`--mode json` acepta adjuntos `@file`. macOS compila y pasa la suite
-de 75 tests en CI para `d9b197d`. El writer de stdout usa una cola acotada de
+de 75 tests en CI para `8efb099`. El writer de stdout usa una cola acotada de
 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
 `RESUMEN-34.md`, `RESUMEN-35.md`,
 `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,
-`RESUMEN-40.md`, `RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md` y
-`RESUMEN-44.md`). Ver `RESUMEN-27.md` a `RESUMEN-44.md` para el estado y los
-pendientes ordenados.
+`RESUMEN-40.md`, `RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md`,
+`RESUMEN-44.md` y `RESUMEN-45.md`). Ver `RESUMEN-27.md` a `RESUMEN-45.md` para
+el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
   hechos)
@@ -685,8 +688,8 @@ pendientes ordenados.
 2. **Un hilo dueño del agente** para I/O. El hilo principal conserva agente,
    sesión, providers y tools; un hilo lector drena stdin a una cola mutex/cond
    y un hilo escritor drena la cola de stdout hacia el pipe. `pthread` se usa
-   en RPC, en el writer y en fixtures de test. La cola de stdout está acotada a
-   16 MiB para evitar crecimiento sin límite.
+   en RPC, en el writer, en jobs asíncronos de tools y en fixtures de test. La
+   cola de stdout está acotada a 16 MiB para evitar crecimiento sin límite.
 3. **libcurl** es la única dependencia dinámica obligatoria.
 4. **yyjson** se usa para lectura/escritura hasta M4.
 5. **`tau_json` requiere `tau_json_init`** (o `= {0}`) antes del primer uso.
@@ -804,6 +807,7 @@ pendientes ordenados.
     API C (`emit_text`/`emit_ctx`).
 65. [x] Añadir un writer de stdout no bloqueante con cola acotada, hilo
     dedicado y callback de fallo para CLI y RPC (ver `RESUMEN-44.md`).
-66. [ ] Decidir y ejecutar follow-ups opcionales: tools asíncronas y
-    `extension_ui_*`/extensiones TS (ver `TODO.md`).
-67. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
+66. [x] Implementar la API asíncrona de tools con overlap real, cancelación
+    cooperativa y tests de concurrencia (ver `TODO.md`).
+67. [ ] Decidir y ejecutar `extension_ui_*`/extensiones C o Lua (ver `TODO.md`).
+68. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.

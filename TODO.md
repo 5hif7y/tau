@@ -2,8 +2,8 @@
 
 Fecha: 2026-10-31
 Estado: M0-M5 completados para el alcance non-interactive. Última rebanada
-funcional: `d9b197d` (writer de stdout), con CI verde en los seis jobs (Linux
-gcc/clang Debug y Release, Linux clang ASan/UBSan y macOS clang).
+funcional: `8efb099` (tools asíncronas y DeepSeek), con CI verde en los seis
+jobs (Linux gcc/clang Debug y Release, Linux clang ASan/UBSan y macOS clang).
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -17,40 +17,41 @@ reanudación está en `PLAN-1.md`.
 - Providers personalizados en la API C, con respuesta completa y streaming
   opcional de texto mediante `emit_text`/`emit_ctx`.
 - stdout no bloqueante con cola acotada y hilo escritor, usado por CLI y RPC.
+- API asíncrona de tools (`start` + `tau_agent_tool_job_complete`) con overlap
+  real, cancelación cooperativa y tests de dos jobs concurrentes.
+- DeepSeek como proveedor OpenAI-compatible: `deepseek-flash` y
+  `deepseek-v4-pro`, con `DEEPSEEK_API_KEY`.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
 - 75/75 tests en local (70 base + 4 Python + `cli_rpc_pi_client`).
-- CI Linux y macOS verde para `d9b197d` en los seis jobs.
+- CI Linux y macOS verde para `8efb099` en los seis jobs.
 
 ## Pendientes opcionales non-interactive
 
-Ordenados por impacto. Ninguno bloquea el alcance actual ni M6.
-
-1. **Tools asíncronas**: API de callbacks asíncronos para permitir overlap real.
-   Hoy los callbacks C son síncronos y sólo se conserva el orden de eventos de
-   `pi`.
-2. **`extension_ui_*`**: exponer los eventos de UI de extensiones que usa `pi`.
-   La compatibilidad completa con extensiones TypeScript depende de la decisión
-   de host de M8 y no se implementa hasta entonces.
+1. **`extension_ui_*`**: exponer los eventos de UI al host de extensiones C/Lua.
+   La compatibilidad con extensiones TypeScript queda fuera de alcance.
 
 ## Hitos diferidos
 
-3. **M6 (TUI)**: retomar después de validar o aceptar los pendientes
+2. **M6 (TUI)**: retomar después de validar o aceptar los pendientes
    non-interactive. Incluye raw mode/`termios`, renderer diferencial, editor,
    Markdown, keybindings, temas y `interactive-mode`.
-4. **M7 (providers/auth)**: `openai-responses`, Azure, Google, Vertex, Mistral,
+3. **M7 (providers/auth)**: `openai-responses`, Azure, Google, Vertex, Mistral,
    Bedrock con SigV4, Codex con SSE/WebSocket, OAuth (PKCE, device code,
-   refresh/storage) y catálogo con búsqueda difusa.
-5. **M8 (extensiones/MCP/codemode)**: host de extensiones fuera de proceso,
-   extensiones C vía `dlopen`, cliente MCP stdio/HTTP, tools/resources y
-   codemode con QuickJS o sandbox externo.
-6. **M9 (plataformas/endurecimiento)**: Windows, `kqueue` opcional en macOS,
+   refresh/storage) y catálogo con búsqueda difusa. DeepSeek ya está hecho.
+4. **M8 (extensiones/MCP/codemode)**: host Lua 5.4 embebido + ABI C para
+   extensiones nativas, cliente MCP stdio/HTTP, tools/resources y, si se
+   mantiene codemode, sandbox Lua (sin QuickJS/JavaScript).
+5. **M9 (plataformas/endurecimiento)**: Windows, `kqueue` opcional en macOS,
    fuzzing continuo, valgrind, empaquetado/instalación y documentación de
    migración.
 
 ## Decisiones pendientes
 
-- **Host de extensiones**: JSON-RPC fuera de proceso (recomendado), QuickJS
-  embebido o ABI C. Afecta M8 y la compatibilidad con extensiones TypeScript.
+- **Host de extensiones (propuesta)**: Lua 5.4 embebido + ABI C versionada.
+  LuaJIT se descarta por defecto: es Lua 5.1, específico de arquitectura, usa
+  memoria ejecutable para el JIT y complica el cross-compile embedded. Un host
+  JSON-RPC fuera de proceso puede añadirse después para aislamiento en desktop.
+  Sin TypeScript, JavaScript ni QuickJS.
 - **Windows**: mantener Linux/macOS primero y Windows sólo si se pide (M9).
 - **`durable`/`chord`**: fuera de alcance salvo que aparezca un caso de uso
   concreto.
@@ -62,6 +63,10 @@ Ordenados por impacto. Ninguno bloquea el alcance actual ni M6.
 - **WebP sobredimensionado**: se omite con un hint. `stb` no decodifica WebP,
   así que no se puede redimensionar sin agregar otra dependencia. Decisión
   definitiva (2026-10-29).
+- **Tools síncronas**: los callbacks `execute` siguen serializados para
+  preservar el orden de eventos. Para overlap real hay que usar `start` +
+  `tau_agent_tool_job_complete`; el worker no debe llamar a
+  `tau_agent_tool_update` ni a otros hooks del agente desde otro hilo.
 - **Providers personalizados de la API C**: respuesta completa y streaming
   opcional de texto; no hay streaming de tool calls ni de thinking.
 - **API C embebida**: no carga settings, trust, `AGENTS.md`/`CLAUDE.md`, skills
@@ -72,6 +77,8 @@ Ordenados por impacto. Ninguno bloquea el alcance actual ni M6.
   proceso.
 - **Writer de stdout**: cola acotada a 16 MiB; una cola llena devuelve
   `TAU_ERR_AGAIN`. `close` puede esperar si el consumidor nunca drena el pipe.
+- **Extensiones**: sólo C y Lua. No se implementan TypeScript, JavaScript,
+  QuickJS ni bundles npm.
 
 ## Verificación
 
