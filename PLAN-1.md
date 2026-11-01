@@ -19,7 +19,7 @@ Las imágenes base64 de RPC y de la API C se normalizan/redimensionan según los
 límites del modelo, y la API C expone vistas de imágenes. La CLI
 `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes, y la API C
 acepta providers personalizados con respuesta completa y streaming opcional de
-texto. Linux y macOS compilan y pasan la suite completa en CI para `8efb099`.
+texto. Linux y macOS compilan y pasan la suite completa en CI para `ad97d38`.
 La paridad opcional de HTML está cerrada. El writer de stdout usa una cola
 acotada y un hilo dedicado. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
 `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`, `RESUMEN-32.md`,
@@ -249,7 +249,7 @@ proveedores.
   Debug Clang y ASan/UBSan+LSan; con Python 3 se agregan `cli_rpc_python`,
   `cli_rpc_concurrency`, `cli_rpc_bash_abort` y `cli_rpc_bash_context`, para 78
   tests. Con Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 79
-  tests. macOS clang también compila y pasa la suite en CI para `8efb099`.
+  tests. macOS clang también compila y pasa la suite en CI para `ad97d38`.
   `test_embedded` compila solo con headers públicos y cubre 188 checks,
   incluidos steering, follow-up, `clear_queues`, la vista tipada de mensajes e
   imágenes, el resize con hint, la omisión de WebP sobredimensionado y
@@ -390,7 +390,7 @@ proveedores.
 ### Pendientes (M5+)
 
 Estado actual: 79/79 en local (incluye extensiones C/Lua) y CI verde en los
-seis jobs para `8efb099`. La lista transparente y operativa vive en `TODO.md`.
+seis jobs para `ad97d38`. La lista transparente y operativa vive en `TODO.md`.
 Orden propuesto para retomar:
 
 1. Follow-ups opcionales non-interactive:
@@ -651,7 +651,7 @@ instala/exporta con `find_package(tau)` y añade steering/follow-up, imágenes,
 una vista tipada de mensajes y providers personalizados. La CLI
 `--print`/`--mode json` acepta adjuntos `@file`. Linux compila y pasa 79 tests
 en local, incluidos los de extensiones C/Lua; macOS sigue verde en CI para
-`8efb099`. El writer de stdout usa una cola acotada de 16 MiB y un hilo
+`ad97d38`. El writer de stdout usa una cola acotada de 16 MiB y un hilo
 dedicado; stdin se drena en un hilo lector (ver
 `RESUMEN-34.md`, `RESUMEN-35.md`,
 `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,

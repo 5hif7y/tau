@@ -1,10 +1,10 @@
 # TODO - pendientes de tau
 
 Fecha: 2026-11-01
-Estado: M0-M5 completados para el alcance non-interactive. M8 iniciado con el
-host de extensiones C/Lua (ABI versionada, Lua 5.4 opcional, `--extension`).
-Última rebanada funcional publicada: `8efb099` (tools asíncronas y DeepSeek),
-con CI verde en los seis jobs (Linux gcc/clang Debug y Release, Linux clang
+Estado: M0-M5 completados para el alcance non-interactive. Primera rebanada de
+M8 completada con el host de extensiones C/Lua (ABI versionada, Lua 5.4
+opcional, `--extension`). Última rebanada funcional publicada: `ad97d38`, con
+CI verde en los seis jobs (Linux gcc/clang Debug y Release, Linux clang
 ASan/UBSan y macOS clang).
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
@@ -28,7 +28,7 @@ reanudación está en `PLAN-1.md`.
   scripts Lua 5.4 opcionales (`TAU_WITH_LUA=OFF` compila sin Lua).
 - Interop con el `RpcClient` real de pi mediante shim stdio.
 - 79/79 tests en local, incluidos los tests nuevos de extensiones C/Lua.
-- CI Linux y macOS verde para `8efb099` en los seis jobs.
+- CI Linux y macOS verde para `ad97d38` en los seis jobs.
 
 ## Pendientes opcionales non-interactive
 

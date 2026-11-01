@@ -73,11 +73,10 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
 [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
 [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
-[RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md), and
+[RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
 [RESUMEN-45.md](RESUMEN-45.md), and [RESUMEN-46.md](RESUMEN-46.md). Linux and
-macOS compile and pass the full suite in CI for `8efb099`, including async tool
-jobs and the DeepSeek provider. The first C/Lua extension slice passes locally
-and is pending publication/CI.
+macOS compile and pass the full suite in CI for `ad97d38`, including async tool
+jobs, the DeepSeek provider, and the first C/Lua extension slice.
 Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
 thread, while stdin is drained by a reader thread into its own queue.
 
@@ -462,10 +461,9 @@ GCC/Clang ASan/UBSan+LSan. When Python 3 is available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`, and
 `cli_rpc_bash_context`, for 78 tests. When Node >=22 and pi's source are
 available, CMake also adds `cli_rpc_pi_client`, for 79 tests. macOS clang builds
-and passes the suite in CI for `8efb099`, including the
-attachment/custom-provider, async-tool, DeepSeek, and stdout-writer slices. The
-C/Lua extension slice is verified locally on Linux; its macOS CI run is pending
-publication.
+and passes the suite in CI for `ad97d38`, including the
+attachment/custom-provider, async-tool, DeepSeek, stdout-writer, and C/Lua
+extension slices.
 `test_agent` runs 423 checks, `test_coding_tools` runs 248 checks,
 `test_session` runs 581 checks, `test_model` runs 80 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,

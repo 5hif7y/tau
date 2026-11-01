@@ -1,7 +1,8 @@
 # RESUMEN-46 - Host de extensiones C/Lua (primera rebanada de M8)
 
 Fecha: 2026-11-01
-Estado: implementado y verificado localmente; pendiente de publicar y de CI.
+Estado: implementado, publicado en `ad97d38` y verificado en CI Linux/macOS
+(los seis jobs están verdes).
 
 ## Objetivo
 
@@ -91,10 +92,14 @@ emite un evento de progreso sólo durante la ejecución.
 
 ## Tests y verificación
 
-- Linux GCC: 79/79 CTest.
-- Linux clang ASan/UBSan+LSan: 79/79 CTest.
-- `TAU_WITH_LUA=OFF`: 78/78 CTest, sin errores de enlace ni cabeceras Lua;
-  `cli_lua_extension_unsupported` verifica el stub `TAU_STATUS_UNSUPPORTED`.
+- Linux GCC local (con Python y Node): 79/79 CTest.
+- Linux clang ASan/UBSan+LSan local: 79/79 CTest.
+- CI Linux/macOS: 78/78 CTest en los seis jobs, con Lua 5.4.6 en Linux y
+  5.4.9 en macOS; `test_lua_extension`, `cli_lua_extension` y
+  `cli_c_extension` pasan también en macOS.
+- `TAU_WITH_LUA=OFF`: 78/78 CTest local, sin errores de enlace ni cabeceras
+  Lua; `cli_lua_extension_unsupported` verifica el stub
+  `TAU_STATUS_UNSUPPORTED`.
 - `test_extension`: ABI, registro, rollback, colisiones, carga `.so`, shutdown y
   helpers de resultado/contexto.
 - `test_lua_extension`: carga de script, tools Lua, errores, `details_json` y
@@ -131,7 +136,6 @@ emite un evento de progreso sólo durante la ejecución.
 
 ## Siguiente
 
-1. Publicar y confirmar CI Linux/macOS.
-2. Exponer `extension_ui_*` y comandos de extensión.
-3. Añadir MCP stdio/HTTP.
-4. Evaluar límites Lua para codemode.
+1. Exponer `extension_ui_*` y comandos de extensión.
+2. Añadir MCP stdio/HTTP.
+3. Evaluar límites y sandbox reforzado de Lua para codemode.
