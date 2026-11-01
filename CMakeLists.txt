@@ -7,6 +7,7 @@ include(GNUInstallDirs)
 option(TAU_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(TAU_WERROR "Treat warnings as errors" ON)
 option(TAU_BUILD_TESTS "Build the test suite" ON)
+option(TAU_WITH_LUA "Build the optional Lua 5.4 extension host" ON)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -48,6 +49,16 @@ endif()
 
 find_package(CURL REQUIRED)
 find_package(Threads REQUIRED)
+set(TAU_LUA_FOUND FALSE)
+if(TAU_WITH_LUA)
+	find_package(Lua 5.4 EXACT QUIET)
+	if(LUA_FOUND)
+		set(TAU_LUA_FOUND TRUE)
+		message(STATUS "Lua extension host enabled: ${LUA_VERSION_STRING}")
+	else()
+		message(STATUS "Lua 5.4 not found; Lua extension host disabled")
+	endif()
+endif()
 
 add_library(tau_yyjson STATIC third_party/yyjson/yyjson.c)
 target_include_directories(tau_yyjson SYSTEM PUBLIC
@@ -136,8 +147,29 @@ target_include_directories(tau_core PUBLIC
 target_link_libraries(tau_core PUBLIC tau_yyjson tau_utf8proc tau_stb CURL::libcurl Threads::Threads)
 target_link_libraries(tau_core PRIVATE $<BUILD_INTERFACE:tau_warnings>)
 
+add_library(tau_ext STATIC
+	src/ext/extension.c
+	src/ext/lua_host.c
+)
+target_include_directories(tau_ext PUBLIC
+	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
+	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+	$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_link_libraries(tau_ext PUBLIC tau_core ${CMAKE_DL_LIBS})
+target_link_libraries(tau_ext PRIVATE $<BUILD_INTERFACE:tau_warnings>)
+if(TAU_LUA_FOUND)
+	target_compile_definitions(tau_ext PRIVATE TAU_HAVE_LUA=1)
+	target_include_directories(tau_ext PRIVATE ${LUA_INCLUDE_DIR})
+	if(TARGET Lua::Lua)
+		target_link_libraries(tau_ext PUBLIC Lua::Lua)
+	else()
+		target_link_libraries(tau_ext PUBLIC ${LUA_LIBRARIES})
+	endif()
+endif()
+
 add_executable(tau src/cli/main.c src/cli/rpc.c)
-target_link_libraries(tau PRIVATE tau_core tau_warnings)
+target_link_libraries(tau PRIVATE tau_core tau_ext tau_warnings)
+set_target_properties(tau PROPERTIES ENABLE_EXPORTS ON)
 target_compile_definitions(tau PRIVATE TAU_VERSION="${PROJECT_VERSION}")
 
 if(TAU_BUILD_TESTS)
@@ -150,7 +182,7 @@ if(TAU_BUILD_TESTS)
 	)
 endif()
 
-install(TARGETS tau_core tau_yyjson tau_utf8proc tau_stb
+install(TARGETS tau_core tau_ext tau_yyjson tau_utf8proc tau_stb
 	EXPORT tauTargets
 	ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 	LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}

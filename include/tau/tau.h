@@ -7,5 +7,6 @@
 #define TAU_VERSION_STRING "0.1.0"
 
 #include <tau/client.h>
+#include <tau/extension.h>
 
 #endif

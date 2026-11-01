@@ -2,5 +2,9 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(CURL)
+find_dependency(Threads)
+if(@TAU_LUA_FOUND@)
+	find_dependency(Lua 5.4 EXACT)
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/tauTargets.cmake")

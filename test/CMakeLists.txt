@@ -1,4 +1,7 @@
 file(GLOB tau_test_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.c)
+if(NOT TAU_LUA_FOUND)
+	list(REMOVE_ITEM tau_test_sources ${CMAKE_CURRENT_SOURCE_DIR}/test_lua_extension.c)
+endif()
 
 find_package(Threads REQUIRED)
 find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -23,8 +26,44 @@ foreach(source ${tau_test_sources})
 	get_filename_component(test_name ${source} NAME_WE)
 	add_executable(${test_name} ${source})
 	target_link_libraries(${test_name} PRIVATE tau_core tau_test_support tau_warnings)
+	if(test_name STREQUAL "test_extension" OR test_name STREQUAL "test_lua_extension")
+		target_link_libraries(${test_name} PRIVATE tau_ext)
+	endif()
 	add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
+
+if(UNIX)
+	add_library(tau_test_extension MODULE fixtures/extensions/sample_c.c)
+	target_include_directories(tau_test_extension PRIVATE ${PROJECT_SOURCE_DIR}/include)
+	set_target_properties(tau_test_extension PROPERTIES PREFIX "")
+	if(APPLE)
+		target_link_options(tau_test_extension PRIVATE -undefined dynamic_lookup)
+	endif()
+	add_dependencies(test_extension tau_test_extension)
+	target_compile_definitions(test_extension PRIVATE
+		TAU_TEST_EXTENSION_MODULE="$<TARGET_FILE:tau_test_extension>")
+	set_target_properties(test_extension PROPERTIES ENABLE_EXPORTS ON)
+endif()
+
+if(TAU_LUA_FOUND)
+	add_test(NAME cli_lua_extension COMMAND tau --print --no-session --model faux/faux
+		--faux-text "lua extension loaded"
+		--extension ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/extensions/sample.lua hi)
+	set_tests_properties(cli_lua_extension PROPERTIES
+		PASS_REGULAR_EXPRESSION "lua extension loaded")
+else()
+	add_test(NAME cli_lua_extension_unsupported COMMAND tau --print --no-session
+		--model faux/faux --faux-text "unused"
+		--extension ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/extensions/sample.lua hi)
+	set_tests_properties(cli_lua_extension_unsupported PROPERTIES WILL_FAIL TRUE)
+endif()
+
+if(UNIX)
+	add_test(NAME cli_c_extension COMMAND tau --print --no-session --model faux/faux
+		--faux-text "c extension loaded" --extension $<TARGET_FILE:tau_test_extension> hi)
+	set_tests_properties(cli_c_extension PROPERTIES
+		PASS_REGULAR_EXPRESSION "c extension loaded")
+endif()
 
 add_test(NAME cli_version COMMAND tau --version)
 set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "tau ${PROJECT_VERSION}")

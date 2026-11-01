@@ -718,12 +718,14 @@ respuestas/eventos por stdout. Comandos soportados:
 resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
 
-Estado actual (2026-10-30): los 70 tests CTest base pasan en Debug GCC, Release
+Estado actual (2026-11-01): los 74 tests CTest base pasan en Debug GCC, Release
 GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agregan
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort` y
-`cli_rpc_bash_context`, para 74 tests. Con Node >=22 y la fuente de pi se agrega
-`cli_rpc_pi_client`, para 75 tests. Linux y macOS clang compilan y pasan la
-suite en CI para `d9b197d`, incluido el writer de stdout. La
+`cli_rpc_bash_context`, para 78 tests. Con Node >=22 y la fuente de pi se agrega
+`cli_rpc_pi_client`, para 79 tests. Linux y macOS clang compilan y pasan la
+suite en CI para `8efb099`, incluido el writer de stdout. La primera rebanada
+del host de extensiones C/Lua también pasa localmente, incluida la compilación
+con `TAU_WITH_LUA=OFF`. La
 superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado y la API C está
 instalada/exportada. Las imágenes base64 de RPC y de la API C se normalizan a
@@ -807,10 +809,10 @@ Entregables:
 - Node >=22 y la fuente de `pi` son opcionales sólo para
   `cli_rpc_pi_client`; el test usa un shim stdio y no requiere `node_modules` ni
   `dist` de `pi`.
-- Verificación de compilación y suite en macOS. (hecha en CI para `d9b197d`;
-  macOS clang pasa los 75 tests, incluida la rebanada del writer de stdout; ver
-  `RESUMEN-32.md`, `RESUMEN-35.md`, `RESUMEN-36.md`, `RESUMEN-37.md`,
-  `RESUMEN-43.md` y `RESUMEN-44.md`)
+- Verificación de compilación y suite en macOS. (hecha en CI para `8efb099`;
+  macOS clang pasa los tests de esa rebanada; el host C/Lua está verificado en
+  Linux y debe confirmarse en CI macOS; ver `RESUMEN-32.md`, `RESUMEN-35.md`,
+  `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-43.md` y `RESUMEN-44.md`)
 
 API C embebida:
 
@@ -980,27 +982,42 @@ documentado. Sin secretos en logs.
 
 ### M8 - Extensiones, MCP y codemode (5-8 semanas)
 
-Propuesta recomendada: **Lua 5.4 embebido + ABI C versionada**.
+Decisión confirmada: **Lua 5.4 embebido + ABI C versionada**.
 
-- Host Lua 5.4 en proceso, vendorizado y opcional (`TAU_WITH_LUA=OFF` mantiene
-  el core sin dependencias). Sin JIT, sin memoria ejecutable y con
-  cross-compile sencillo.
-- Extensiones nativas C mediante una ABI estable y registro estático para
-  embedded; `dlopen` sólo en plataformas que lo soporten.
+Primera rebanada implementada:
+
+- Host C con `TAU_EXTENSION_ABI_VERSION 1` en `include/tau/extension.h`:
+  registro de tools, contexto de ejecución, resultado, `details_json`,
+  `terminate` y actualizaciones de progreso.
+- Carga de `.so`/`.dylib` con `dlopen` en Linux/macOS y registro estático
+  mediante `tau_extension_host_load()` para embedded.
+- Host Lua 5.4 opcional (`TAU_WITH_LUA=OFF` mantiene el core sin Lua), scripts
+  que devuelven tools y un sandbox básico que elimina `io`, `os`, `package`,
+  `debug`, `dofile`, `loadfile` y `require`.
+- `--extension <path>` repetible en la CLI; las tools de extensión pasan por
+  `--tools`, `--exclude-tools` y `--no-tools`, y no pueden colisionar con las
+  built-in.
+- Tests C/Lua, carga real de un módulo compartido y compilación sin Lua. Ver
+  `RESUMEN-46.md`.
+
+Pendiente de M8:
+
 - Cliente MCP stdio y HTTP streamable; tools/resources expuestos al agente.
 - `extension_ui_*` como API del host C/Lua.
-- Codemode, si se mantiene: sandbox Lua con límites de CPU/memoria. Sin
-  QuickJS, JavaScript ni TypeScript.
+- Comandos de extensión (la primera rebanada sólo expone tools).
+- Límites de CPU/memoria y sandbox reforzado para Lua; si se mantiene
+  codemode, ese sandbox debe cubrirlo.
 - Un host JSON-RPC fuera de proceso queda como opción de aislamiento para
   desktop, no como requisito del embedded.
 
-LuaJIT se descarta por defecto: implementa Lua 5.1, es específico de
-arquitectura, requiere memoria ejecutable para el JIT y complica el
-cross-compile. Si algún día se necesita rendimiento JIT, se evalúa como backend
-separado sin cambiar el contrato C/Lua.
+LuaJIT se descarta: implementa Lua 5.1, es específico de arquitectura, requiere
+memoria ejecutable para el JIT y complica el cross-compile. Si algún día se
+necesita rendimiento JIT, se evalúa como backend separado sin cambiar el
+contrato C/Lua.
 
-Aceptación: una extensión C y una extensión Lua de ejemplo exponen una tool y
-un comando; MCP conformance suite portada; el core compila con Lua desactivado.
+Aceptación parcial: una extensión C y una extensión Lua de ejemplo exponen una
+tool; falta el comando, MCP y la suite de conformidad. El core compila con Lua
+desactivado.
 
 ### M9 - Plataformas y endurecimiento (3-4 semanas)
 
@@ -1089,9 +1106,10 @@ deterministas. Los escenarios con red se marcan `manual`.
 
 ## 11. Decisiones abiertas
 
-1. **Extensiones**: propuesta Lua 5.4 embebido + ABI C. LuaJIT se descarta por
-   defecto por portabilidad/embedded. Un host JSON-RPC fuera de proceso queda
-   como opción de aislamiento en desktop. Sin TypeScript/JavaScript/QuickJS.
+1. **Extensiones**: confirmado Lua 5.4 embebido + ABI C versionada; primera
+   rebanada implementada. LuaJIT se descarta por portabilidad/embedded. Un host
+   JSON-RPC fuera de proceso queda como opción de aislamiento en desktop. Sin
+   TypeScript/JavaScript/QuickJS.
 2. **Plataformas**: ¿Linux primero y Windows solo si se pide? Propuesta: sí.
 3. **Dependencias**: ¿`libcurl` de sistema o vendorizado? Propuesta: sistema,
    con versión mínima y fallback estático en releases.

@@ -1,9 +1,11 @@
 # TODO - pendientes de tau
 
-Fecha: 2026-10-31
-Estado: M0-M5 completados para el alcance non-interactive. Última rebanada
-funcional: `8efb099` (tools asíncronas y DeepSeek), con CI verde en los seis
-jobs (Linux gcc/clang Debug y Release, Linux clang ASan/UBSan y macOS clang).
+Fecha: 2026-11-01
+Estado: M0-M5 completados para el alcance non-interactive. M8 iniciado con el
+host de extensiones C/Lua (ABI versionada, Lua 5.4 opcional, `--extension`).
+Última rebanada funcional publicada: `8efb099` (tools asíncronas y DeepSeek),
+con CI verde en los seis jobs (Linux gcc/clang Debug y Release, Linux clang
+ASan/UBSan y macOS clang).
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -21,8 +23,11 @@ reanudación está en `PLAN-1.md`.
   real, cancelación cooperativa y tests de dos jobs concurrentes.
 - DeepSeek como proveedor OpenAI-compatible: `deepseek-flash` y
   `deepseek-v4-pro`, con `DEEPSEEK_API_KEY`.
+- Host de extensiones C/Lua de M8: ABI `TAU_EXTENSION_ABI_VERSION 1`,
+  `tau_extension_host_*`, `--extension <path>`, carga `.so` con `dlopen` y
+  scripts Lua 5.4 opcionales (`TAU_WITH_LUA=OFF` compila sin Lua).
 - Interop con el `RpcClient` real de pi mediante shim stdio.
-- 75/75 tests en local (70 base + 4 Python + `cli_rpc_pi_client`).
+- 79/79 tests en local, incluidos los tests nuevos de extensiones C/Lua.
 - CI Linux y macOS verde para `8efb099` en los seis jobs.
 
 ## Pendientes opcionales non-interactive
@@ -38,20 +43,22 @@ reanudación está en `PLAN-1.md`.
 3. **M7 (providers/auth)**: `openai-responses`, Azure, Google, Vertex, Mistral,
    Bedrock con SigV4, Codex con SSE/WebSocket, OAuth (PKCE, device code,
    refresh/storage) y catálogo con búsqueda difusa. DeepSeek ya está hecho.
-4. **M8 (extensiones/MCP/codemode)**: host Lua 5.4 embebido + ABI C para
-   extensiones nativas, cliente MCP stdio/HTTP, tools/resources y, si se
-   mantiene codemode, sandbox Lua (sin QuickJS/JavaScript).
+4. **M8 (extensiones/MCP/codemode)**: host C/Lua completado en su primera
+   rebanada. Falta cliente MCP stdio/HTTP, tools/resources, `extension_ui_*`,
+   límites de CPU/memoria y sandbox reforzado para Lua; si se mantiene
+   codemode, ese sandbox debe cubrirlo (sin QuickJS/JavaScript).
 5. **M9 (plataformas/endurecimiento)**: Windows, `kqueue` opcional en macOS,
    fuzzing continuo, valgrind, empaquetado/instalación y documentación de
    migración.
 
-## Decisiones pendientes
+## Decisiones confirmadas
 
-- **Host de extensiones (propuesta)**: Lua 5.4 embebido + ABI C versionada.
-  LuaJIT se descarta por defecto: es Lua 5.1, específico de arquitectura, usa
-  memoria ejecutable para el JIT y complica el cross-compile embedded. Un host
-  JSON-RPC fuera de proceso puede añadirse después para aislamiento en desktop.
-  Sin TypeScript, JavaScript ni QuickJS.
+- **Host de extensiones**: Lua 5.4 embebido + ABI C versionada. Lua 5.4 se
+  detecta con `find_package(Lua 5.4 EXACT)` y es opcional con
+  `TAU_WITH_LUA=OFF`. LuaJIT se descarta: es Lua 5.1, específico de
+  arquitectura, usa memoria ejecutable para el JIT y complica el cross-compile
+  embedded. Un host JSON-RPC fuera de proceso puede añadirse después para
+  aislamiento en desktop. Sin TypeScript, JavaScript ni QuickJS.
 - **Windows**: mantener Linux/macOS primero y Windows sólo si se pide (M9).
 - **`durable`/`chord`**: fuera de alcance salvo que aparezca un caso de uso
   concreto.
@@ -81,7 +88,8 @@ reanudación está en `PLAN-1.md`.
 - **Writer de stdout**: cola acotada a 16 MiB; una cola llena devuelve
   `TAU_ERR_AGAIN`. `close` puede esperar si el consumidor nunca drena el pipe.
 - **Extensiones**: sólo C y Lua. No se implementan TypeScript, JavaScript,
-  QuickJS ni bundles npm.
+  QuickJS ni bundles npm. La primera rebanada expone tools, no comandos ni
+  `extension_ui_*`; Lua no tiene cuotas de CPU/memoria todavía.
 
 ## Verificación
 
@@ -101,4 +109,4 @@ ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
 - `PLAN-1.md`: plan de acción inmediato y checklist histórico.
 - `docs/PORT-PLAN.md`: plan completo M0-M9 y divergencias aceptadas.
 - `README.md`: superficie de usuario y límites.
-- `RESUMEN-44.md`: último resumen de implementación (writer de stdout).
+- `RESUMEN-46.md`: último resumen de implementación (host de extensiones C/Lua).

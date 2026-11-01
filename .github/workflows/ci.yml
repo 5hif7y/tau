@@ -16,7 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          libcurl4-openssl-dev liblua5.4-dev
       - name: Configure
         run: >
           cmake -S . -B build
@@ -33,7 +35,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          libcurl4-openssl-dev liblua5.4-dev
       - name: Configure
         run: >
           cmake -S . -B build
@@ -54,13 +58,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: brew list curl >/dev/null 2>&1 || brew install curl
+        run: >
+          (brew list curl >/dev/null 2>&1 || brew install curl) &&
+          (brew list lua@5.4 >/dev/null 2>&1 || brew install lua@5.4)
       - name: Configure
         run: >
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_C_COMPILER=clang
-          -DCMAKE_PREFIX_PATH="$(brew --prefix curl)"
+          -DCMAKE_PREFIX_PATH="$(brew --prefix curl);$(brew --prefix lua@5.4)"
           -DCURL_ROOT="$(brew --prefix curl)"
       - name: Build
         run: cmake --build build --parallel

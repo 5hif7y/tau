@@ -25,8 +25,8 @@ acotada y un hilo dedicado. Ver `RESUMEN-27.md`, `RESUMEN-28.md`,
 `RESUMEN-29.md`, `RESUMEN-30.md`, `RESUMEN-31.md`, `RESUMEN-32.md`,
 `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`, `RESUMEN-40.md`,
-`RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md`, `RESUMEN-44.md` y
-`RESUMEN-45.md`. M4
+`RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md`, `RESUMEN-44.md`,
+`RESUMEN-45.md` y `RESUMEN-46.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -102,6 +102,8 @@ Documentos relacionados:
   dedicado para CLI y RPC.
 - `RESUMEN-45.md`: tools asíncronas con `start`/job, cancelación cooperativa y
   proveedor DeepSeek.
+- `RESUMEN-46.md`: host de extensiones C/Lua, ABI versionada, `--extension` y
+  tests de carga dinámica/Lua.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -243,10 +245,10 @@ proveedores.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`, `stb_image 2.30`,
   `stb_image_resize2 2.18` y `stb_image_write 1.16` (commit
   `003501f6d7a8668ce8b6d875e34dd97ad0d5d5b5`).
-- 70 tests CTest base (45 unitarios + 25 CLI), verdes en Debug/Release GCC,
+- 74 tests CTest base (48 unitarios + 26 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan; con Python 3 se agregan `cli_rpc_python`,
-  `cli_rpc_concurrency`, `cli_rpc_bash_abort` y `cli_rpc_bash_context`, para 74
-  tests. Con Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 75
+  `cli_rpc_concurrency`, `cli_rpc_bash_abort` y `cli_rpc_bash_context`, para 78
+  tests. Con Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 79
   tests. macOS clang también compila y pasa la suite en CI para `8efb099`.
   `test_embedded` compila solo con headers públicos y cubre 188 checks,
   incluidos steering, follow-up, `clear_queues`, la vista tipada de mensajes e
@@ -387,8 +389,9 @@ proveedores.
 
 ### Pendientes (M5+)
 
-Estado actual: 75/75 en local y CI verde en los seis jobs para `8efb099`. La
-lista transparente y operativa vive en `TODO.md`. Orden propuesto para retomar:
+Estado actual: 79/79 en local (incluye extensiones C/Lua) y CI verde en los
+seis jobs para `8efb099`. La lista transparente y operativa vive en `TODO.md`.
+Orden propuesto para retomar:
 
 1. Follow-ups opcionales non-interactive:
    - `extension_ui_*` para el host de extensiones C/Lua. La compatibilidad con
@@ -646,13 +649,15 @@ normalizadas en `prompt`/`steer`/`follow_up` y el procesamiento de controles
 durante un prompt. La API C estable está disponible en `include/tau/`, se
 instala/exporta con `find_package(tau)` y añade steering/follow-up, imágenes,
 una vista tipada de mensajes y providers personalizados. La CLI
-`--print`/`--mode json` acepta adjuntos `@file`. macOS compila y pasa la suite
-de 75 tests en CI para `8efb099`. El writer de stdout usa una cola acotada de
-16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
+`--print`/`--mode json` acepta adjuntos `@file`. Linux compila y pasa 79 tests
+en local, incluidos los de extensiones C/Lua; macOS sigue verde en CI para
+`8efb099`. El writer de stdout usa una cola acotada de 16 MiB y un hilo
+dedicado; stdin se drena en un hilo lector (ver
 `RESUMEN-34.md`, `RESUMEN-35.md`,
 `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,
 `RESUMEN-40.md`, `RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md`,
-`RESUMEN-44.md` y `RESUMEN-45.md`). Ver `RESUMEN-27.md` a `RESUMEN-45.md` para
+`RESUMEN-44.md`, `RESUMEN-45.md` y `RESUMEN-46.md`). Ver `RESUMEN-27.md` a
+`RESUMEN-46.md` para
 el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*`. (parcial; `bash` y `export_html`
@@ -809,5 +814,7 @@ el estado y los pendientes ordenados.
     dedicado y callback de fallo para CLI y RPC (ver `RESUMEN-44.md`).
 66. [x] Implementar la API asíncrona de tools con overlap real, cancelación
     cooperativa y tests de concurrencia (ver `TODO.md`).
-67. [ ] Decidir y ejecutar `extension_ui_*`/extensiones C o Lua (ver `TODO.md`).
-68. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
+67. [x] Host de extensiones C/Lua: ABI versionada, Lua 5.4 opcional,
+    `--extension` y tools de extensión (ver `RESUMEN-46.md`).
+68. [ ] Exponer `extension_ui_*` en el host C/Lua (ver `TODO.md`).
+69. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.

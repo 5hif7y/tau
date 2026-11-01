@@ -21,6 +21,7 @@
 #include "coding/trust.h"
 #include "core/log.h"
 #include "core/uuid.h"
+#include "ext/extension.h"
 #include "platform/fs.h"
 #include "platform/path.h"
 #include "platform/proc.h"
@@ -51,7 +52,8 @@ static void print_usage(FILE *out) {
 			"  --no-session         Keep the session in memory\n"
 			"  -t, --tools <list>   Comma-separated tool allowlist\n"
 			"  -xt, --exclude-tools <list>  Comma-separated tool denylist\n"
-			"  -nt, --no-tools      Disable all built-in tools\n"
+			"  -nt, --no-tools      Disable all built-in and extension tools\n"
+			"  --extension <path>   Load a C (.so/.dylib) or Lua (.lua) extension (repeatable)\n"
 			"  --model <model>      provider/id[:thinking] (default: settings/catalog)\n"
 			"  --system, --system-prompt <text>  System prompt (text or file)\n"
 			"  --append-system-prompt <text>  Append to the system prompt\n"
@@ -92,6 +94,18 @@ static int parse_u32(const char *text, uint32_t *out) {
 	}
 	*out = (uint32_t)value;
 	return 1;
+}
+
+static bool path_has_suffix(const char *path, const char *suffix) {
+	size_t path_len;
+	size_t suffix_len;
+
+	if (path == NULL || suffix == NULL) {
+		return false;
+	}
+	path_len = strlen(path);
+	suffix_len = strlen(suffix);
+	return path_len >= suffix_len && strcmp(path + path_len - suffix_len, suffix) == 0;
 }
 
 typedef struct {
@@ -375,6 +389,9 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	const char **file_paths = NULL;
 	size_t file_count = 0;
 	size_t file_cap = 0;
+	const char **extension_paths = NULL;
+	size_t extension_count = 0;
+	size_t extension_cap = 0;
 	const tau_ai_model *model_info;
 	tau_ai_model_spec spec;
 	tau_ai_auth auth;
@@ -387,8 +404,10 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	tau_agent *agent = NULL;
 	tau_session *session = NULL;
 	tau_coding_tools tools;
-	tau_agent_tool tool_list[7];
+	tau_agent_tool *tool_list = NULL;
 	size_t tool_count = 0;
+	size_t tool_capacity = 0;
+	tau_extension_host *extension_host = NULL;
 	tau_settings settings;
 	tau_context_files context;
 	tau_str cwd;
@@ -504,6 +523,19 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		if ((strcmp(argv[i], "--exclude-tools") == 0 || strcmp(argv[i], "-xt") == 0) &&
 			i + 1 < argc) {
 			exclude_tools_opt = argv[++i];
+			continue;
+		}
+		if (strcmp(argv[i], "--extension") == 0) {
+			if (i + 1 >= argc) {
+				fprintf(stderr, "tau: --extension requires a path\n");
+				exit_code = 2;
+				goto cleanup;
+			}
+			if (!push_path_arg(&extension_paths, &extension_count, &extension_cap, argv[++i])) {
+				fprintf(stderr, "tau: out of memory\n");
+				exit_code = 2;
+				goto cleanup;
+			}
 			continue;
 		}
 		if (strcmp(argv[i], "--model") == 0 && i + 1 < argc) {
@@ -664,6 +696,38 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		fprintf(stderr, "tau: %s\n", err.message);
 		goto cleanup;
 	}
+	if (extension_count != 0) {
+		tau_error extension_error;
+		size_t extension_index;
+
+		memset(&extension_error, 0, sizeof(extension_error));
+		extension_host = tau_extension_host_new(cwd.data, &extension_error);
+		if (extension_host == NULL) {
+			fprintf(stderr, "tau: %s\n", extension_error.message);
+			exit_code = 2;
+			goto cleanup;
+		}
+		for (extension_index = 0; extension_index < extension_count; extension_index++) {
+			const char *extension_path = extension_paths[extension_index];
+			tau_status extension_status;
+
+			memset(&extension_error, 0, sizeof(extension_error));
+			if (path_has_suffix(extension_path, ".lua")) {
+				extension_status =
+					tau_extension_host_load_lua(extension_host, extension_path, &extension_error);
+			} else {
+				extension_status =
+					tau_extension_host_load_c(extension_host, extension_path, &extension_error);
+			}
+			if (extension_status != TAU_STATUS_OK) {
+				fprintf(stderr, "tau: %s\n", extension_error.message[0] != '\0'
+												 ? extension_error.message
+												 : "failed to load extension");
+				exit_code = 2;
+				goto cleanup;
+			}
+		}
+	}
 	rc = tau_settings_load_trusted(cwd.data, false, &settings, &err);
 	if (rc != TAU_OK) {
 		fprintf(stderr, "tau: %s\n", err.message);
@@ -795,9 +859,31 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		provider = &faux_provider;
 	}
 
-	rc = tau_coding_tools_set_cwd(&tools, cwd.data, &err);
+	{
+		size_t extension_tool_count = extension_host != NULL
+										  ? tau_extension_host_tool_count(extension_host)
+										  : 0;
+
+		if (extension_tool_count > (size_t)-1 - 7) {
+			tau_err_set(&err, TAU_ERR_NOMEM, "cli", "too many extension tools");
+			rc = TAU_ERR_NOMEM;
+		} else {
+			tool_capacity = 7 + extension_tool_count;
+			tool_list = (tau_agent_tool *)calloc(tool_capacity, sizeof(*tool_list));
+			if (tool_list == NULL) {
+				tau_err_set(&err, TAU_ERR_NOMEM, "cli", "out of memory creating tools");
+				rc = TAU_ERR_NOMEM;
+			} else {
+				rc = tau_coding_tools_set_cwd(&tools, cwd.data, &err);
+			}
+		}
+	}
 	if (rc == TAU_OK) {
-		rc = tau_coding_tools_make(&tools, tool_list, 7, &tool_count, &err);
+		rc = tau_coding_tools_make(&tools, tool_list, tool_capacity, &tool_count, &err);
+	}
+	if (rc == TAU_OK && extension_host != NULL) {
+		rc = tau_extension_host_append_agent_tools(extension_host, tool_list, tool_capacity,
+												   &tool_count, &err);
 	}
 	if (rc == TAU_OK && tools_opt == NULL && settings.default_tool_count != 0) {
 		size_t tool_index;
@@ -1199,6 +1285,8 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 
 cleanup:
 	tau_agent_free(agent);
+	free(tool_list);
+	tau_extension_host_free(extension_host);
 	tau_ai_message_free(&prompt_message);
 	tau_session_free(session);
 	tau_coding_tools_free(&tools);
@@ -1216,6 +1304,7 @@ cleanup:
 	free(skill_paths);
 	free(prompt_template_paths);
 	free(file_paths);
+	free(extension_paths);
 	tau_str_free(&built_prompt);
 	tau_str_free(&settings_tools_csv);
 	tau_str_free(&append_prompt_text);

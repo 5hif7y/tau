@@ -15,7 +15,9 @@ stable embedded C API is available in `include/tau/` as an opaque `tau_client`
 with install/export support, steering/follow-up queues, prompt images, custom
 providers, and a typed message view that includes image blocks. All seven
 built-in coding tools (`read`, `write`, `edit`, `ls`,
-`find`, `grep`, and `bash`) are implemented, along with the JSONL v3 session core
+`find`, `grep`, and `bash`) are implemented, along with the first M8 slice: a
+versioned C extension ABI, optional Lua 5.4 extension scripts, `--extension
+<path>` loading, and extension tools exposed to the agent. The JSONL v3 session core
 (branch/fork/clone, storage discovery, session CLI flags, and v1/v2 migration),
 automatic and manual context compaction, session usage/cost totals, project
 trust, skill discovery and `/skill:name` expansion, prompt-template discovery
@@ -72,8 +74,10 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
 [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
 [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md), and
-[RESUMEN-45.md](RESUMEN-45.md). Linux and macOS compile and pass the full suite
-in CI for `8efb099`, including async tool jobs and the DeepSeek provider.
+[RESUMEN-45.md](RESUMEN-45.md), and [RESUMEN-46.md](RESUMEN-46.md). Linux and
+macOS compile and pass the full suite in CI for `8efb099`, including async tool
+jobs and the DeepSeek provider. The first C/Lua extension slice passes locally
+and is pending publication/CI.
 Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
 thread, while stdin is drained by a reader thread into its own queue.
 
@@ -111,8 +115,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-37.md](RESUMEN-37.md), [RESUMEN-38.md](RESUMEN-38.md),
   [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
   [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
-  [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md), and
-  [RESUMEN-45.md](RESUMEN-45.md)
+  [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
+  [RESUMEN-45.md](RESUMEN-45.md), and [RESUMEN-46.md](RESUMEN-46.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -146,6 +150,9 @@ Requirements:
 - `libcurl` development headers (M1+). On Debian/Ubuntu:
   `libcurl4-openssl-dev`. On macOS, use the Homebrew `curl` formula if the
   system SDK headers are unavailable.
+- Lua 5.4 development headers are optional for Lua extensions. On Debian/Ubuntu:
+  `liblua5.4-dev`. Configure with `-DTAU_WITH_LUA=OFF` to keep the core and C
+  extension host without any Lua dependency.
 - Python 3 is optional; when found, CMake registers the `cli_rpc_python`
   external-client test plus the concurrency, `bash` abort, and `bash` context
   tests.
@@ -160,6 +167,7 @@ Requirements:
 ./build/tau --print "hello" --model faux/faux
 ./build/tau --print --model faux/faux @README.md "summarize this file"
 ./build/tau --print "hello" --model anthropic/claude-sonnet-4-5
+./build/tau --print --extension ./examples/echo.lua --model faux/faux "hello"
 ./build/tau --mode json --no-session --model faux/faux "hello"
 ./build/tau --mode json --session /tmp/session.jsonl --model faux/faux "hello"
 ./build/tau --compact --session /tmp/session.jsonl --model faux/faux
@@ -264,10 +272,52 @@ agent directory. API-key precedence is explicit `--api-key`, then
 `~/.pi/agent/auth.json`, then the provider environment variable. `--faux-text`
 overrides the deterministic faux response in tests.
 
+## Extensions
+
+`--extension <path>` loads a Lua 5.4 script (`.lua`) or a shared C object
+(`.so`/`.dylib`) and registers its tools for the run. The flag is repeatable.
+Extension tools participate in `--tools`, `--exclude-tools`, and `--no-tools`;
+names that collide with built-in tools are rejected.
+
+A Lua extension returns a table with a `tools` array. Each tool provides a
+name, a JSON-schema string, and an `execute` function:
+
+```lua
+return {
+  name = "echo",
+  version = "1.0",
+  tools = {
+    {
+      name = "echo",
+      description = "Echo the raw arguments",
+      parameters = [[{"type":"object","properties":{"text":{"type":"string"}}}]],
+      execute = function(args)
+        return { text = args.arguments_json }
+      end,
+    },
+  },
+}
+```
+
+`execute` receives `{ arguments_json, cwd }` and may return a string or a table
+with `text`, `error`, `details_json`, and `terminate`. Lua extensions run in a
+reduced environment: `io`, `os`, `package`, `debug`, `dofile`, `loadfile`, and
+`require` are removed. CPU and memory quotas are not implemented yet.
+
+A C extension includes `<tau/extension.h>`, exports
+`tau_extension_init(tau_extension_host *, tau_error *)`, and calls
+`tau_extension_host_register_tool()`. The optional
+`tau_extension_shutdown(void)` export runs when the host is freed. Tool
+callbacks are synchronous and may use `tau_extension_context_update()` for
+progress events. See `test/fixtures/extensions/sample_c.c` for a minimal
+example. `dlopen` loading is available on Linux and macOS; embedded builds can
+register extensions statically through `tau_extension_host_load()`.
+
 ## Embedded C API
 
-The installed package exposes `<tau/tau.h>` and the `tau::tau_core` CMake target.
-`tau_client` owns the agent, session, built-in tools, and provider state. Config
+The installed package exposes `<tau/tau.h>`, `<tau/extension.h>`, and the
+`tau::tau_core` and `tau::tau_ext` CMake targets. `tau_client` owns the agent,
+session, built-in tools, and provider state. Config
 strings are copied, `tau_error` is caller-owned, and event JSON strings are
 borrowed for the duration of the callback.
 
@@ -305,7 +355,8 @@ int main(void) {
 ```
 
 A consumer build uses `find_package(tau CONFIG REQUIRED)` and links
-`tau::tau_core`. Use `faux/faux` plus `faux_text` for offline tests. The API
+`tau::tau_core`; link `tau::tau_ext` as well to use the extension host. Use
+`faux/faux` plus `faux_text` for offline tests. The API
 runs one prompt at a time, returns the final assistant text, and streams
 pi-compatible events as JSON. `tau_client_prompt_images()`,
 `tau_client_steer_images()`, and `tau_client_follow_up_images()` accept
@@ -385,6 +436,9 @@ config.provider_ctx = NULL;
 - `include/tau/` — stable public API: opaque `tau_client`, `tau_status`,
   caller-owned `tau_error`, config, event callback, typed message view with
   borrowed image views, prompt/steer/follow-up images, and version macros.
+- `src/ext/` — versioned C extension host (`dlopen` on desktop) and optional
+  Lua 5.4 loader; adapts extension tools to the agent, exposes progress
+  updates, and keeps the core Lua-free when `TAU_WITH_LUA=OFF`.
 - `src/api/` — embedded client facade over the agent, session, tools, auth, and
   providers; supports custom provider callbacks, normalizes prompt images,
   persists `message_end` messages, and serializes events.
@@ -392,22 +446,26 @@ config.provider_ctx = NULL;
   `tau --mode json`, `tau --mode rpc`, and `tau --compact` with session
   selection, tool filtering, project-trust overrides, skill/prompt template
   flags, and `@file` attachments. The RPC loop lives in `rpc.c`.
-- `cmake/` — installed `tauConfig.cmake` package with `find_dependency(CURL)`.
+- `cmake/` — installed `tauConfig.cmake` package with `find_dependency(CURL)`,
+  `Threads`, and (when built with Lua) `Lua 5.4 EXACT`.
 - `test/` — CTest suites, shared assertions, the local HTTP test server, ported
-  SSE fixtures with provenance, the optional Python RPC client, and the optional
-  pi `RpcClient` interop test.
+  SSE fixtures with provenance, C/Lua extension fixtures, the optional Python
+  RPC client, and the optional pi `RpcClient` interop test.
+- `examples/` — minimal Lua extension examples.
 - `third_party/` — pinned `yyjson`, `utf8proc`, and the stb image libraries.
 - `docs/` — port plan.
 
 ## Current verification
 
-70 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+74 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 GCC/Clang ASan/UBSan+LSan. When Python 3 is available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`, and
-`cli_rpc_bash_context`, for 74 tests. When Node >=22 and pi's source are
-available, CMake also adds `cli_rpc_pi_client`, for 75 tests. macOS clang builds
+`cli_rpc_bash_context`, for 78 tests. When Node >=22 and pi's source are
+available, CMake also adds `cli_rpc_pi_client`, for 79 tests. macOS clang builds
 and passes the suite in CI for `8efb099`, including the
-attachment/custom-provider, async-tool, DeepSeek, and stdout-writer slices.
+attachment/custom-provider, async-tool, DeepSeek, and stdout-writer slices. The
+C/Lua extension slice is verified locally on Linux; its macOS CI run is pending
+publication.
 `test_agent` runs 423 checks, `test_coding_tools` runs 248 checks,
 `test_session` runs 581 checks, `test_model` runs 80 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
