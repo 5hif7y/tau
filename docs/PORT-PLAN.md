@@ -723,9 +723,9 @@ GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 y Lua se agregan
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`,
 `cli_rpc_bash_context` y `cli_rpc_extension_ui`, para 79 tests. Con Node >=22 y
 la fuente de pi se agrega `cli_rpc_pi_client`, para 80 tests. Linux y macOS
-clang compilan y pasan la suite en CI para `ad97d38`, incluidos el writer de
-stdout y el host C/Lua con Lua 5.4; la compilación con `TAU_WITH_LUA=OFF` se
-verificó localmente (78/78). La
+clang compilan y pasan la suite en CI para `7f71c54`, incluidos el writer de
+stdout, el host C/Lua con Lua 5.4 y la UI de extensiones; la compilación con
+`TAU_WITH_LUA=OFF` se verificó localmente (78/78). La
 superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado y la API C está
 instalada/exportada. Las imágenes base64 de RPC y de la API C se normalizan a
@@ -811,10 +811,10 @@ Entregables:
 - Node >=22 y la fuente de `pi` son opcionales sólo para
   `cli_rpc_pi_client`; el test usa un shim stdio y no requiere `node_modules` ni
   `dist` de `pi`.
-- Verificación de compilación y suite en macOS. (hecha en CI para `ad97d38`;
-  macOS clang pasa los tests de esa rebanada, incluido el host C/Lua con Lua
-  5.4; ver `RESUMEN-32.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
-  `RESUMEN-37.md`, `RESUMEN-43.md` y `RESUMEN-44.md`)
+- Verificación de compilación y suite en macOS. (hecha en CI para `7f71c54`;
+  macOS clang pasa los tests, incluidos el host C/Lua con Lua 5.4 y la UI de
+  extensiones; ver `RESUMEN-32.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
+  `RESUMEN-37.md`, `RESUMEN-43.md`, `RESUMEN-44.md` y `RESUMEN-47.md`)
 
 API C embebida:
 

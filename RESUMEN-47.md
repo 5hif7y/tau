@@ -1,7 +1,8 @@
 # RESUMEN-47 - UI de extensiones C/Lua (segunda rebanada de M8)
 
 Fecha: 2026-11-02
-Estado: implementado y verificado localmente; pendiente de publicar y de CI.
+Estado: implementado, publicado en `7f71c54` y verificado en CI Linux/macOS
+(los seis jobs están verdes).
 
 ## Objetivo
 
@@ -109,6 +110,8 @@ antes de salir:
 - Linux clang ASan/UBSan+LSan: 80/80 CTest con
   `ASAN_OPTIONS=detect_leaks=1`.
 - `TAU_WITH_LUA=OFF`: 78/78 CTest.
+- CI `7f71c54` (run 41398921465): Linux gcc/clang Debug y Release, Linux clang
+  ASan/UBSan y macOS clang, los seis jobs verdes.
 
 ## Límites aceptados
 

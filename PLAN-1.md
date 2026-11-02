@@ -20,7 +20,7 @@ Las imágenes base64 de RPC y de la API C se normalizan/redimensionan según los
 límites del modelo, y la API C expone vistas de imágenes. La CLI
 `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes, y la API C
 acepta providers personalizados con respuesta completa y streaming opcional de
-texto. Linux y macOS compilan y pasan la suite completa en CI para `ad97d38`.
+texto. Linux y macOS compilan y pasan la suite completa en CI para `7f71c54`.
 La paridad opcional de HTML está cerrada. El host C/Lua expone
 `extension_ui_*` y RPC los traduce a
 `extension_ui_request`/`extension_ui_response`. El writer
@@ -252,10 +252,11 @@ proveedores.
   `stb_image_resize2 2.18` y `stb_image_write 1.16` (commit
   `003501f6d7a8668ce8b6d875e34dd97ad0d5d5b5`).
 - 74 tests CTest base (48 unitarios + 26 CLI), verdes en Debug/Release GCC,
-  Debug Clang y ASan/UBSan+LSan; con Python 3 se agregan `cli_rpc_python`,
-  `cli_rpc_concurrency`, `cli_rpc_bash_abort` y `cli_rpc_bash_context`, para 78
-  tests. Con Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 79
-  tests. macOS clang también compila y pasa la suite en CI para `ad97d38`.
+  Debug Clang y ASan/UBSan+LSan; con Python 3 y Lua se agregan `cli_rpc_python`,
+  `cli_rpc_concurrency`, `cli_rpc_bash_abort`, `cli_rpc_bash_context` y
+  `cli_rpc_extension_ui`, para 79 tests. Con Node >=22 y la fuente de pi se
+  agrega `cli_rpc_pi_client`, para 80 tests. macOS clang también compila y pasa
+  la suite en CI para `7f71c54`.
   `test_embedded` compila solo con headers públicos y cubre 188 checks,
   incluidos steering, follow-up, `clear_queues`, la vista tipada de mensajes e
   imágenes, el resize con hint, la omisión de WebP sobredimensionado y
@@ -396,9 +397,9 @@ proveedores.
 ### Pendientes (M5+)
 
 Estado actual: 80/80 en local (extensiones C/Lua, UI, Python y Node) y
-78/78 con `TAU_WITH_LUA=OFF`; CI verde en los seis jobs para `ad97d38`. La
-rebanada de UI está pendiente de publicar. La lista transparente y operativa
-vive en `TODO.md`. Orden propuesto para retomar:
+78/78 con `TAU_WITH_LUA=OFF`; CI verde en los seis jobs para `7f71c54`. La
+lista transparente y operativa vive en `TODO.md`. Orden propuesto para
+retomar:
 
 1. Follow-ups opcionales non-interactive de M8: comandos de extensión, MCP
    stdio/HTTP y cuotas/sandbox de Lua. La compatibilidad con extensiones
@@ -658,7 +659,7 @@ instala/exporta con `find_package(tau)` y añade steering/follow-up, imágenes,
 una vista tipada de mensajes y providers personalizados. La CLI
 `--print`/`--mode json` acepta adjuntos `@file`. Linux compila y pasa 80 tests
 en local, incluidos los de extensiones C/Lua y UI; macOS sigue verde en CI para
-`ad97d38`. El writer de stdout usa una cola acotada de 16 MiB y un hilo
+`7f71c54`. El writer de stdout usa una cola acotada de 16 MiB y un hilo
 dedicado; stdin se drena en un hilo lector (ver
 `RESUMEN-34.md`, `RESUMEN-35.md`,
 `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,
