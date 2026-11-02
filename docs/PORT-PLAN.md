@@ -718,13 +718,14 @@ respuestas/eventos por stdout. Comandos soportados:
 resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
 
-Estado actual (2026-11-01): los 74 tests CTest base pasan en Debug GCC, Release
-GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 se agregan
-`cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort` y
-`cli_rpc_bash_context`, para 78 tests. Con Node >=22 y la fuente de pi se agrega
-`cli_rpc_pi_client`, para 79 tests. Linux y macOS clang compilan y pasan la
-suite en CI para `ad97d38`, incluidos el writer de stdout y el host C/Lua con
-Lua 5.4; la compilación con `TAU_WITH_LUA=OFF` se verificó localmente. La
+Estado actual (2026-11-02): los 74 tests CTest base pasan en Debug GCC, Release
+GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 y Lua se agregan
+`cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`,
+`cli_rpc_bash_context` y `cli_rpc_extension_ui`, para 79 tests. Con Node >=22 y
+la fuente de pi se agrega `cli_rpc_pi_client`, para 80 tests. Linux y macOS
+clang compilan y pasan la suite en CI para `ad97d38`, incluidos el writer de
+stdout y el host C/Lua con Lua 5.4; la compilación con `TAU_WITH_LUA=OFF` se
+verificó localmente (78/78). La
 superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado y la API C está
 instalada/exportada. Las imágenes base64 de RPC y de la API C se normalizan a
@@ -751,7 +752,9 @@ RPC canónicos), `RESUMEN-33.md` (cola idle de steering/follow-up),
 steering/follow-up y mensajes tipados), `RESUMEN-41.md` (imágenes base64 en
 RPC), `RESUMEN-42.md` (normalización/redimensionado de imágenes y API C de
 imágenes), `RESUMEN-43.md` (adjuntos `@file`, MIME, providers personalizados e
-interop con el cliente de pi) y `RESUMEN-44.md` (writer de stdout con cola).
+interop con el cliente de pi), `RESUMEN-44.md` (writer de stdout con cola),
+`RESUMEN-45.md` (tools asíncronas y DeepSeek), `RESUMEN-46.md` (host de
+extensiones C/Lua) y `RESUMEN-47.md` (UI de extensiones C/Lua).
 En idle,
 `steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y
 se entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas
@@ -763,8 +766,8 @@ procesan en el callback de eventos; el resto se difiere.
 
 Entregables:
 
-- `--mode rpc`: 33 comandos, respuestas, eventos, `extension_ui_*`. (parcial;
-  `bash` y `export_html` hechos, `extension_ui_*` pendiente)
+- `--mode rpc`: 33 comandos, respuestas, eventos y `extension_ui_*` para el
+  host C/Lua. (hecho; `bash`, `export_html` y la UI de extensiones cubiertos)
 - Comandos RPC `bash` y `export_html`. (hechos)
 - Paridad de `bash`: `bashExecution` en sesión y contexto,
   `bash_execution_update`, abort real y buffer rodante. (hecha; ver
@@ -925,8 +928,8 @@ Divergencias de M5:
 
 Follow-ups opcionales ordenados (detalle operativo en `TODO.md`):
 
-1. `extension_ui_*` para el host de extensiones C/Lua. La compatibilidad con
-   extensiones TypeScript queda fuera de alcance.
+1. Continuar M8: comandos de extensión, MCP stdio/HTTP y cuotas/sandbox de Lua.
+   La compatibilidad con extensiones TypeScript queda fuera de alcance.
 2. Retomar M6 (TUI).
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
@@ -983,7 +986,7 @@ documentado. Sin secretos en logs.
 
 Decisión confirmada: **Lua 5.4 embebido + ABI C versionada**.
 
-Primera rebanada implementada:
+Rebanadas implementadas:
 
 - Host C con `TAU_EXTENSION_ABI_VERSION 1` en `include/tau/extension.h`:
   registro de tools, contexto de ejecución, resultado, `details_json`,
@@ -996,14 +999,18 @@ Primera rebanada implementada:
 - `--extension <path>` repetible en la CLI; las tools de extensión pasan por
   `--tools`, `--exclude-tools` y `--no-tools`, y no pueden colisionar con las
   built-in.
+- UI de extensiones (`TAU_EXTENSION_UI_ABI_VERSION 1`): backend opcional en el
+  host, `args.ui` en Lua, `extension_ui_request`/`extension_ui_response` en RPC
+  y cancelación
+  por abort/EOF/timeout. `--print`/`--mode json` no instalan backend, así que
+  los diálogos se cancelan y los setters son no-ops. Ver `RESUMEN-47.md`.
 - Tests C/Lua, carga real de un módulo compartido y compilación sin Lua. Ver
   `RESUMEN-46.md`.
 
 Pendiente de M8:
 
 - Cliente MCP stdio y HTTP streamable; tools/resources expuestos al agente.
-- `extension_ui_*` como API del host C/Lua.
-- Comandos de extensión (la primera rebanada sólo expone tools).
+- Comandos de extensión (el host expone tools y UI, no comandos).
 - Límites de CPU/memoria y sandbox reforzado para Lua; si se mantiene
   codemode, ese sandbox debe cubrirlo.
 - Un host JSON-RPC fuera de proceso queda como opción de aislamiento para
@@ -1015,8 +1022,8 @@ necesita rendimiento JIT, se evalúa como backend separado sin cambiar el
 contrato C/Lua.
 
 Aceptación parcial: una extensión C y una extensión Lua de ejemplo exponen una
-tool; falta el comando, MCP y la suite de conformidad. El core compila con Lua
-desactivado.
+tool y usan la UI; falta el comando, MCP y la suite de conformidad. El core
+compila con Lua desactivado.
 
 ### M9 - Plataformas y endurecimiento (3-4 semanas)
 
@@ -1105,8 +1112,8 @@ deterministas. Los escenarios con red se marcan `manual`.
 
 ## 11. Decisiones abiertas
 
-1. **Extensiones**: confirmado Lua 5.4 embebido + ABI C versionada; primera
-   rebanada implementada. LuaJIT se descarta por portabilidad/embedded. Un host
+1. **Extensiones**: confirmado Lua 5.4 embebido + ABI C versionada; host y UI
+   implementados. LuaJIT se descarta por portabilidad/embedded. Un host
    JSON-RPC fuera de proceso queda como opción de aislamiento en desktop. Sin
    TypeScript/JavaScript/QuickJS.
 2. **Plataformas**: ¿Linux primero y Windows solo si se pide? Propuesta: sí.

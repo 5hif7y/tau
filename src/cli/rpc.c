@@ -19,6 +19,7 @@
 #include "platform/stdout_writer.h"
 #include "platform/thread.h"
 #include "platform/time.h"
+#include "tau/extension.h"
 
 #include "yyjson.h"
 
@@ -49,6 +50,8 @@ typedef struct {
 	tau_err error;
 } rpc_input;
 
+typedef struct rpc_event_output rpc_event_output;
+
 typedef struct {
 	tau_rpc_runtime *runtime;
 	tau_agent_queue_mode steering_mode;
@@ -65,6 +68,10 @@ typedef struct {
 	tau_vec deferred; /* char * */
 	rpc_input *input;
 	tau_stdout_writer *writer;
+	/* Set while a prompt owns an agent; UI callbacks use these to dispatch
+	 * control commands while they wait for a response. */
+	tau_agent *ui_agent;
+	rpc_event_output *ui_out;
 } rpc_state;
 
 /*
@@ -167,6 +174,68 @@ static char *rpc_input_pop(rpc_input *input, bool *eof, tau_err *err) {
 		}
 		if (tau_cond_wait(input->cond, input->mutex, err) != TAU_OK) {
 			break;
+		}
+	}
+	tau_mutex_unlock(input->mutex);
+	return line;
+}
+
+static char *rpc_input_pop_timeout(rpc_input *input, uint32_t timeout_ms, bool *eof,
+								   bool *timed_out, tau_err *err) {
+	char *line = NULL;
+
+	tau_err_clear(err);
+	if (eof != NULL) {
+		*eof = false;
+	}
+	if (timed_out != NULL) {
+		*timed_out = false;
+	}
+	if (input == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "rpc", "null input queue");
+		return NULL;
+	}
+	if (timeout_ms == 0) {
+		return rpc_input_pop(input, eof, err);
+	}
+	tau_mutex_lock(input->mutex);
+	for (;;) {
+		char **items;
+
+		if (input->lines.len != 0) {
+			items = (char **)input->lines.data;
+			line = items[0];
+			input->lines.len--;
+			if (input->lines.len != 0) {
+				memmove(&items[0], &items[1], input->lines.len * sizeof(*items));
+			}
+			items[input->lines.len] = NULL;
+			break;
+		}
+		if (input->eof || input->stopped) {
+			if (eof != NULL) {
+				*eof = input->eof;
+			}
+			if (input->has_error) {
+				*err = input->error;
+			}
+			break;
+		}
+		{
+			int rc = tau_cond_timedwait(input->cond, input->mutex, timeout_ms, err);
+
+			if (rc == TAU_ERR_TIMEOUT) {
+				if (input->lines.len != 0) {
+					continue;
+				}
+				if (timed_out != NULL) {
+					*timed_out = true;
+				}
+				break;
+			}
+			if (rc != TAU_OK) {
+				break;
+			}
 		}
 	}
 	tau_mutex_unlock(input->mutex);
@@ -474,16 +543,17 @@ static void rpc_input_free(rpc_input *input) {
 	memset(input, 0, sizeof(*input));
 }
 
-typedef struct {
+struct rpc_event_output {
 	rpc_state *state;
 	rpc_input *input;
 	tau_agent *agent;
 	tau_session *session;
 	bool failed;
 	tau_err error;
-} rpc_event_output;
+};
 
 static void rpc_drain_controls(rpc_event_output *out);
+static int rpc_handle_control_line(rpc_event_output *out, char *line, tau_err *err);
 
 static int add_str(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key,
 				   const char *value, tau_err *err) {
@@ -581,6 +651,367 @@ static int send_doc(yyjson_mut_doc *doc, tau_err *err) {
 	rc = write_line(text, len, err);
 	free(text);
 	return rc;
+}
+
+static void rpc_ui_set_public_error(tau_error *error, const tau_err *err) {
+	if (error == NULL) {
+		return;
+	}
+	error->code = (tau_status)(err != NULL ? err->code : TAU_ERR_STATE);
+	if (err != NULL && err->message[0] != '\0') {
+		(void)snprintf(error->message, sizeof(error->message), "%s", err->message);
+	} else {
+		error->message[0] = '\0';
+	}
+}
+
+static char *rpc_dup_text(const char *text, tau_err *err) {
+	size_t len;
+	char *copy;
+
+	if (text == NULL) {
+		return NULL;
+	}
+	len = strlen(text);
+	copy = (char *)malloc(len + 1);
+	if (copy == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory copying UI response");
+		return NULL;
+	}
+	memcpy(copy, text, len + 1);
+	return copy;
+}
+
+static int add_str_array(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key,
+						 const char *const *values, size_t count, tau_err *err) {
+	yyjson_mut_val *array = yyjson_mut_arr(doc);
+	size_t i;
+
+	if (array == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building UI request");
+		return TAU_ERR_NOMEM;
+	}
+	for (i = 0; i < count; i++) {
+		if (!yyjson_mut_arr_add_strcpy(doc, array, values[i] != NULL ? values[i] : "")) {
+			tau_err_set(err, TAU_ERR_NOMEM, "rpc", "out of memory building UI request");
+			return TAU_ERR_NOMEM;
+		}
+	}
+	return add_val(doc, obj, key, array, err);
+}
+
+static const char *rpc_ui_method_name(tau_extension_ui_method method) {
+	switch (method) {
+	case TAU_EXTENSION_UI_SELECT:
+		return "select";
+	case TAU_EXTENSION_UI_CONFIRM:
+		return "confirm";
+	case TAU_EXTENSION_UI_INPUT:
+		return "input";
+	case TAU_EXTENSION_UI_EDITOR:
+		return "editor";
+	case TAU_EXTENSION_UI_NOTIFY:
+		return "notify";
+	case TAU_EXTENSION_UI_SET_STATUS:
+		return "setStatus";
+	case TAU_EXTENSION_UI_SET_WIDGET:
+		return "setWidget";
+	case TAU_EXTENSION_UI_SET_TITLE:
+		return "setTitle";
+	case TAU_EXTENSION_UI_SET_EDITOR_TEXT:
+		return "set_editor_text";
+	default:
+		return NULL;
+	}
+}
+
+static bool rpc_ui_is_dialog(tau_extension_ui_method method) {
+	return method == TAU_EXTENSION_UI_SELECT || method == TAU_EXTENSION_UI_CONFIRM ||
+		   method == TAU_EXTENSION_UI_INPUT || method == TAU_EXTENSION_UI_EDITOR;
+}
+
+static void rpc_ui_mark_failure(rpc_state *state, const tau_err *err) {
+	if (state != NULL && state->ui_out != NULL && !state->ui_out->failed) {
+		state->ui_out->failed = true;
+		if (err != NULL && err->code != TAU_OK) {
+			state->ui_out->error = *err;
+		}
+	}
+}
+
+static int rpc_ui_wait(rpc_state *state, const char *id, uint32_t timeout_ms,
+					   tau_extension_ui_response *response, tau_err *err) {
+	uint64_t deadline = timeout_ms != 0 ? tau_now_ms() + (uint64_t)timeout_ms : 0;
+
+	for (;;) {
+		bool eof = false;
+		bool timed_out = false;
+		uint32_t wait_ms = 0;
+		char *line;
+		tau_json json;
+		const char *type;
+		int rc;
+
+		if (deadline != 0) {
+			uint64_t now = tau_now_ms();
+
+			if (now >= deadline) {
+				response->cancelled = true;
+				return TAU_OK;
+			}
+			wait_ms = (uint32_t)(deadline - now);
+			if (wait_ms == 0) {
+				wait_ms = 1;
+			}
+		}
+		line = rpc_input_pop_timeout(state->input, wait_ms, &eof, &timed_out, err);
+		if (line == NULL) {
+			if (timed_out || eof || err == NULL || err->code == TAU_OK) {
+				response->cancelled = true;
+			}
+			if (eof) {
+				tau_agent_abort(state->ui_agent);
+			}
+			return err != NULL && err->code != TAU_OK ? err->code : TAU_OK;
+		}
+		tau_json_init(&json);
+		if (tau_json_parse(&json, line, strlen(line), err) != TAU_OK) {
+			tau_json_free(&json);
+			tau_err_clear(err);
+			rc = rpc_handle_control_line(state->ui_out, line, err);
+			if (rc != TAU_OK) {
+				return rc;
+			}
+			if (state->ui_out->failed) {
+				if (err != NULL && state->ui_out->error.code != TAU_OK) {
+					*err = state->ui_out->error;
+				}
+				return TAU_ERR_IO;
+			}
+			continue;
+		}
+		type = tau_json_get_str(&json, "type");
+		if (type != NULL && strcmp(type, "extension_ui_response") == 0) {
+			const char *response_id = tau_json_get_str(&json, "id");
+
+			if (response_id != NULL && strcmp(response_id, id) == 0) {
+				bool cancelled = false;
+
+				if (tau_json_get_bool(&json, "cancelled", &cancelled) && cancelled) {
+					response->cancelled = true;
+				} else {
+					const char *value = tau_json_get_str(&json, "value");
+
+					if (value != NULL) {
+						response->value = rpc_dup_text(value, err);
+						if (response->value == NULL) {
+							tau_json_free(&json);
+							free(line);
+							return err != NULL ? err->code : TAU_ERR_NOMEM;
+						}
+					} else {
+						bool confirmed = false;
+
+						if (tau_json_get_bool(&json, "confirmed", &confirmed)) {
+							response->confirmed = confirmed;
+						} else {
+							response->cancelled = true;
+						}
+					}
+				}
+				tau_json_free(&json);
+				free(line);
+				return TAU_OK;
+			}
+			tau_json_free(&json);
+			free(line);
+			continue;
+		}
+		tau_json_free(&json);
+		rc = rpc_handle_control_line(state->ui_out, line, err);
+		if (rc != TAU_OK) {
+			return rc;
+		}
+		if (state->ui_out->failed) {
+			if (err != NULL && state->ui_out->error.code != TAU_OK) {
+				*err = state->ui_out->error;
+			}
+			return TAU_ERR_IO;
+		}
+		if (rpc_stop_signal != 0 || tau_agent_aborted(state->ui_agent)) {
+			tau_agent_abort(state->ui_agent);
+			response->cancelled = true;
+			return TAU_OK;
+		}
+	}
+}
+
+static tau_status rpc_ui_request(void *ctx, const tau_extension_ui_request *request,
+								 tau_extension_ui_response *response, tau_error *error) {
+	rpc_state *state = (rpc_state *)ctx;
+	yyjson_mut_doc *doc;
+	yyjson_mut_val *root;
+	char id[37];
+	tau_err err;
+	const char *method;
+	bool dialog;
+	int rc;
+
+	if (response != NULL) {
+		memset(response, 0, sizeof(*response));
+	}
+	if (state == NULL || request == NULL) {
+		tau_err_set(&err, TAU_ERR_INVALID, "rpc", "invalid extension UI request");
+		rpc_ui_set_public_error(error, &err);
+		return TAU_STATUS_INVALID;
+	}
+	method = rpc_ui_method_name(request->method);
+	if (method == NULL) {
+		tau_err_set(&err, TAU_ERR_INVALID, "rpc", "unknown extension UI method");
+		rpc_ui_set_public_error(error, &err);
+		return TAU_STATUS_INVALID;
+	}
+	dialog = rpc_ui_is_dialog(request->method);
+	if (state->ui_out == NULL || state->ui_agent == NULL || state->ui_out->failed) {
+		if (response != NULL && dialog) {
+			response->cancelled = true;
+		}
+		return TAU_STATUS_OK;
+	}
+	tau_err_clear(&err);
+	if (tau_uuid_v4_string(id, &err) != TAU_OK) {
+		rpc_ui_set_public_error(error, &err);
+		return (tau_status)err.code;
+	}
+	doc = yyjson_mut_doc_new(NULL);
+	root = doc != NULL ? yyjson_mut_obj(doc) : NULL;
+	if (doc == NULL || root == NULL) {
+		yyjson_mut_doc_free(doc);
+		tau_err_set(&err, TAU_ERR_NOMEM, "rpc", "out of memory building UI request");
+		rpc_ui_set_public_error(error, &err);
+		return TAU_STATUS_NOMEM;
+	}
+	yyjson_mut_doc_set_root(doc, root);
+	rc = add_str(doc, root, "type", "extension_ui_request", &err);
+	if (rc == TAU_OK) {
+		rc = add_str(doc, root, "id", id, &err);
+	}
+	if (rc == TAU_OK) {
+		rc = add_str(doc, root, "method", method, &err);
+	}
+	switch (request->method) {
+	case TAU_EXTENSION_UI_SELECT:
+		if (rc == TAU_OK) {
+			rc = add_str(doc, root, "title", request->title, &err);
+		}
+		if (rc == TAU_OK) {
+			rc = add_str_array(doc, root, "options", request->options, request->option_count,
+							   &err);
+		}
+		if (rc == TAU_OK && request->timeout_ms != 0) {
+			rc = add_uint(doc, root, "timeout", request->timeout_ms, &err);
+		}
+		break;
+	case TAU_EXTENSION_UI_CONFIRM:
+		if (rc == TAU_OK) {
+			rc = add_str(doc, root, "title", request->title, &err);
+		}
+		if (rc == TAU_OK) {
+			rc = add_str(doc, root, "message", request->message, &err);
+		}
+		if (rc == TAU_OK && request->timeout_ms != 0) {
+			rc = add_uint(doc, root, "timeout", request->timeout_ms, &err);
+		}
+		break;
+	case TAU_EXTENSION_UI_INPUT:
+		if (rc == TAU_OK) {
+			rc = add_str(doc, root, "title", request->title, &err);
+		}
+		if (rc == TAU_OK && request->placeholder != NULL) {
+			rc = add_str(doc, root, "placeholder", request->placeholder, &err);
+		}
+		if (rc == TAU_OK && request->timeout_ms != 0) {
+			rc = add_uint(doc, root, "timeout", request->timeout_ms, &err);
+		}
+		break;
+	case TAU_EXTENSION_UI_EDITOR:
+		if (rc == TAU_OK) {
+			rc = add_str(doc, root, "title", request->title, &err);
+		}
+		if (rc == TAU_OK && request->prefill != NULL) {
+			rc = add_str(doc, root, "prefill", request->prefill, &err);
+		}
+		break;
+	case TAU_EXTENSION_UI_NOTIFY:
+		if (rc == TAU_OK) {
+			rc = add_str(doc, root, "message", request->message, &err);
+		}
+		if (rc == TAU_OK) {
+			const char *level = "info";
+
+			if (request->level == TAU_EXTENSION_UI_WARNING) {
+				level = "warning";
+			} else if (request->level == TAU_EXTENSION_UI_ERROR) {
+				level = "error";
+			}
+			rc = add_str(doc, root, "notifyType", level, &err);
+		}
+		break;
+	case TAU_EXTENSION_UI_SET_STATUS:
+		if (rc == TAU_OK) {
+			rc = add_str(doc, root, "statusKey", request->key, &err);
+		}
+		if (rc == TAU_OK && request->text != NULL) {
+			rc = add_str(doc, root, "statusText", request->text, &err);
+		}
+		break;
+	case TAU_EXTENSION_UI_SET_WIDGET:
+		if (rc == TAU_OK) {
+			rc = add_str(doc, root, "widgetKey", request->key, &err);
+		}
+		if (rc == TAU_OK && request->lines != NULL) {
+			rc = add_str_array(doc, root, "widgetLines", request->lines, request->line_count,
+							   &err);
+		}
+		if (rc == TAU_OK && request->lines != NULL) {
+			rc = add_str(doc, root, "widgetPlacement",
+						 request->above_editor ? "aboveEditor" : "belowEditor", &err);
+		}
+		break;
+	case TAU_EXTENSION_UI_SET_TITLE:
+		if (rc == TAU_OK) {
+			rc = add_str(doc, root, "title", request->title, &err);
+		}
+		break;
+	case TAU_EXTENSION_UI_SET_EDITOR_TEXT:
+		if (rc == TAU_OK) {
+			rc = add_str(doc, root, "text", request->text, &err);
+		}
+		break;
+	default:
+		rc = TAU_ERR_INVALID;
+		tau_err_set(&err, TAU_ERR_INVALID, "rpc", "unknown extension UI method");
+		break;
+	}
+	if (rc == TAU_OK) {
+		rc = send_doc(doc, &err);
+	}
+	yyjson_mut_doc_free(doc);
+	if (rc != TAU_OK) {
+		rpc_ui_mark_failure(state, &err);
+		rpc_ui_set_public_error(error, &err);
+		return (tau_status)rc;
+	}
+	if (!dialog) {
+		return TAU_STATUS_OK;
+	}
+	rc = rpc_ui_wait(state, id, request->timeout_ms, response, &err);
+	if (rc != TAU_OK) {
+		rpc_ui_mark_failure(state, &err);
+		rpc_ui_set_public_error(error, &err);
+		return (tau_status)rc;
+	}
+	return TAU_STATUS_OK;
 }
 
 static int send_bash_execution_update(const char *id, const char *delta, size_t len,
@@ -1763,6 +2194,8 @@ static int rpc_prompt(rpc_state *state, const tau_json *json, const char *id, co
 		return send_error(id, "prompt", error_text(err, "failed to create agent"), err);
 	}
 	out.agent = agent;
+	state->ui_agent = agent;
+	state->ui_out = &out;
 	rc = tau_session_active_messages(state->runtime->session, &history, &history_len, err);
 	if (rc == TAU_OK && history_len != 0) {
 		rc = tau_agent_append_messages(agent, history, history_len, err);
@@ -1793,6 +2226,8 @@ static int rpc_prompt(rpc_state *state, const tau_json *json, const char *id, co
 	}
 	state->streaming = false;
 	aborted = tau_agent_aborted(agent);
+	state->ui_agent = NULL;
+	state->ui_out = NULL;
 	tau_agent_free(agent);
 	tau_ai_message_free(&prompt_message);
 	tau_str_free(&expanded);
@@ -3941,6 +4376,7 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 	rpc_input input;
 	tau_signal_guard signals;
 	bool eof = false;
+	bool ui_installed = false;
 	int rc = TAU_OK;
 
 	if (runtime == NULL || runtime->session == NULL || runtime->settings == NULL ||
@@ -3995,6 +4431,29 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 	}
 	state.input = &input;
 	tau_stdout_writer_set_failure_cb(state.writer, rpc_writer_failed, &input);
+	if (runtime->extension_host != NULL) {
+		tau_extension_ui ui;
+		tau_error ui_error;
+
+		memset(&ui, 0, sizeof(ui));
+		memset(&ui_error, 0, sizeof(ui_error));
+		ui.abi_version = TAU_EXTENSION_UI_ABI_VERSION;
+		ui.ctx = &state;
+		ui.request = rpc_ui_request;
+		if (tau_extension_host_set_ui(runtime->extension_host, &ui, &ui_error) !=
+			TAU_STATUS_OK) {
+			rc = (int)ui_error.code;
+			if (err != NULL) {
+				err->code = (tau_err_code)ui_error.code;
+				err->domain = "rpc";
+				(void)snprintf(err->message, sizeof(err->message), "%s",
+							   ui_error.message[0] != '\0' ? ui_error.message
+														   : "failed to install extension UI");
+			}
+			goto done;
+		}
+		ui_installed = true;
+	}
 
 	for (;;) {
 		char *line;
@@ -4015,6 +4474,10 @@ int tau_rpc_loop(tau_rpc_runtime *runtime, tau_err *err) {
 		if (rc != TAU_OK) {
 			break;
 		}
+	}
+done:
+	if (ui_installed) {
+		(void)tau_extension_host_set_ui(runtime->extension_host, NULL, NULL);
 	}
 	rpc_active_state = NULL;
 	tau_stdout_writer_set_failure_cb(state.writer, NULL, NULL);

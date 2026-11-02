@@ -3,7 +3,62 @@
 #include "tau/extension.h"
 #include "test.h"
 
+#include <stdlib.h>
 #include <string.h>
+
+static int ui_notify_calls;
+static int ui_set_status_calls;
+static int ui_set_widget_calls;
+static int ui_set_title_calls;
+static int ui_set_editor_text_calls;
+
+static char *ui_dup(const char *text) {
+	size_t len = strlen(text);
+	char *copy = (char *)malloc(len + 1);
+
+	if (copy != NULL) {
+		memcpy(copy, text, len + 1);
+	}
+	return copy;
+}
+
+static tau_status fake_ui_request(void *ctx, const tau_extension_ui_request *request,
+								  tau_extension_ui_response *response, tau_error *error) {
+	(void)ctx;
+	(void)error;
+	if (request == NULL || response == NULL) {
+		return TAU_STATUS_INVALID;
+	}
+	switch (request->method) {
+	case TAU_EXTENSION_UI_SELECT:
+		response->value = ui_dup(request->option_count > 1 ? request->options[1] : "");
+		return response->value != NULL ? TAU_STATUS_OK : TAU_STATUS_NOMEM;
+	case TAU_EXTENSION_UI_CONFIRM:
+		response->confirmed = true;
+		return TAU_STATUS_OK;
+	case TAU_EXTENSION_UI_INPUT:
+	case TAU_EXTENSION_UI_EDITOR:
+		response->value = ui_dup("typed");
+		return response->value != NULL ? TAU_STATUS_OK : TAU_STATUS_NOMEM;
+	case TAU_EXTENSION_UI_NOTIFY:
+		ui_notify_calls++;
+		return TAU_STATUS_OK;
+	case TAU_EXTENSION_UI_SET_STATUS:
+		ui_set_status_calls++;
+		return TAU_STATUS_OK;
+	case TAU_EXTENSION_UI_SET_WIDGET:
+		ui_set_widget_calls++;
+		return TAU_STATUS_OK;
+	case TAU_EXTENSION_UI_SET_TITLE:
+		ui_set_title_calls++;
+		return TAU_STATUS_OK;
+	case TAU_EXTENSION_UI_SET_EDITOR_TEXT:
+		ui_set_editor_text_calls++;
+		return TAU_STATUS_OK;
+	default:
+		return TAU_STATUS_OK;
+	}
+}
 
 static int call_tool(const tau_agent_tool *tool, const char *arguments_json,
 					 tau_agent_tool_result *result) {
@@ -20,7 +75,7 @@ static int call_tool(const tau_agent_tool *tool, const char *arguments_json,
 int main(void) {
 	tau_extension_host *host;
 	tau_error error;
-	tau_agent_tool tools[4];
+	tau_agent_tool tools[5];
 	size_t count = 0;
 	tau_agent_tool_result result;
 	tau_status status;
@@ -31,10 +86,10 @@ int main(void) {
 	status = tau_extension_host_load_lua(host, TAU_TEST_FIXTURE_DIR "/extensions/sample.lua",
 										 &error);
 	TAU_CHECK_INT_EQ(status, TAU_STATUS_OK);
-	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 3);
+	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 4);
 	TAU_CHECK_STR_EQ(tau_extension_host_tool_at(host, 0)->name, "lua_echo");
-	TAU_CHECK_INT_EQ(tau_extension_host_append_agent_tools(host, tools, 4, &count, NULL), TAU_OK);
-	TAU_CHECK_INT_EQ(count, 3);
+	TAU_CHECK_INT_EQ(tau_extension_host_append_agent_tools(host, tools, 5, &count, NULL), TAU_OK);
+	TAU_CHECK_INT_EQ(count, 4);
 
 	tau_agent_tool_result_init(&result);
 	TAU_CHECK_INT_EQ(call_tool(&tools[0], "{\"text\":\"hi\"}", &result), TAU_OK);
@@ -52,6 +107,35 @@ int main(void) {
 	tau_agent_tool_result_init(&result);
 	TAU_CHECK_INT_EQ(call_tool(&tools[2], "{}", &result), TAU_OK);
 	TAU_CHECK_STR_EQ(result.text, "nil:nil:nil");
+	tau_agent_tool_result_free(&result);
+
+	/* Without a backend, Lua dialogs return nil/false and setters are no-ops. */
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(call_tool(&tools[3], "{}", &result), TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "false:nil:false:nil:nil:nil");
+	tau_agent_tool_result_free(&result);
+
+	{
+		tau_extension_ui ui;
+
+		memset(&ui, 0, sizeof(ui));
+		ui.abi_version = TAU_EXTENSION_UI_ABI_VERSION;
+		ui.request = fake_ui_request;
+		TAU_CHECK_INT_EQ(tau_extension_host_set_ui(host, &ui, &error), TAU_STATUS_OK);
+	}
+	ui_notify_calls = 0;
+	ui_set_status_calls = 0;
+	ui_set_widget_calls = 0;
+	ui_set_title_calls = 0;
+	ui_set_editor_text_calls = 0;
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(call_tool(&tools[3], "{}", &result), TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "true:two:true:typed:typed:two");
+	TAU_CHECK_INT_EQ(ui_notify_calls, 1);
+	TAU_CHECK_INT_EQ(ui_set_status_calls, 1);
+	TAU_CHECK_INT_EQ(ui_set_widget_calls, 1);
+	TAU_CHECK_INT_EQ(ui_set_title_calls, 1);
+	TAU_CHECK_INT_EQ(ui_set_editor_text_calls, 1);
 	tau_agent_tool_result_free(&result);
 
 	tau_extension_host_free(host);

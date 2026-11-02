@@ -37,6 +37,85 @@ typedef struct tau_extension_result tau_extension_result;
 typedef int (*tau_extension_init_fn)(tau_extension_host *host, tau_error *error);
 typedef void (*tau_extension_shutdown_fn)(void);
 
+/*
+ * Extension UI requests. The host does not provide a terminal UI itself: the
+ * embedding application installs a backend with tau_extension_host_set_ui().
+ * RPC mode installs a backend that emits extension_ui_request events; print and
+ * JSON modes leave the backend unset, so dialogs return cancelled and
+ * notifications are no-ops.
+ *
+ * Dialog methods (SELECT, CONFIRM, INPUT, EDITOR) set response->cancelled when
+ * no answer is available. A successful SELECT/INPUT/EDITOR response stores a
+ * malloc()ed string in response->value; the caller owns it and must free() it.
+ */
+typedef enum {
+	TAU_EXTENSION_UI_SELECT = 1,
+	TAU_EXTENSION_UI_CONFIRM,
+	TAU_EXTENSION_UI_INPUT,
+	TAU_EXTENSION_UI_EDITOR,
+	TAU_EXTENSION_UI_NOTIFY,
+	TAU_EXTENSION_UI_SET_STATUS,
+	TAU_EXTENSION_UI_SET_WIDGET,
+	TAU_EXTENSION_UI_SET_TITLE,
+	TAU_EXTENSION_UI_SET_EDITOR_TEXT
+} tau_extension_ui_method;
+
+typedef enum {
+	TAU_EXTENSION_UI_INFO = 0,
+	TAU_EXTENSION_UI_WARNING,
+	TAU_EXTENSION_UI_ERROR
+} tau_extension_ui_level;
+
+typedef struct {
+	tau_extension_ui_method method;
+
+	/* Dialog titles and messages. */
+	const char *title;
+	const char *message;
+	const char *placeholder;
+	const char *prefill;
+
+	/* SELECT choices. Borrowed for the duration of the request. */
+	const char *const *options;
+	size_t option_count;
+
+	/* 0 means no timeout. */
+	uint32_t timeout_ms;
+
+	/* SET_STATUS, SET_WIDGET and SET_TITLE keys/text. */
+	const char *key;
+	const char *text;
+
+	/* SET_WIDGET lines. Borrowed for the duration of the request. */
+	const char *const *lines;
+	size_t line_count;
+	bool above_editor;
+
+	/* NOTIFY severity. */
+	tau_extension_ui_level level;
+} tau_extension_ui_request;
+
+typedef struct {
+	bool cancelled;
+	bool confirmed;
+	/* malloc()ed by the backend; the caller must free(). */
+	char *value;
+} tau_extension_ui_response;
+
+#define TAU_EXTENSION_UI_ABI_VERSION 1u
+
+typedef struct tau_extension_ui {
+	uint32_t abi_version;
+	void *ctx;
+	/*
+	 * Handle one UI request. Dialog responses set value/confirmed/cancelled;
+	 * fire-and-forget methods may leave the response zeroed. Return TAU_OK on
+	 * success. The backend must not retain request pointers after returning.
+	 */
+	tau_status (*request)(void *ctx, const tau_extension_ui_request *request,
+						  tau_extension_ui_response *response, tau_error *error);
+} tau_extension_ui;
+
 typedef struct tau_extension_tool {
 	uint32_t abi_version;
 	const char *name;
@@ -105,8 +184,26 @@ const tau_extension_tool *tau_extension_host_tool_at(const tau_extension_host *h
 													 size_t index);
 const char *tau_extension_host_cwd(const tau_extension_host *host);
 
+/*
+ * Install or clear the UI backend. The host copies the struct but borrows ctx.
+ * The backend must remain valid until it is replaced or the host is freed.
+ */
+tau_status tau_extension_host_set_ui(tau_extension_host *host, const tau_extension_ui *ui,
+									 tau_error *error);
+
 const char *tau_extension_context_cwd(const tau_extension_context *ctx);
 bool tau_extension_context_aborted(const tau_extension_context *ctx);
+/* True when a UI backend is installed. */
+bool tau_extension_context_has_ui(const tau_extension_context *ctx);
+
+/*
+ * Send one UI request. Without a backend, dialogs return TAU_STATUS_OK with
+ * response->cancelled set and fire-and-forget methods are no-ops. response may
+ * be NULL for fire-and-forget methods.
+ */
+tau_status tau_extension_context_ui(tau_extension_context *ctx,
+									const tau_extension_ui_request *request,
+									tau_extension_ui_response *response, tau_error *error);
 
 /* Emit a tool_execution_update event. Only valid while a tool is executing. */
 tau_status tau_extension_context_update(tau_extension_context *ctx, const char *text,

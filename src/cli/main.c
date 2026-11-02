@@ -1190,6 +1190,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		rpc_runtime.model_info = model_info;
 		rpc_runtime.max_tokens = max_tokens;
 		rpc_runtime.use_faux = use_faux;
+		rpc_runtime.extension_host = extension_host;
 		rpc_runtime.auth = &auth;
 		rpc_runtime.api_key_opt = api_key_opt;
 		rpc_runtime.base_url_override = base_url_opt;

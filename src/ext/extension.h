@@ -29,6 +29,8 @@ struct tau_extension_host {
 	void **lua_states;
 	size_t lua_count;
 	size_t lua_cap;
+	tau_extension_ui ui;
+	bool has_ui;
 };
 
 /* Internal helpers shared by the C and Lua loaders. */

@@ -3,9 +3,52 @@
 #include "tau/extension.h"
 #include "test.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static int shutdown_calls;
+static int ui_notify_calls;
+static tau_extension_ui_method ui_last_method;
+
+static char *ui_dup(const char *text) {
+	size_t len = strlen(text);
+	char *copy = (char *)malloc(len + 1);
+
+	if (copy != NULL) {
+		memcpy(copy, text, len + 1);
+	}
+	return copy;
+}
+
+static tau_status fake_ui_request(void *ctx, const tau_extension_ui_request *request,
+								  tau_extension_ui_response *response, tau_error *error) {
+	(void)ctx;
+	(void)error;
+	if (request == NULL || response == NULL) {
+		return TAU_STATUS_INVALID;
+	}
+	ui_last_method = request->method;
+	switch (request->method) {
+	case TAU_EXTENSION_UI_SELECT:
+		if (request->option_count < 2) {
+			return TAU_STATUS_STATE;
+		}
+		response->value = ui_dup(request->options[1]);
+		return response->value != NULL ? TAU_STATUS_OK : TAU_STATUS_NOMEM;
+	case TAU_EXTENSION_UI_CONFIRM:
+		response->confirmed = true;
+		return TAU_STATUS_OK;
+	case TAU_EXTENSION_UI_INPUT:
+	case TAU_EXTENSION_UI_EDITOR:
+		response->value = ui_dup("typed");
+		return response->value != NULL ? TAU_STATUS_OK : TAU_STATUS_NOMEM;
+	case TAU_EXTENSION_UI_NOTIFY:
+		ui_notify_calls++;
+		return TAU_STATUS_OK;
+	default:
+		return TAU_STATUS_OK;
+	}
+}
 
 static int c_echo(tau_extension_context *ctx, const char *arguments_json,
 				  tau_extension_result *result, void *userdata) {
@@ -41,12 +84,71 @@ static int c_cwd(tau_extension_context *ctx, const char *arguments_json,
 	return (int)tau_extension_result_set_text(result, cwd, strlen(cwd));
 }
 
+static int c_ui(tau_extension_context *ctx, const char *arguments_json,
+				tau_extension_result *result, void *userdata) {
+	const char *options[] = {"one", "two"};
+	tau_extension_ui_request request;
+	tau_extension_ui_response response;
+	tau_error error;
+	char text[128];
+	bool confirmed = false;
+
+	(void)arguments_json;
+	(void)userdata;
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_SELECT;
+	request.title = "Pick";
+	request.options = options;
+	request.option_count = 2;
+	memset(&response, 0, sizeof(response));
+	memset(&error, 0, sizeof(error));
+	if (tau_extension_context_ui(ctx, &request, &response, &error) != TAU_STATUS_OK) {
+		free(response.value);
+		return 1;
+	}
+	if (!response.cancelled && response.value != NULL) {
+		(void)snprintf(text, sizeof(text), "%s:%d", response.value,
+					   tau_extension_context_has_ui(ctx) ? 1 : 0);
+	} else {
+		(void)snprintf(text, sizeof(text), "cancelled:%d",
+					   tau_extension_context_has_ui(ctx) ? 1 : 0);
+	}
+	free(response.value);
+
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_CONFIRM;
+	request.title = "Continue?";
+	request.message = "Confirm";
+	memset(&response, 0, sizeof(response));
+	if (tau_extension_context_ui(ctx, &request, &response, &error) == TAU_STATUS_OK) {
+		confirmed = !response.cancelled && response.confirmed;
+	}
+	free(response.value);
+
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_NOTIFY;
+	request.message = "hello";
+	request.level = TAU_EXTENSION_UI_WARNING;
+	(void)tau_extension_context_ui(ctx, &request, NULL, &error);
+	{
+		char with_confirm[160];
+
+		(void)snprintf(with_confirm, sizeof(with_confirm), "%s:%c", text,
+					   confirmed ? '1' : '0');
+		return tau_extension_result_set_text(result, with_confirm,
+											 strlen(with_confirm)) == TAU_STATUS_OK
+				   ? 0
+				   : 1;
+	}
+}
+
 static int test_init(tau_extension_host *host, tau_error *error) {
 	tau_extension_tool tools[] = {
 		{TAU_EXTENSION_ABI_VERSION, "c_echo", "echo", "{\"type\":\"object\"}", c_echo, NULL},
 		{TAU_EXTENSION_ABI_VERSION, "c_error", "error", "{\"type\":\"object\"}", c_error, NULL},
 		{TAU_EXTENSION_ABI_VERSION, "c_meta", "meta", "{\"type\":\"object\"}", c_meta, NULL},
 		{TAU_EXTENSION_ABI_VERSION, "c_cwd", "cwd", "{\"type\":\"object\"}", c_cwd, NULL},
+		{TAU_EXTENSION_ABI_VERSION, "c_ui", "ui", "{\"type\":\"object\"}", c_ui, NULL},
 	};
 	size_t i;
 
@@ -106,7 +208,7 @@ int main(void) {
 	tau_extension_host *host;
 	tau_extension_host *loaded;
 	tau_error error;
-	tau_agent_tool agent_tools[4];
+	tau_agent_tool agent_tools[5];
 	size_t count = 0;
 	tau_agent_tool_result result;
 	tau_extension_tool invalid;
@@ -124,13 +226,13 @@ int main(void) {
 	shutdown_calls = 0;
 	status = tau_extension_host_load(host, test_init, test_shutdown, &error);
 	TAU_CHECK_INT_EQ(status, TAU_STATUS_OK);
-	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 4);
+	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 5);
 	TAU_CHECK_STR_EQ(tau_extension_host_tool_at(host, 0)->name, "c_echo");
 	TAU_CHECK_STR_EQ(tau_extension_host_tool_at(host, 0)->description, "echo");
 
-	TAU_CHECK_INT_EQ(tau_extension_host_append_agent_tools(host, agent_tools, 4, &count, NULL),
+	TAU_CHECK_INT_EQ(tau_extension_host_append_agent_tools(host, agent_tools, 5, &count, NULL),
 					 TAU_OK);
-	TAU_CHECK_INT_EQ(count, 4);
+	TAU_CHECK_INT_EQ(count, 5);
 	TAU_CHECK_STR_EQ(agent_tools[0].name, "c_echo");
 	TAU_CHECK(agent_tools[0].execute != NULL);
 	TAU_CHECK(agent_tools[0].start == NULL);
@@ -158,6 +260,44 @@ int main(void) {
 	tau_agent_tool_result_init(&result);
 	TAU_CHECK_INT_EQ(call_tool(&agent_tools[3], "{}", &result), TAU_OK);
 	TAU_CHECK_STR_EQ(result.text, "/tmp/tau-ext-test");
+	tau_agent_tool_result_free(&result);
+
+	/* Without a backend, dialogs cancel and notifications are dropped. */
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(call_tool(&agent_tools[4], "{}", &result), TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "cancelled:0:0");
+	tau_agent_tool_result_free(&result);
+
+	{
+		tau_extension_ui invalid_ui;
+		tau_extension_ui ui;
+
+		memset(&invalid_ui, 0, sizeof(invalid_ui));
+		invalid_ui.abi_version = TAU_EXTENSION_UI_ABI_VERSION + 1;
+		invalid_ui.request = fake_ui_request;
+		TAU_CHECK_INT_EQ(tau_extension_host_set_ui(host, &invalid_ui, &error),
+						 TAU_STATUS_INVALID);
+		TAU_CHECK(error.message[0] != '\0');
+
+		memset(&ui, 0, sizeof(ui));
+		ui.abi_version = TAU_EXTENSION_UI_ABI_VERSION;
+		ui.request = fake_ui_request;
+		TAU_CHECK_INT_EQ(tau_extension_host_set_ui(host, &ui, &error), TAU_STATUS_OK);
+	}
+
+	ui_notify_calls = 0;
+	ui_last_method = TAU_EXTENSION_UI_SELECT;
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(call_tool(&agent_tools[4], "{}", &result), TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "two:1:1");
+	TAU_CHECK_INT_EQ(ui_notify_calls, 1);
+	TAU_CHECK_INT_EQ(ui_last_method, TAU_EXTENSION_UI_NOTIFY);
+	tau_agent_tool_result_free(&result);
+
+	TAU_CHECK_INT_EQ(tau_extension_host_set_ui(host, NULL, &error), TAU_STATUS_OK);
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(call_tool(&agent_tools[4], "{}", &result), TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "cancelled:0:0");
 	tau_agent_tool_result_free(&result);
 
 	{

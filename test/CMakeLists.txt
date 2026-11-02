@@ -148,6 +148,11 @@ if(Python3_Interpreter_FOUND)
 		${CMAKE_CURRENT_SOURCE_DIR}/rpc_bash_abort.py $<TARGET_FILE:tau>)
 	add_test(NAME cli_rpc_bash_context COMMAND ${Python3_EXECUTABLE}
 		${CMAKE_CURRENT_SOURCE_DIR}/rpc_bash_context.py $<TARGET_FILE:tau>)
+	if(TAU_LUA_FOUND)
+		add_test(NAME cli_rpc_extension_ui COMMAND ${Python3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/rpc_extension_ui.py $<TARGET_FILE:tau>)
+		set_tests_properties(cli_rpc_extension_ui PROPERTIES TIMEOUT 60)
+	endif()
 endif()
 
 if(NODE_EXECUTABLE AND TAU_PI_RPC_CLIENT AND EXISTS "${TAU_PI_RPC_CLIENT}")

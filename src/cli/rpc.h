@@ -40,6 +40,8 @@ typedef struct {
 	const tau_ai_model *model_info;
 	uint32_t max_tokens;
 	bool use_faux;
+	/* Optional extension host for UI requests in RPC mode. */
+	struct tau_extension_host *extension_host;
 
 	/* Model switching state. The CLI owns auth, faux and their flags. */
 	tau_ai_auth *auth;

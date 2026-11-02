@@ -47,6 +47,358 @@ static void sandbox_globals(lua_State *L) {
 	}
 }
 
+/*
+ * The current tool context is stored in the Lua registry only while execute is
+ * running. UI closures are created per call, so a stored closure cannot use a
+ * stale stack pointer after the tool returns.
+ */
+static const char lua_ui_ctx_key;
+
+static tau_extension_context *lua_ui_ctx(lua_State *L) {
+	tau_extension_context *ctx;
+
+	lua_rawgetp(L, LUA_REGISTRYINDEX, &lua_ui_ctx_key);
+	ctx = (tau_extension_context *)lua_touserdata(L, -1);
+	lua_pop(L, 1);
+	if (ctx == NULL) {
+		luaL_error(L, "ui is only available while a tool is executing");
+	}
+	return ctx;
+}
+
+static tau_status lua_ui_send(tau_extension_context *ctx,
+							  const tau_extension_ui_request *request,
+							  tau_extension_ui_response *response, tau_error *error) {
+	memset(error, 0, sizeof(*error));
+	return tau_extension_context_ui(ctx, request, response, error);
+}
+
+static int lua_ui_fail(lua_State *L, tau_status status, const tau_error *error) {
+	if (status == TAU_STATUS_OK) {
+		return 0;
+	}
+	return luaL_error(L, "ui request failed: %s",
+					  error != NULL && error->message[0] != '\0' ? error->message
+																 : "unknown error");
+}
+
+static uint32_t lua_ui_timeout(lua_State *L, int index) {
+	lua_Integer value;
+
+	if (lua_isnoneornil(L, index)) {
+		return 0;
+	}
+	value = luaL_checkinteger(L, index);
+	if (value < 0 || value > (lua_Integer)UINT32_MAX) {
+		luaL_error(L, "ui timeout must be between 0 and %u", (unsigned)UINT32_MAX);
+	}
+	return (uint32_t)value;
+}
+
+static int lua_ui_select(lua_State *L) {
+	tau_extension_context *ctx = lua_ui_ctx(L);
+	tau_extension_ui_request request;
+	tau_extension_ui_response response;
+	tau_error error;
+	tau_status status;
+	const char *title = luaL_checkstring(L, 1);
+	const char **options = NULL;
+	uint32_t timeout;
+	size_t count;
+	size_t i;
+
+	luaL_checktype(L, 2, LUA_TTABLE);
+	timeout = lua_ui_timeout(L, 3);
+	count = lua_rawlen(L, 2);
+	if (count != 0) {
+		options = (const char **)calloc(count, sizeof(*options));
+		if (options == NULL) {
+			return luaL_error(L, "out of memory reading ui.select options");
+		}
+	}
+	for (i = 0; i < count; i++) {
+		lua_rawgeti(L, 2, (lua_Integer)(i + 1));
+		if (!lua_isstring(L, -1)) {
+			free(options);
+			return luaL_error(L, "ui.select options must be strings");
+		}
+		options[i] = lua_tostring(L, -1);
+		lua_pop(L, 1);
+	}
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_SELECT;
+	request.title = title;
+	request.options = options;
+	request.option_count = count;
+	request.timeout_ms = timeout;
+	memset(&response, 0, sizeof(response));
+	status = lua_ui_send(ctx, &request, &response, &error);
+	free(options);
+	if (status != TAU_STATUS_OK) {
+		free(response.value);
+		return lua_ui_fail(L, status, &error);
+	}
+	if (response.cancelled || response.value == NULL) {
+		free(response.value);
+		lua_pushnil(L);
+	} else {
+		lua_pushstring(L, response.value);
+		free(response.value);
+	}
+	return 1;
+}
+
+static int lua_ui_confirm(lua_State *L) {
+	tau_extension_context *ctx = lua_ui_ctx(L);
+	tau_extension_ui_request request;
+	tau_extension_ui_response response;
+	tau_error error;
+	tau_status status;
+	const char *title = luaL_checkstring(L, 1);
+	const char *message = luaL_checkstring(L, 2);
+
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_CONFIRM;
+	request.title = title;
+	request.message = message;
+	request.timeout_ms = lua_ui_timeout(L, 3);
+	memset(&response, 0, sizeof(response));
+	status = lua_ui_send(ctx, &request, &response, &error);
+	free(response.value);
+	if (status != TAU_STATUS_OK) {
+		return lua_ui_fail(L, status, &error);
+	}
+	lua_pushboolean(L, !response.cancelled && response.confirmed);
+	return 1;
+}
+
+static int lua_ui_input(lua_State *L) {
+	tau_extension_context *ctx = lua_ui_ctx(L);
+	tau_extension_ui_request request;
+	tau_extension_ui_response response;
+	tau_error error;
+	tau_status status;
+	const char *title = luaL_checkstring(L, 1);
+	const char *placeholder = luaL_optstring(L, 2, NULL);
+
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_INPUT;
+	request.title = title;
+	request.placeholder = placeholder;
+	request.timeout_ms = lua_ui_timeout(L, 3);
+	memset(&response, 0, sizeof(response));
+	status = lua_ui_send(ctx, &request, &response, &error);
+	if (status != TAU_STATUS_OK) {
+		free(response.value);
+		return lua_ui_fail(L, status, &error);
+	}
+	if (response.cancelled || response.value == NULL) {
+		free(response.value);
+		lua_pushnil(L);
+	} else {
+		lua_pushstring(L, response.value);
+		free(response.value);
+	}
+	return 1;
+}
+
+static int lua_ui_editor(lua_State *L) {
+	tau_extension_context *ctx = lua_ui_ctx(L);
+	tau_extension_ui_request request;
+	tau_extension_ui_response response;
+	tau_error error;
+	tau_status status;
+	const char *title = luaL_checkstring(L, 1);
+	const char *prefill = luaL_optstring(L, 2, NULL);
+
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_EDITOR;
+	request.title = title;
+	request.prefill = prefill;
+	memset(&response, 0, sizeof(response));
+	status = lua_ui_send(ctx, &request, &response, &error);
+	if (status != TAU_STATUS_OK) {
+		free(response.value);
+		return lua_ui_fail(L, status, &error);
+	}
+	if (response.cancelled || response.value == NULL) {
+		free(response.value);
+		lua_pushnil(L);
+	} else {
+		lua_pushstring(L, response.value);
+		free(response.value);
+	}
+	return 1;
+}
+
+static int lua_ui_notify(lua_State *L) {
+	tau_extension_context *ctx = lua_ui_ctx(L);
+	tau_extension_ui_request request;
+	tau_extension_ui_response response;
+	tau_error error;
+	tau_status status;
+	const char *message = luaL_checkstring(L, 1);
+	const char *level = luaL_optstring(L, 2, "info");
+
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_NOTIFY;
+	request.message = message;
+	if (strcmp(level, "warning") == 0) {
+		request.level = TAU_EXTENSION_UI_WARNING;
+	} else if (strcmp(level, "error") == 0) {
+		request.level = TAU_EXTENSION_UI_ERROR;
+	} else if (strcmp(level, "info") != 0) {
+		return luaL_error(L, "ui.notify level must be info, warning or error");
+	}
+	memset(&response, 0, sizeof(response));
+	status = lua_ui_send(ctx, &request, &response, &error);
+	free(response.value);
+	if (status != TAU_STATUS_OK) {
+		return lua_ui_fail(L, status, &error);
+	}
+	lua_pushboolean(L, 1);
+	return 1;
+}
+
+static int lua_ui_set_status(lua_State *L) {
+	tau_extension_context *ctx = lua_ui_ctx(L);
+	tau_extension_ui_request request;
+	tau_extension_ui_response response;
+	tau_error error;
+	tau_status status;
+	const char *key = luaL_checkstring(L, 1);
+	const char *text = NULL;
+
+	if (!lua_isnoneornil(L, 2)) {
+		text = luaL_checkstring(L, 2);
+	}
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_SET_STATUS;
+	request.key = key;
+	request.text = text;
+	memset(&response, 0, sizeof(response));
+	status = lua_ui_send(ctx, &request, &response, &error);
+	free(response.value);
+	if (status != TAU_STATUS_OK) {
+		return lua_ui_fail(L, status, &error);
+	}
+	lua_pushboolean(L, 1);
+	return 1;
+}
+
+static int lua_ui_set_widget(lua_State *L) {
+	tau_extension_context *ctx = lua_ui_ctx(L);
+	tau_extension_ui_request request;
+	tau_extension_ui_response response;
+	tau_error error;
+	tau_status status;
+	const char *key = luaL_checkstring(L, 1);
+	const char **lines = NULL;
+	size_t count = 0;
+	size_t i;
+
+	if (!lua_isnoneornil(L, 2)) {
+		luaL_checktype(L, 2, LUA_TTABLE);
+		count = lua_rawlen(L, 2);
+		if (count != 0) {
+			lines = (const char **)calloc(count, sizeof(*lines));
+			if (lines == NULL) {
+				return luaL_error(L, "out of memory reading ui.set_widget lines");
+			}
+		}
+		for (i = 0; i < count; i++) {
+			lua_rawgeti(L, 2, (lua_Integer)(i + 1));
+			if (!lua_isstring(L, -1)) {
+				free(lines);
+				return luaL_error(L, "ui.set_widget lines must be strings");
+			}
+			lines[i] = lua_tostring(L, -1);
+			lua_pop(L, 1);
+		}
+	}
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_SET_WIDGET;
+	request.key = key;
+	request.lines = lines;
+	request.line_count = count;
+	request.above_editor = lua_toboolean(L, 3) != 0;
+	memset(&response, 0, sizeof(response));
+	status = lua_ui_send(ctx, &request, &response, &error);
+	free(lines);
+	if (status != TAU_STATUS_OK) {
+		free(response.value);
+		return lua_ui_fail(L, status, &error);
+	}
+	lua_pushboolean(L, 1);
+	return 1;
+}
+
+static int lua_ui_set_title(lua_State *L) {
+	tau_extension_context *ctx = lua_ui_ctx(L);
+	tau_extension_ui_request request;
+	tau_extension_ui_response response;
+	tau_error error;
+	tau_status status;
+	const char *title = luaL_checkstring(L, 1);
+
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_SET_TITLE;
+	request.title = title;
+	memset(&response, 0, sizeof(response));
+	status = lua_ui_send(ctx, &request, &response, &error);
+	free(response.value);
+	if (status != TAU_STATUS_OK) {
+		return lua_ui_fail(L, status, &error);
+	}
+	lua_pushboolean(L, 1);
+	return 1;
+}
+
+static int lua_ui_set_editor_text(lua_State *L) {
+	tau_extension_context *ctx = lua_ui_ctx(L);
+	tau_extension_ui_request request;
+	tau_extension_ui_response response;
+	tau_error error;
+	tau_status status;
+	const char *text = luaL_checkstring(L, 1);
+
+	memset(&request, 0, sizeof(request));
+	request.method = TAU_EXTENSION_UI_SET_EDITOR_TEXT;
+	request.text = text;
+	memset(&response, 0, sizeof(response));
+	status = lua_ui_send(ctx, &request, &response, &error);
+	free(response.value);
+	if (status != TAU_STATUS_OK) {
+		return lua_ui_fail(L, status, &error);
+	}
+	lua_pushboolean(L, 1);
+	return 1;
+}
+
+static void push_ui_table(lua_State *L, tau_extension_context *ctx) {
+	lua_newtable(L);
+	lua_pushboolean(L, tau_extension_context_has_ui(ctx));
+	lua_setfield(L, -2, "available");
+	lua_pushcfunction(L, lua_ui_select);
+	lua_setfield(L, -2, "select");
+	lua_pushcfunction(L, lua_ui_confirm);
+	lua_setfield(L, -2, "confirm");
+	lua_pushcfunction(L, lua_ui_input);
+	lua_setfield(L, -2, "input");
+	lua_pushcfunction(L, lua_ui_editor);
+	lua_setfield(L, -2, "editor");
+	lua_pushcfunction(L, lua_ui_notify);
+	lua_setfield(L, -2, "notify");
+	lua_pushcfunction(L, lua_ui_set_status);
+	lua_setfield(L, -2, "set_status");
+	lua_pushcfunction(L, lua_ui_set_widget);
+	lua_setfield(L, -2, "set_widget");
+	lua_pushcfunction(L, lua_ui_set_title);
+	lua_setfield(L, -2, "set_title");
+	lua_pushcfunction(L, lua_ui_set_editor_text);
+	lua_setfield(L, -2, "set_editor_text");
+}
+
 static int lua_tool_execute(tau_extension_context *ctx, const char *arguments_json,
 							tau_extension_result *result, void *userdata) {
 	tau_lua_tool *tool = (tau_lua_tool *)userdata;
@@ -65,7 +417,13 @@ static int lua_tool_execute(tau_extension_context *ctx, const char *arguments_js
 	lua_pushstring(L, tau_extension_context_cwd(ctx) != NULL ? tau_extension_context_cwd(ctx)
 															  : "");
 	lua_setfield(L, -2, "cwd");
+	lua_pushlightuserdata(L, ctx);
+	lua_rawsetp(L, LUA_REGISTRYINDEX, &lua_ui_ctx_key);
+	push_ui_table(L, ctx);
+	lua_setfield(L, -2, "ui");
 	rc = lua_pcall(L, 1, 1, 0);
+	lua_pushnil(L);
+	lua_rawsetp(L, LUA_REGISTRYINDEX, &lua_ui_ctx_key);
 	if (rc != LUA_OK) {
 		const char *detail = lua_tostring(L, -1);
 		(void)tau_extension_result_set_error(result, detail != NULL ? detail : "Lua tool failed",

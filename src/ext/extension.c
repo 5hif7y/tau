@@ -386,6 +386,78 @@ const char *tau_extension_host_cwd(const tau_extension_host *host) {
 	return host != NULL ? host->cwd : NULL;
 }
 
+tau_status tau_extension_host_set_ui(tau_extension_host *host, const tau_extension_ui *ui,
+									 tau_error *error) {
+	if (host == NULL) {
+		set_public_error(error, TAU_ERR_INVALID, "extension host is null");
+		return TAU_STATUS_INVALID;
+	}
+	if (ui == NULL) {
+		memset(&host->ui, 0, sizeof(host->ui));
+		host->has_ui = false;
+		return TAU_STATUS_OK;
+	}
+	if (ui->abi_version != TAU_EXTENSION_UI_ABI_VERSION) {
+		tau_err err;
+
+		tau_err_clear(&err);
+		tau_err_set(&err, TAU_ERR_INVALID, "extension",
+					"UI ABI version %u is not supported (expected %u)",
+					(unsigned)ui->abi_version, (unsigned)TAU_EXTENSION_UI_ABI_VERSION);
+		tau_extension__set_public_error(error, &err);
+		return TAU_STATUS_INVALID;
+	}
+	if (ui->request == NULL) {
+		set_public_error(error, TAU_ERR_INVALID, "UI backend requires a request callback");
+		return TAU_STATUS_INVALID;
+	}
+	host->ui = *ui;
+	host->has_ui = true;
+	return TAU_STATUS_OK;
+}
+
+static bool ui_method_is_dialog(tau_extension_ui_method method) {
+	return method == TAU_EXTENSION_UI_SELECT || method == TAU_EXTENSION_UI_CONFIRM ||
+		   method == TAU_EXTENSION_UI_INPUT || method == TAU_EXTENSION_UI_EDITOR;
+}
+
+bool tau_extension_context_has_ui(const tau_extension_context *ctx) {
+	return ctx != NULL && ctx->host != NULL && ctx->host->has_ui &&
+		   ctx->host->ui.request != NULL;
+}
+
+tau_status tau_extension_context_ui(tau_extension_context *ctx,
+									const tau_extension_ui_request *request,
+									tau_extension_ui_response *response, tau_error *error) {
+	tau_extension_ui_response local;
+	tau_status status;
+
+	if (ctx == NULL || ctx->host == NULL || request == NULL) {
+		set_public_error(error, TAU_ERR_INVALID, "invalid extension UI request");
+		return TAU_STATUS_INVALID;
+	}
+	if (response == NULL) {
+		if (ui_method_is_dialog(request->method)) {
+			set_public_error(error, TAU_ERR_INVALID, "dialog UI request requires a response");
+			return TAU_STATUS_INVALID;
+		}
+		response = &local;
+	}
+	memset(response, 0, sizeof(*response));
+	if (!tau_extension_context_has_ui(ctx)) {
+		/* Non-interactive modes have no client: cancel dialogs and drop
+		 * notifications. */
+		response->cancelled = ui_method_is_dialog(request->method);
+		return TAU_STATUS_OK;
+	}
+	status = ctx->host->ui.request(ctx->host->ui.ctx, request, response, error);
+	if (status != TAU_STATUS_OK && response->value != NULL) {
+		free(response->value);
+		response->value = NULL;
+	}
+	return status;
+}
+
 tau_status tau_extension_host_load_c(tau_extension_host *host, const char *path,
 									 tau_error *error) {
 #if defined(__unix__) || defined(__APPLE__)

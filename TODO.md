@@ -1,11 +1,12 @@
 # TODO - pendientes de tau
 
-Fecha: 2026-11-01
-Estado: M0-M5 completados para el alcance non-interactive. Primera rebanada de
-M8 completada con el host de extensiones C/Lua (ABI versionada, Lua 5.4
-opcional, `--extension`). Última rebanada funcional publicada: `ad97d38`, con
-CI verde en los seis jobs (Linux gcc/clang Debug y Release, Linux clang
-ASan/UBSan y macOS clang).
+Fecha: 2026-11-02
+Estado: M0-M5 completados para el alcance non-interactive. M8 avanza con el
+host de extensiones C/Lua (ABI versionada, Lua 5.4 opcional, `--extension`) y
+la UI de extensiones (`extension_ui_*`) para RPC y API C. Última rebanada
+funcional publicada: `ad97d38`, con CI verde en los seis jobs (Linux
+gcc/clang Debug y Release, Linux clang ASan/UBSan y macOS clang). La rebanada
+de UI está verificada localmente y pendiente de publicar.
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -26,28 +27,34 @@ reanudación está en `PLAN-1.md`.
 - Host de extensiones C/Lua de M8: ABI `TAU_EXTENSION_ABI_VERSION 1`,
   `tau_extension_host_*`, `--extension <path>`, carga `.so` con `dlopen` y
   scripts Lua 5.4 opcionales (`TAU_WITH_LUA=OFF` compila sin Lua).
+- UI de extensiones C/Lua: `tau_extension_ui_*`, `args.ui` en Lua,
+  `extension_ui_request`/`extension_ui_response` en RPC, cancelación por
+  abort/EOF/timeout y no-ops en `--print`/`--mode json`.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
-- 79/79 tests en local, incluidos los tests nuevos de extensiones C/Lua.
-- CI Linux y macOS verde para `ad97d38` en los seis jobs.
+- 80/80 tests en local con Lua, Python y Node; 78/78 con `TAU_WITH_LUA=OFF`.
+- CI Linux y macOS verde para `ad97d38` en los seis jobs; la rebanada de UI
+  está pendiente de publicar.
 
 ## Pendientes opcionales non-interactive
 
-1. **`extension_ui_*`**: exponer los eventos de UI al host de extensiones C/Lua.
-   La compatibilidad con extensiones TypeScript queda fuera de alcance.
+1. **Comandos de extensión**: registrar comandos además de tools. La
+   compatibilidad con extensiones TypeScript queda fuera de alcance.
+2. **MCP**: cliente stdio y HTTP streamable; exponer tools/resources al agente.
+3. **Lua**: cuotas de CPU/memoria y sandbox reforzado. Si se mantiene
+   codemode, ese sandbox debe cubrirlo (sin QuickJS/JavaScript).
 
 ## Hitos diferidos
 
-2. **M6 (TUI)**: retomar después de validar o aceptar los pendientes
+4. **M6 (TUI)**: retomar después de validar o aceptar los pendientes
    non-interactive. Incluye raw mode/`termios`, renderer diferencial, editor,
    Markdown, keybindings, temas y `interactive-mode`.
-3. **M7 (providers/auth)**: `openai-responses`, Azure, Google, Vertex, Mistral,
+5. **M7 (providers/auth)**: `openai-responses`, Azure, Google, Vertex, Mistral,
    Bedrock con SigV4, Codex con SSE/WebSocket, OAuth (PKCE, device code,
    refresh/storage) y catálogo con búsqueda difusa. DeepSeek ya está hecho.
-4. **M8 (extensiones/MCP/codemode)**: host C/Lua completado en su primera
-   rebanada. Falta cliente MCP stdio/HTTP, tools/resources, `extension_ui_*`,
-   límites de CPU/memoria y sandbox reforzado para Lua; si se mantiene
-   codemode, ese sandbox debe cubrirlo (sin QuickJS/JavaScript).
-5. **M9 (plataformas/endurecimiento)**: Windows, `kqueue` opcional en macOS,
+6. **M8 (extensiones/MCP/codemode)**: host C/Lua y UI completados. Falta
+   comandos de extensión, cliente MCP stdio/HTTP, tools/resources, límites de
+   CPU/memoria y sandbox reforzado para Lua.
+7. **M9 (plataformas/endurecimiento)**: Windows, `kqueue` opcional en macOS,
    fuzzing continuo, valgrind, empaquetado/instalación y documentación de
    migración.
 
@@ -88,8 +95,8 @@ reanudación está en `PLAN-1.md`.
 - **Writer de stdout**: cola acotada a 16 MiB; una cola llena devuelve
   `TAU_ERR_AGAIN`. `close` puede esperar si el consumidor nunca drena el pipe.
 - **Extensiones**: sólo C y Lua. No se implementan TypeScript, JavaScript,
-  QuickJS ni bundles npm. La primera rebanada expone tools, no comandos ni
-  `extension_ui_*`; Lua no tiene cuotas de CPU/memoria todavía.
+  QuickJS ni bundles npm. El host expone tools y UI, pero no comandos; Lua no
+  tiene cuotas de CPU/memoria todavía.
 
 ## Verificación
 
@@ -109,4 +116,4 @@ ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
 - `PLAN-1.md`: plan de acción inmediato y checklist histórico.
 - `docs/PORT-PLAN.md`: plan completo M0-M9 y divergencias aceptadas.
 - `README.md`: superficie de usuario y límites.
-- `RESUMEN-46.md`: último resumen de implementación (host de extensiones C/Lua).
+- `RESUMEN-47.md`: último resumen de implementación (UI de extensiones C/Lua).
