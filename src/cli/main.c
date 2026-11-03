@@ -423,6 +423,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	tau_str built_prompt;
 	tau_str expanded_prompt;
 	tau_str expanded_skill;
+	tau_str command_prompt;
 	tau_prompt_templates prompt_templates;
 	tau_skills skills;
 	json_event_output out;
@@ -470,6 +471,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	tau_str_init(&built_prompt);
 	tau_str_init(&expanded_prompt);
 	tau_str_init(&expanded_skill);
+	tau_str_init(&command_prompt);
 	tau_prompt_templates_init(&prompt_templates);
 	tau_skills_init(&skills);
 	tau_coding_tools_init(&tools);
@@ -726,6 +728,50 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 				exit_code = 2;
 				goto cleanup;
 			}
+		}
+	}
+	if (!compact && !rpc && prompt != NULL && extension_host != NULL) {
+		const char *command_args = NULL;
+		const tau_extension_command *command =
+			tau_extension_host__match_command(extension_host, prompt, &command_args);
+
+		if (command != NULL) {
+			tau_extension_command_result *command_result;
+			tau_error command_error;
+			const char *command_error_text;
+			const char *command_prompt_text;
+
+			memset(&command_error, 0, sizeof(command_error));
+			command_result = tau_extension_host_execute_command(
+				extension_host, command->name, command_args, &command_error);
+			if (command_result == NULL) {
+				fprintf(stderr, "tau: %s\n",
+						command_error.message[0] != '\0' ? command_error.message
+														 : "extension command failed");
+				exit_code = 2;
+				goto cleanup;
+			}
+			command_error_text = tau_extension_command_result_error(command_result);
+			if (command_error_text != NULL && command_error_text[0] != '\0') {
+				fprintf(stderr, "tau: %s\n", command_error_text);
+				tau_extension_command_result_free(command_result);
+				exit_code = 1;
+				goto cleanup;
+			}
+			command_prompt_text = tau_extension_command_result_prompt(command_result);
+			if (command_prompt_text == NULL || command_prompt_text[0] == '\0') {
+				tau_extension_command_result_free(command_result);
+				exit_code = 0;
+				goto cleanup;
+			}
+			rc = tau_str_set(&command_prompt, command_prompt_text,
+							 strlen(command_prompt_text), &err);
+			tau_extension_command_result_free(command_result);
+			if (rc != TAU_OK) {
+				fprintf(stderr, "tau: %s\n", err.message);
+				goto cleanup;
+			}
+			prompt = command_prompt.data;
 		}
 	}
 	rc = tau_settings_load_trusted(cwd.data, false, &settings, &err);
@@ -1302,6 +1348,7 @@ cleanup:
 	tau_prompt_templates_free(&prompt_templates);
 	tau_str_free(&expanded_skill);
 	tau_str_free(&expanded_prompt);
+	tau_str_free(&command_prompt);
 	free(skill_paths);
 	free(prompt_template_paths);
 	free(file_paths);

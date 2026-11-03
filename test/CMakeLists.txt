@@ -152,6 +152,9 @@ if(Python3_Interpreter_FOUND)
 		add_test(NAME cli_rpc_extension_ui COMMAND ${Python3_EXECUTABLE}
 			${CMAKE_CURRENT_SOURCE_DIR}/rpc_extension_ui.py $<TARGET_FILE:tau>)
 		set_tests_properties(cli_rpc_extension_ui PROPERTIES TIMEOUT 60)
+		add_test(NAME cli_rpc_extension_commands COMMAND ${Python3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/rpc_extension_commands.py $<TARGET_FILE:tau>)
+		set_tests_properties(cli_rpc_extension_commands PROPERTIES TIMEOUT 60)
 	endif()
 endif()
 

@@ -13,6 +13,7 @@
 #include "core/str.h"
 #include "core/uuid.h"
 #include "core/vec.h"
+#include "ext/extension.h"
 #include "platform/fs.h"
 #include "platform/path.h"
 #include "platform/signal.h"
@@ -72,6 +73,9 @@ typedef struct {
 	 * control commands while they wait for a response. */
 	tau_agent *ui_agent;
 	rpc_event_output *ui_out;
+	/* Set by an abort control while a command owns a UI request and no agent
+	 * exists to abort. */
+	bool ui_cancel;
 } rpc_state;
 
 /*
@@ -743,6 +747,10 @@ static int rpc_ui_wait(rpc_state *state, const char *id, uint32_t timeout_ms,
 					   tau_extension_ui_response *response, tau_err *err) {
 	uint64_t deadline = timeout_ms != 0 ? tau_now_ms() + (uint64_t)timeout_ms : 0;
 
+	if (state->ui_cancel) {
+		response->cancelled = true;
+		return TAU_OK;
+	}
 	for (;;) {
 		bool eof = false;
 		bool timed_out = false;
@@ -769,7 +777,7 @@ static int rpc_ui_wait(rpc_state *state, const char *id, uint32_t timeout_ms,
 			if (timed_out || eof || err == NULL || err->code == TAU_OK) {
 				response->cancelled = true;
 			}
-			if (eof) {
+			if (eof && state->ui_agent != NULL) {
 				tau_agent_abort(state->ui_agent);
 			}
 			return err != NULL && err->code != TAU_OK ? err->code : TAU_OK;
@@ -838,8 +846,11 @@ static int rpc_ui_wait(rpc_state *state, const char *id, uint32_t timeout_ms,
 			}
 			return TAU_ERR_IO;
 		}
-		if (rpc_stop_signal != 0 || tau_agent_aborted(state->ui_agent)) {
-			tau_agent_abort(state->ui_agent);
+		if (rpc_stop_signal != 0 || state->ui_cancel ||
+			(state->ui_agent != NULL && tau_agent_aborted(state->ui_agent))) {
+			if (state->ui_agent != NULL) {
+				tau_agent_abort(state->ui_agent);
+			}
 			response->cancelled = true;
 			return TAU_OK;
 		}
@@ -872,7 +883,7 @@ static tau_status rpc_ui_request(void *ctx, const tau_extension_ui_request *requ
 		return TAU_STATUS_INVALID;
 	}
 	dialog = rpc_ui_is_dialog(request->method);
-	if (state->ui_out == NULL || state->ui_agent == NULL || state->ui_out->failed) {
+	if (state->ui_out == NULL || state->ui_out->failed || state->ui_cancel) {
 		if (response != NULL && dialog) {
 			response->cancelled = true;
 		}
@@ -1920,6 +1931,10 @@ static int send_prompt_started(const char *id, tau_err *err) {
 	return send_disposition(id, "prompt", "started", err);
 }
 
+static int send_prompt_handled(const char *id, tau_err *err) {
+	return send_disposition(id, "prompt", "handled", err);
+}
+
 static yyjson_val *rpc_images_value(const tau_json *json) {
 	yyjson_doc *doc = json != NULL ? (yyjson_doc *)json->doc : NULL;
 	yyjson_val *root = doc != NULL ? yyjson_doc_get_root(doc) : NULL;
@@ -2133,39 +2148,16 @@ static int enqueue_pending_messages(tau_agent *agent, const tau_vec *queue, bool
 	return TAU_OK;
 }
 
-static int rpc_prompt(rpc_state *state, const tau_json *json, const char *id, const char *message,
-					  tau_err *err) {
+static int rpc_run_prompt_message(rpc_state *state, const char *id,
+								   const tau_ai_message *prompt_message, tau_err *err) {
 	tau_ai_message *history = NULL;
 	size_t history_len = 0;
 	tau_agent_config config;
 	tau_agent *agent = NULL;
-	tau_ai_message prompt_message;
-	tau_str expanded;
 	bool responded = false;
 	bool aborted = false;
 	rpc_event_output out;
 	int rc;
-
-	if ((message == NULL || message[0] == '\0') && !rpc_has_images(json)) {
-		return send_error(id, "prompt", "Prompt message cannot be empty", err);
-	}
-	tau_str_init(&expanded);
-	rc = expand_rpc_text(state->runtime, message != NULL ? message : "", &expanded, err);
-	if (rc != TAU_OK) {
-		tau_str_free(&expanded);
-		return send_error(id, "prompt", error_text(err, "prompt expansion failed"), err);
-	}
-	rc = make_queued_message(&expanded, json, state->runtime->model_info, &prompt_message, err);
-	if (rc != TAU_OK) {
-		tau_str_free(&expanded);
-		return send_error(id, "prompt", error_text(err, "invalid prompt input"), err);
-	}
-	rc = compact_before_prompt(state, err);
-	if (rc != TAU_OK) {
-		tau_ai_message_free(&prompt_message);
-		tau_str_free(&expanded);
-		return send_error(id, "prompt", error_text(err, "compaction failed"), err);
-	}
 
 	memset(&out, 0, sizeof(out));
 	out.state = state;
@@ -2189,13 +2181,12 @@ static int rpc_prompt(rpc_state *state, const tau_json *json, const char *id, co
 
 	agent = tau_agent_new(&config, err);
 	if (agent == NULL) {
-		tau_ai_message_free(&prompt_message);
-		tau_str_free(&expanded);
 		return send_error(id, "prompt", error_text(err, "failed to create agent"), err);
 	}
 	out.agent = agent;
 	state->ui_agent = agent;
 	state->ui_out = &out;
+	state->ui_cancel = false;
 	rc = tau_session_active_messages(state->runtime->session, &history, &history_len, err);
 	if (rc == TAU_OK && history_len != 0) {
 		rc = tau_agent_append_messages(agent, history, history_len, err);
@@ -2222,15 +2213,14 @@ static int rpc_prompt(rpc_state *state, const tau_json *json, const char *id, co
 		}
 	}
 	if (rc == TAU_OK) {
-		rc = tau_agent_prompt_message(agent, &prompt_message, err);
+		rc = tau_agent_prompt_message(agent, prompt_message, err);
 	}
 	state->streaming = false;
 	aborted = tau_agent_aborted(agent);
 	state->ui_agent = NULL;
 	state->ui_out = NULL;
+	state->ui_cancel = false;
 	tau_agent_free(agent);
-	tau_ai_message_free(&prompt_message);
-	tau_str_free(&expanded);
 	if (out.failed) {
 		if (out.error.code != TAU_OK) {
 			*err = out.error;
@@ -2257,6 +2247,107 @@ static int rpc_prompt(rpc_state *state, const tau_json *json, const char *id, co
 		tau_err_clear(err);
 	}
 	return TAU_OK;
+}
+
+static int rpc_prompt_text(rpc_state *state, const char *id, const char *text,
+						   const tau_json *json, tau_err *err) {
+	tau_ai_message prompt_message;
+	tau_str expanded;
+	int rc;
+
+	tau_str_init(&expanded);
+	rc = expand_rpc_text(state->runtime, text != NULL ? text : "", &expanded, err);
+	if (rc != TAU_OK) {
+		tau_str_free(&expanded);
+		return send_error(id, "prompt", error_text(err, "prompt expansion failed"), err);
+	}
+	rc = make_queued_message(&expanded, json, state->runtime->model_info, &prompt_message, err);
+	if (rc != TAU_OK) {
+		tau_str_free(&expanded);
+		return send_error(id, "prompt", error_text(err, "invalid prompt input"), err);
+	}
+	rc = compact_before_prompt(state, err);
+	if (rc != TAU_OK) {
+		tau_ai_message_free(&prompt_message);
+		tau_str_free(&expanded);
+		return send_error(id, "prompt", error_text(err, "compaction failed"), err);
+	}
+	rc = rpc_run_prompt_message(state, id, &prompt_message, err);
+	tau_ai_message_free(&prompt_message);
+	tau_str_free(&expanded);
+	return rc;
+}
+
+static int rpc_run_extension_command(rpc_state *state, const char *id,
+									 const tau_extension_command *command,
+									 const char *args, tau_err *err) {
+	tau_extension_command_result *result;
+	tau_error command_error;
+	rpc_event_output out;
+	const char *result_error;
+	const char *prompt;
+	int rc;
+
+	memset(&out, 0, sizeof(out));
+	out.state = state;
+	out.input = state->input;
+	out.session = state->runtime->session;
+	state->ui_out = &out;
+	state->ui_agent = NULL;
+	state->ui_cancel = false;
+	memset(&command_error, 0, sizeof(command_error));
+	result = tau_extension_host_execute_command(state->runtime->extension_host,
+												 command->name, args, &command_error);
+	state->ui_out = NULL;
+	state->ui_cancel = false;
+	if (out.failed) {
+		if (out.error.code != TAU_OK) {
+			*err = out.error;
+		} else if (err->code == TAU_OK) {
+			tau_err_set(err, TAU_ERR_STATE, "rpc",
+						"failed to append extension command output");
+		}
+		tau_extension_command_result_free(result);
+		return TAU_ERR_IO;
+	}
+	if (result == NULL) {
+		rc = send_error(id, "prompt",
+						command_error.message[0] != '\0' ? command_error.message
+														 : "extension command failed",
+						err);
+		return rc;
+	}
+	result_error = tau_extension_command_result_error(result);
+	if (result_error != NULL && result_error[0] != '\0') {
+		rc = send_error(id, "prompt", result_error, err);
+		tau_extension_command_result_free(result);
+		return rc;
+	}
+	prompt = tau_extension_command_result_prompt(result);
+	if (prompt == NULL || prompt[0] == '\0') {
+		tau_extension_command_result_free(result);
+		return send_prompt_handled(id, err);
+	}
+	rc = rpc_prompt_text(state, id, prompt, NULL, err);
+	tau_extension_command_result_free(result);
+	return rc;
+}
+
+static int rpc_prompt(rpc_state *state, const tau_json *json, const char *id, const char *message,
+					  tau_err *err) {
+	if (state->runtime->extension_host != NULL && message != NULL) {
+		const char *command_args = NULL;
+		const tau_extension_command *command = tau_extension_host__match_command(
+			state->runtime->extension_host, message, &command_args);
+
+		if (command != NULL) {
+			return rpc_run_extension_command(state, id, command, command_args, err);
+		}
+	}
+	if ((message == NULL || message[0] == '\0') && !rpc_has_images(json)) {
+		return send_error(id, "prompt", "Prompt message cannot be empty", err);
+	}
+	return rpc_prompt_text(state, id, message, json, err);
 }
 
 static int rpc_compact(rpc_state *state, const char *id, const char *custom_instructions,
@@ -2802,6 +2893,54 @@ static int rpc_get_commands(rpc_state *state, const char *id, tau_err *err) {
 		return TAU_ERR_NOMEM;
 	}
 	rc = TAU_OK;
+	if (state->runtime->extension_host != NULL) {
+		size_t command_count = tau_extension_host_command_count(
+			state->runtime->extension_host);
+
+		for (i = 0; rc == TAU_OK && i < command_count; i++) {
+			const tau_extension_command *command = tau_extension_host_command_at(
+				state->runtime->extension_host, i);
+			yyjson_mut_val *item;
+			yyjson_mut_val *source_info;
+			int item_rc;
+
+			if (command == NULL) {
+				continue;
+			}
+			item = yyjson_mut_obj(doc);
+			if (item == NULL) {
+				tau_err_set(err, TAU_ERR_NOMEM, "rpc",
+							"out of memory building commands");
+				rc = TAU_ERR_NOMEM;
+				break;
+			}
+			item_rc = add_str(doc, item, "name", command->name, err);
+			if (item_rc == TAU_OK) {
+				item_rc = add_str(doc, item, "description", command->description, err);
+			}
+			if (item_rc == TAU_OK) {
+				item_rc = add_str(doc, item, "source", "extension", err);
+			}
+			if (item_rc == TAU_OK) {
+				source_info = source_info_value(doc, "extension", err);
+				if (source_info == NULL) {
+					item_rc = err->code != TAU_OK ? err->code : TAU_ERR_NOMEM;
+				} else {
+					item_rc = add_val(doc, item, "sourceInfo", source_info, err);
+				}
+			}
+			if (item_rc == TAU_OK) {
+				if (!yyjson_mut_arr_append(commands, item)) {
+					tau_err_set(err, TAU_ERR_NOMEM, "rpc",
+								"out of memory building commands");
+					item_rc = TAU_ERR_NOMEM;
+				}
+			}
+			if (item_rc != TAU_OK) {
+				rc = item_rc;
+			}
+		}
+	}
 	for (i = 0; rc == TAU_OK && i < state->runtime->prompt_templates->len; i++) {
 		const tau_prompt_template *template = &state->runtime->prompt_templates->items[i];
 		yyjson_mut_val *item = yyjson_mut_obj(doc);
@@ -4024,6 +4163,12 @@ static int rpc_queue_input_live(rpc_state *state, tau_agent *agent, const tau_js
 
 static int rpc_control_dispatch(rpc_state *state, tau_agent *agent, const tau_json *json,
 								const char *id, const char *type, tau_err *err) {
+	if (agent == NULL && strcmp(type, "abort") != 0 &&
+		strcmp(type, "abort_retry") != 0 && strcmp(type, "abort_bash") != 0 &&
+		strcmp(type, "clear_queue") != 0) {
+		return send_error(id, type,
+						  "Command is not valid while an extension command is waiting", err);
+	}
 	if (strcmp(type, "prompt") == 0) {
 		const char *behavior = tau_json_get_str(json, "streamingBehavior");
 		const char *message = tau_json_get_str(json, "message");
@@ -4054,7 +4199,11 @@ static int rpc_control_dispatch(rpc_state *state, tau_agent *agent, const tau_js
 									err);
 	}
 	if (strcmp(type, "abort") == 0) {
-		tau_agent_abort(agent);
+		if (agent != NULL) {
+			tau_agent_abort(agent);
+		} else {
+			state->ui_cancel = true;
+		}
 		return send_ok(id, type, err);
 	}
 	if (strcmp(type, "abort_retry") == 0 || strcmp(type, "abort_bash") == 0) {

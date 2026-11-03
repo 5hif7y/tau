@@ -93,6 +93,231 @@ static void free_tool_slot(tau_ext_tool_slot *slot) {
 	free(slot);
 }
 
+struct tau_extension_command_result {
+	char *prompt;
+	char *error;
+};
+
+static char *dup_bytes(const char *text, size_t len, tau_err *err) {
+	char *copy;
+
+	if (text == NULL && len != 0) {
+		tau_err_set(err, TAU_ERR_INVALID, "extension", "null command result string");
+		return NULL;
+	}
+	if (len == (size_t)-1) {
+		tau_err_set(err, TAU_ERR_NOMEM, "extension", "command result string is too large");
+		return NULL;
+	}
+	copy = (char *)malloc(len + 1);
+	if (copy == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "extension", "out of memory copying command result");
+		return NULL;
+	}
+	if (len != 0) {
+		memcpy(copy, text, len);
+	}
+	copy[len] = '\0';
+	return copy;
+}
+
+void tau_extension_command_result_free(tau_extension_command_result *result) {
+	if (result == NULL) {
+		return;
+	}
+	free(result->prompt);
+	free(result->error);
+	free(result);
+}
+
+const char *tau_extension_command_result_prompt(const tau_extension_command_result *result) {
+	return result != NULL ? result->prompt : NULL;
+}
+
+const char *tau_extension_command_result_error(const tau_extension_command_result *result) {
+	return result != NULL ? result->error : NULL;
+}
+
+tau_status tau_extension_command_result_set_prompt(tau_extension_command_result *result,
+												   const char *prompt, size_t len) {
+	tau_err err;
+	char *copy;
+
+	if (result == NULL) {
+		return TAU_STATUS_INVALID;
+	}
+	tau_err_clear(&err);
+	copy = dup_bytes(prompt, len, &err);
+	if (copy == NULL) {
+		return (tau_status)(err.code != TAU_OK ? err.code : TAU_ERR_NOMEM);
+	}
+	free(result->prompt);
+	result->prompt = copy;
+	return TAU_STATUS_OK;
+}
+
+tau_status tau_extension_command_result_set_error(tau_extension_command_result *result,
+												  const char *error, size_t len) {
+	tau_err err;
+	char *copy;
+
+	if (result == NULL) {
+		return TAU_STATUS_INVALID;
+	}
+	tau_err_clear(&err);
+	copy = dup_bytes(error, len, &err);
+	if (copy == NULL) {
+		return (tau_status)(err.code != TAU_OK ? err.code : TAU_ERR_NOMEM);
+	}
+	free(result->error);
+	result->error = copy;
+	return TAU_STATUS_OK;
+}
+
+static int grow_commands(tau_extension_host *host, tau_err *err) {
+	tau_ext_command_slot **next;
+	size_t cap;
+
+	if (host->command_count < host->command_cap) {
+		return TAU_OK;
+	}
+	cap = host->command_cap == 0 ? 4 : host->command_cap * 2;
+	if (cap < host->command_cap || cap > ((size_t)-1) / sizeof(*next)) {
+		tau_err_set(err, TAU_ERR_NOMEM, "extension", "too many extension commands");
+		return TAU_ERR_NOMEM;
+	}
+	next = (tau_ext_command_slot **)realloc(host->commands, cap * sizeof(*next));
+	if (next == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "extension", "out of memory growing extension commands");
+		return TAU_ERR_NOMEM;
+	}
+	host->commands = next;
+	host->command_cap = cap;
+	return TAU_OK;
+}
+
+static void free_command_slot(tau_ext_command_slot *slot) {
+	if (slot == NULL) {
+		return;
+	}
+	free(slot->base_name);
+	free(slot->name);
+	free(slot->description);
+	free(slot);
+}
+
+static bool command_name_taken(const tau_extension_host *host, const char *name) {
+	size_t i;
+
+	for (i = 0; i < host->command_count; i++) {
+		if (strcmp(host->commands[i]->name, name) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static char *make_invocation_name(const tau_extension_host *host, const char *base,
+								  tau_err *err) {
+	size_t occurrence = 1;
+	size_t suffix;
+	size_t i;
+	tau_str candidate;
+	int rc;
+
+	for (i = 0; i < host->command_count; i++) {
+		if (strcmp(host->commands[i]->base_name, base) == 0) {
+			occurrence++;
+		}
+	}
+	tau_str_init(&candidate);
+	if (occurrence == 1) {
+		rc = tau_str_set(&candidate, base, strlen(base), err);
+	} else {
+		rc = tau_str_appendf(&candidate, err, "%s:%zu", base, occurrence);
+	}
+	if (rc != TAU_OK) {
+		tau_str_free(&candidate);
+		return NULL;
+	}
+	if (!command_name_taken(host, candidate.data)) {
+		return candidate.data;
+	}
+	suffix = occurrence;
+	for (;;) {
+		char *name;
+
+		suffix++;
+		tau_str_free(&candidate);
+		tau_str_init(&candidate);
+		if (tau_str_appendf(&candidate, err, "%s:%zu", base, suffix) != TAU_OK) {
+			tau_str_free(&candidate);
+			return NULL;
+		}
+		name = candidate.data;
+		if (!command_name_taken(host, name)) {
+			return name;
+		}
+	}
+}
+
+int tau_extension_host__register_command(tau_extension_host *host,
+										 const tau_extension_command *command, tau_err *err) {
+	tau_ext_command_slot *slot;
+	int rc;
+
+	if (host == NULL || command == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "extension", "null extension host or command");
+		return TAU_ERR_INVALID;
+	}
+	if (command->abi_version != TAU_EXTENSION_ABI_VERSION) {
+		tau_err_set(err, TAU_ERR_INVALID, "extension",
+					"command ABI version %u is not supported (expected %u)",
+					(unsigned)command->abi_version, (unsigned)TAU_EXTENSION_ABI_VERSION);
+		return TAU_ERR_INVALID;
+	}
+	if (command->name == NULL || command->name[0] == '\0' || command->execute == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "extension",
+					"command requires a name and execute callback");
+		return TAU_ERR_INVALID;
+	}
+	slot = (tau_ext_command_slot *)calloc(1, sizeof(*slot));
+	if (slot == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "extension", "out of memory creating extension command");
+		return TAU_ERR_NOMEM;
+	}
+	slot->host = host;
+	slot->base_name = dup_string(command->name, err);
+	slot->description = dup_string(command->description, err);
+	slot->name = make_invocation_name(host, command->name, err);
+	if (slot->base_name == NULL || slot->description == NULL || slot->name == NULL) {
+		free_command_slot(slot);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	slot->command = *command;
+	slot->command.name = slot->name;
+	slot->command.description = slot->description;
+	rc = grow_commands(host, err);
+	if (rc != TAU_OK) {
+		free_command_slot(slot);
+		return rc;
+	}
+	host->commands[host->command_count++] = slot;
+	return TAU_OK;
+}
+
+void tau_extension_host__truncate_commands(tau_extension_host *host, size_t count) {
+	if (host == NULL) {
+		return;
+	}
+	if (count > host->command_count) {
+		count = host->command_count;
+	}
+	while (host->command_count > count) {
+		free_command_slot(host->commands[--host->command_count]);
+	}
+}
+
 int tau_extension_host__register_tool(tau_extension_host *host,
 									  const tau_extension_tool *tool, tau_err *err) {
 	tau_ext_tool_slot *slot;
@@ -308,7 +533,11 @@ void tau_extension_host_free(tau_extension_host *host) {
 	for (i = 0; i < host->tool_count; i++) {
 		free_tool_slot(host->tools[i]);
 	}
+	for (i = 0; i < host->command_count; i++) {
+		free_command_slot(host->commands[i]);
+	}
 	free(host->tools);
+	free(host->commands);
 	free(host->dl_handles);
 	free(host->shutdowns);
 	free(host->lua_states);
@@ -318,7 +547,8 @@ void tau_extension_host_free(tau_extension_host *host) {
 
 tau_status tau_extension_host_load(tau_extension_host *host, tau_extension_init_fn init,
 								   tau_extension_shutdown_fn shutdown, tau_error *error) {
-	size_t before;
+	size_t before_tools;
+	size_t before_commands;
 	tau_err err;
 	int rc;
 
@@ -326,10 +556,12 @@ tau_status tau_extension_host_load(tau_extension_host *host, tau_extension_init_
 		set_public_error(error, TAU_ERR_INVALID, "null extension host or init callback");
 		return TAU_STATUS_INVALID;
 	}
-	before = host->tool_count;
+	before_tools = host->tool_count;
+	before_commands = host->command_count;
 	rc = init(host, error);
 	if (rc != 0) {
-		tau_extension_host__truncate_tools(host, before);
+		tau_extension_host__truncate_tools(host, before_tools);
+		tau_extension_host__truncate_commands(host, before_commands);
 		if (error != NULL) {
 			if (error->code == TAU_STATUS_OK) {
 				error->code = TAU_STATUS_STATE;
@@ -347,7 +579,8 @@ tau_status tau_extension_host_load(tau_extension_host *host, tau_extension_init_
 		rc = tau_extension_host__track_shutdown(host, shutdown, &err);
 		if (rc != TAU_OK) {
 			shutdown();
-			tau_extension_host__truncate_tools(host, before);
+			tau_extension_host__truncate_tools(host, before_tools);
+			tau_extension_host__truncate_commands(host, before_commands);
 			tau_extension__set_public_error(error, &err);
 			return (tau_status)rc;
 		}
@@ -380,6 +613,130 @@ const tau_extension_tool *tau_extension_host_tool_at(const tau_extension_host *h
 		return NULL;
 	}
 	return &host->tools[index]->tool;
+}
+
+tau_status tau_extension_host_register_command(tau_extension_host *host,
+											   const tau_extension_command *command,
+											   tau_error *error) {
+	tau_err err;
+	int rc;
+
+	tau_err_clear(&err);
+	rc = tau_extension_host__register_command(host, command, &err);
+	if (rc != TAU_OK) {
+		tau_extension__set_public_error(error, &err);
+		return (tau_status)rc;
+	}
+	return TAU_STATUS_OK;
+}
+
+size_t tau_extension_host_command_count(const tau_extension_host *host) {
+	return host != NULL ? host->command_count : 0;
+}
+
+const tau_extension_command *tau_extension_host_command_at(const tau_extension_host *host,
+														   size_t index) {
+	if (host == NULL || index >= host->command_count) {
+		return NULL;
+	}
+	return &host->commands[index]->command;
+}
+
+const tau_extension_command *tau_extension_host_find_command(const tau_extension_host *host,
+															 const char *name) {
+	size_t i;
+
+	if (host == NULL || name == NULL || name[0] == '\0') {
+		return NULL;
+	}
+	for (i = 0; i < host->command_count; i++) {
+		if (strcmp(host->commands[i]->name, name) == 0) {
+			return &host->commands[i]->command;
+		}
+	}
+	return NULL;
+}
+
+const tau_extension_command *tau_extension_host__match_command(
+	const tau_extension_host *host, const char *text, const char **args) {
+	const char *name;
+	const char *space;
+	size_t name_len;
+	size_t i;
+
+	if (args != NULL) {
+		*args = "";
+	}
+	if (host == NULL || text == NULL || text[0] != '/') {
+		return NULL;
+	}
+	name = text + 1;
+	space = strchr(name, ' ');
+	name_len = space != NULL ? (size_t)(space - name) : strlen(name);
+	if (name_len == 0) {
+		return NULL;
+	}
+	for (i = 0; i < host->command_count; i++) {
+		const char *candidate = host->commands[i]->name;
+
+		if (strlen(candidate) == name_len && strncmp(candidate, name, name_len) == 0) {
+			if (args != NULL) {
+				*args = space != NULL ? space + 1 : "";
+			}
+			return &host->commands[i]->command;
+		}
+	}
+	return NULL;
+}
+
+tau_extension_command_result *tau_extension_host_execute_command(tau_extension_host *host,
+																 const char *name,
+																 const char *args,
+																 tau_error *error) {
+	tau_extension_command_result *result;
+	tau_extension_context ctx;
+	const tau_extension_command *command;
+	int rc;
+
+	if (host == NULL || name == NULL || name[0] == '\0') {
+		set_public_error(error, TAU_ERR_INVALID, "invalid extension command name");
+		return NULL;
+	}
+	command = tau_extension_host_find_command(host, name);
+	if (command == NULL) {
+		char message[256];
+
+		(void)snprintf(message, sizeof(message), "unknown extension command '%s'", name);
+		set_public_error(error, TAU_ERR_INVALID, message);
+		return NULL;
+	}
+	result = (tau_extension_command_result *)calloc(1, sizeof(*result));
+	if (result == NULL) {
+		set_public_error(error, TAU_ERR_NOMEM,
+						 "out of memory creating extension command result");
+		return NULL;
+	}
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.host = host;
+	rc = command->execute(&ctx, args != NULL ? args : "", result, command->userdata);
+	if (rc != 0 && result->error == NULL) {
+		char message[256];
+		size_t len;
+		tau_err err;
+		char *copy;
+
+		(void)snprintf(message, sizeof(message), "extension command '%s' failed", name);
+		len = strlen(message);
+		tau_err_clear(&err);
+		copy = dup_bytes(message, len, &err);
+		if (copy == NULL) {
+			tau_extension_command_result_free(result);
+			tau_extension__set_public_error(error, &err);
+			return NULL;
+		}
+		result->error = copy;
+	}
+	return result;
 }
 
 const char *tau_extension_host_cwd(const tau_extension_host *host) {
@@ -496,7 +853,9 @@ tau_status tau_extension_host_load_c(tau_extension_host *host, const char *path,
 		memcpy(&shutdown, &symbol, sizeof(shutdown));
 	}
 	{
-		size_t before = host->tool_count;
+		size_t before_tools = host->tool_count;
+		size_t before_commands = host->command_count;
+
 		status = tau_extension_host_load(host, init, shutdown, error);
 		if (status != TAU_STATUS_OK) {
 			(void)dlclose(handle);
@@ -508,7 +867,8 @@ tau_status tau_extension_host_load_c(tau_extension_host *host, const char *path,
 				shutdown();
 				tau_extension_host__untrack_last_shutdown(host);
 			}
-			tau_extension_host__truncate_tools(host, before);
+			tau_extension_host__truncate_tools(host, before_tools);
+			tau_extension_host__truncate_commands(host, before_commands);
 			(void)dlclose(handle);
 			tau_extension__set_public_error(error, &err);
 			return TAU_STATUS_NOMEM;

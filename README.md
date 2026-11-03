@@ -3,8 +3,8 @@
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
 Status: M2, M3, M4, and M5 are complete for the initial non-interactive scope;
-M8 is in progress with the C/Lua extension host and UI. Optional follow-ups
-remain. `--mode rpc` now provides a JSONL command/event
+M8 is in progress with the C/Lua extension host, UI, and commands. Optional
+follow-ups remain. `--mode rpc` now provides a JSONL command/event
 loop for prompts (including base64 image attachments normalized to each
 model's inline limits), session creation/switching/forking/cloning, naming,
 entries/tree inspection, stats, compaction, model and thinking-level switching,
@@ -18,8 +18,8 @@ providers, and a typed message view that includes image blocks. All seven
 built-in coding tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep`, and `bash`) are implemented, along with the M8 extension
 host: a versioned C ABI, optional Lua 5.4 scripts, `--extension <path>` loading,
-extension tools exposed to the agent, and `extension_ui_*` dialogs/notifications
-over RPC. The JSONL v3 session core
+extension tools exposed to the agent, extension commands invoked as `/<name>`,
+and `extension_ui_*` dialogs/notifications over RPC. The JSONL v3 session core
 (branch/fork/clone, storage discovery, session CLI flags, and v1/v2 migration),
 automatic and manual context compaction, session usage/cost totals, project
 trust, skill discovery and `/skill:name` expansion, prompt-template discovery
@@ -76,18 +76,18 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
 [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
 [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
-[RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md), and
-[RESUMEN-47.md](RESUMEN-47.md). Linux and macOS compile and pass the full suite
-in CI for `7f71c54`, including async tool jobs, the DeepSeek provider, and the
-C/Lua extension host with UI.
+[RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
+[RESUMEN-47.md](RESUMEN-47.md), and [RESUMEN-48.md](RESUMEN-48.md). Linux and
+macOS compile and pass the full suite in CI for `7f71c54`, including async tool
+jobs, the DeepSeek provider, and the C/Lua extension host with UI and commands.
 Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
 thread, while stdin is drained by a reader thread into its own queue.
 
 Optional follow-ups, in priority order (tracked transparently in
 [TODO.md](TODO.md)):
 
-1. Continue M8: extension commands, MCP stdio/HTTP, and Lua CPU/memory limits
-   plus a stronger sandbox. TypeScript extensions are out of scope.
+1. Continue M8: MCP stdio/HTTP, and Lua CPU/memory limits plus a stronger
+   sandbox. TypeScript extensions are out of scope.
 2. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
@@ -118,8 +118,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-39.md](RESUMEN-39.md), [RESUMEN-40.md](RESUMEN-40.md),
   [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
   [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
-  [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md), and
-  [RESUMEN-47.md](RESUMEN-47.md)
+  [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
+  [RESUMEN-47.md](RESUMEN-47.md), and [RESUMEN-48.md](RESUMEN-48.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -278,12 +278,13 @@ overrides the deterministic faux response in tests.
 ## Extensions
 
 `--extension <path>` loads a Lua 5.4 script (`.lua`) or a shared C object
-(`.so`/`.dylib`) and registers its tools for the run. The flag is repeatable.
-Extension tools participate in `--tools`, `--exclude-tools`, and `--no-tools`;
-names that collide with built-in tools are rejected.
+(`.so`/`.dylib`) and registers its tools and commands for the run. The flag is
+repeatable. Extension tools participate in `--tools`, `--exclude-tools`, and
+`--no-tools`; names that collide with built-in tools are rejected.
 
-A Lua extension returns a table with a `tools` array. Each tool provides a
-name, a JSON-schema string, and an `execute` function:
+A Lua extension returns a table with a `tools` array and/or a `commands` array.
+At least one of the two must be present. Each tool provides a name, a
+JSON-schema string, and an `execute` function:
 
 ```lua
 return {
@@ -302,10 +303,41 @@ return {
 }
 ```
 
-`execute` receives `{ arguments_json, cwd, ui }` and may return a string or a
-table with `text`, `error`, `details_json`, and `terminate`. Lua extensions run
-in a reduced environment: `io`, `os`, `package`, `debug`, `dofile`, `loadfile`,
-and `require` are removed. CPU and memory quotas are not implemented yet.
+Tool `execute` receives `{ arguments_json, cwd, ui }` and may return a string
+or a table with `text`, `error`, `details_json`, and `terminate`. Lua
+extensions run in a reduced environment: `io`, `os`, `package`, `debug`,
+`dofile`, `loadfile`, and `require` are removed. CPU and memory quotas are not
+implemented yet.
+
+Commands are invoked from a prompt beginning with `/<name>` and receive
+`{ arguments, cwd, ui }`. `arguments` is the text after the command name. A
+command returns `nil` when it has handled the invocation without starting a
+turn, a string to run that string as the next agent prompt, or a table with an
+optional `prompt` and/or `error`:
+
+```lua
+commands = {
+  {
+    name = "review",
+    description = "Review the current diff",
+    execute = function(args)
+      if args.arguments == "" then
+        return { error = "usage: /review <path>" }
+      end
+      args.ui.notify("reviewing " .. args.arguments)
+      return "Review " .. args.arguments .. " and report the risky parts."
+    end,
+  },
+}
+```
+
+Duplicate command base names are disambiguated in registration order as
+`name`, `name:2`, `name:3`, and so on. In `--print`/`--mode json`, a handled
+command exits successfully without contacting the provider; a returned prompt
+goes through the normal agent path. In RPC, `get_commands` lists extension
+commands with `source: "extension"`; a command prompt responds with
+`disposition: "handled"` or `"started"`, and command dialogs use the same
+`extension_ui_request`/`extension_ui_response` flow as tool dialogs.
 
 The per-call `args.ui` table exposes `available`, `select(title, options,
 timeout_ms)`, `confirm(title, message, timeout_ms)`, `input(title, placeholder,
@@ -316,17 +348,22 @@ answers. `timeout_ms == 0` means no timeout. In `--print` and `--mode json`
 there is no UI backend, so dialogs cancel immediately and the fire-and-forget
 methods are no-ops. RPC emits `extension_ui_request` and waits for a matching
 `extension_ui_response` while still dispatching other control commands. UI
-closures are valid only during the current `execute` call.
+closures are valid only during the current tool or command callback.
 
 A C extension includes `<tau/extension.h>`, exports
 `tau_extension_init(tau_extension_host *, tau_error *)`, and calls
-`tau_extension_host_register_tool()`. The optional
+`tau_extension_host_register_tool()` and/or
+`tau_extension_host_register_command()`. The optional
 `tau_extension_shutdown(void)` export runs when the host is freed. Tool
 callbacks are synchronous and may use `tau_extension_context_update()` for
-progress events. UI is available through `tau_extension_context_ui()`; the
-embedding application installs a backend with `tau_extension_host_set_ui()`.
-Dialog `response->value` is malloc'd by the backend and owned by the caller;
-without a backend, dialogs return cancelled. See
+progress events; command callbacks cannot call `update` and see `aborted` as
+always false. Both callbacks receive a context with `cwd` and UI access. UI is
+available through `tau_extension_context_ui()`; the embedding application
+installs a backend with `tau_extension_host_set_ui()`. Dialog `response->value`
+is malloc'd by the backend and owned by the caller; without a backend, dialogs
+return cancelled. A command handler fills a
+`tau_extension_command_result` with `tau_extension_command_result_set_prompt()`
+and/or `tau_extension_command_result_set_error()`. See
 `test/fixtures/extensions/sample_c.c` for a minimal example. `dlopen` loading
 is available on Linux and macOS; embedded builds can register extensions
 statically through `tau_extension_host_load()`.
@@ -480,11 +517,13 @@ config.provider_ctx = NULL;
 74 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 GCC/Clang ASan/UBSan+LSan. When Python 3 and Lua are available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`,
-`cli_rpc_bash_context`, and `cli_rpc_extension_ui`, for 79 tests. When Node
->=22 and pi's source are available, CMake also adds `cli_rpc_pi_client`, for 80
-tests. `TAU_WITH_LUA=OFF` builds pass 78 tests. macOS clang builds and passes
-the suite in CI for `7f71c54`, including the attachment/custom-provider,
-async-tool, DeepSeek, stdout-writer, C/Lua extension, and extension UI slices.
+`cli_rpc_bash_context`, `cli_rpc_extension_ui`, and
+`cli_rpc_extension_commands`, for 80 tests. When Node >=22 and pi's source are
+available, CMake also adds `cli_rpc_pi_client`, for 81 tests.
+`TAU_WITH_LUA=OFF` builds pass 78 tests. macOS clang builds and passes the
+suite in CI for `7f71c54`, including the attachment/custom-provider,
+async-tool, DeepSeek, stdout-writer, C/Lua extension, extension UI, and
+extension command slices.
 `test_agent` runs 423 checks, `test_coding_tools` runs 248 checks,
 `test_session` runs 581 checks, `test_model` runs 80 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
@@ -520,7 +559,9 @@ and partial-output recording; `rpc_bash_context.py` verifies that included
 `bashExecution` text reaches the provider while excluded text does not.
 `rpc_extension_ui.py` runs the Lua `lua_ui` tool against a local
 OpenAI-compatible server and checks dialog responses, fire-and-forget requests,
-and timeout cancellation.
+and timeout cancellation. `rpc_extension_commands.py` checks `get_commands`,
+prompt-starting and handled commands, command errors, command dialogs, and
+abort while a command owns a UI request.
 `rpc_pi_client.mjs` runs pi's real `RpcClient` through a stdio shim against
 `tau`, using the faux provider for a prompt with an image, stats, and `bash`.
 Tests use only local `127.0.0.1` servers and never contact external networks.

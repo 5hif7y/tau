@@ -1,11 +1,13 @@
 # TODO - pendientes de tau
 
-Fecha: 2026-11-02
+Fecha: 2026-11-03
 Estado: M0-M5 completados para el alcance non-interactive. M8 avanza con el
-host de extensiones C/Lua (ABI versionada, Lua 5.4 opcional, `--extension`) y
-la UI de extensiones (`extension_ui_*`) para RPC y API C. Última rebanada
-funcional publicada: `7f71c54`, con CI verde en los seis jobs (Linux gcc/clang
-Debug y Release, Linux clang ASan/UBSan y macOS clang).
+host de extensiones C/Lua (ABI versionada, Lua 5.4 opcional, `--extension`),
+la UI de extensiones (`extension_ui_*`) para RPC y API C, y comandos de
+extensión (`/<name>`) en CLI/RPC. Última rebanada funcional publicada:
+`7f71c54`, con CI verde en los seis jobs (Linux gcc/clang Debug y Release,
+Linux clang ASan/UBSan y macOS clang); los comandos están implementados y
+verificados en local, pendientes de publicar.
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -29,17 +31,21 @@ reanudación está en `PLAN-1.md`.
 - UI de extensiones C/Lua: `tau_extension_ui_*`, `args.ui` en Lua,
   `extension_ui_request`/`extension_ui_response` en RPC, cancelación por
   abort/EOF/timeout y no-ops en `--print`/`--mode json`.
+- Comandos de extensión C/Lua: `tau_extension_command`, `/<name> [args]`,
+  resultados con `prompt`/`error`, display names duplicados (`name:2`), UI en
+  comandos, `get_commands` con `source:"extension"`, disposiciones
+  `handled`/`started` y abort durante un diálogo de comando.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
-- 80/80 tests en local con Lua, Python y Node; 78/78 con `TAU_WITH_LUA=OFF`.
+- 81/81 tests en local con Lua, Python y Node; 78/78 con `TAU_WITH_LUA=OFF`;
+  ASan/UBSan+LSan 81/81.
 - CI Linux y macOS verde para `7f71c54` en los seis jobs.
 
 ## Pendientes opcionales non-interactive
 
-1. **Comandos de extensión**: registrar comandos además de tools. La
-   compatibilidad con extensiones TypeScript queda fuera de alcance.
-2. **MCP**: cliente stdio y HTTP streamable; exponer tools/resources al agente.
-3. **Lua**: cuotas de CPU/memoria y sandbox reforzado. Si se mantiene
+1. **MCP**: cliente stdio y HTTP streamable; exponer tools/resources al agente.
+2. **Lua**: cuotas de CPU/memoria y sandbox reforzado. Si se mantiene
    codemode, ese sandbox debe cubrirlo (sin QuickJS/JavaScript).
+   La compatibilidad con extensiones TypeScript queda fuera de alcance.
 
 ## Hitos diferidos
 
@@ -49,9 +55,9 @@ reanudación está en `PLAN-1.md`.
 5. **M7 (providers/auth)**: `openai-responses`, Azure, Google, Vertex, Mistral,
    Bedrock con SigV4, Codex con SSE/WebSocket, OAuth (PKCE, device code,
    refresh/storage) y catálogo con búsqueda difusa. DeepSeek ya está hecho.
-6. **M8 (extensiones/MCP/codemode)**: host C/Lua y UI completados. Falta
-   comandos de extensión, cliente MCP stdio/HTTP, tools/resources, límites de
-   CPU/memoria y sandbox reforzado para Lua.
+6. **M8 (extensiones/MCP/codemode)**: host C/Lua, UI y comandos completados.
+   Falta cliente MCP stdio/HTTP, tools/resources, límites de CPU/memoria y
+   sandbox reforzado para Lua.
 7. **M9 (plataformas/endurecimiento)**: Windows, `kqueue` opcional en macOS,
    fuzzing continuo, valgrind, empaquetado/instalación y documentación de
    migración.
@@ -93,8 +99,8 @@ reanudación está en `PLAN-1.md`.
 - **Writer de stdout**: cola acotada a 16 MiB; una cola llena devuelve
   `TAU_ERR_AGAIN`. `close` puede esperar si el consumidor nunca drena el pipe.
 - **Extensiones**: sólo C y Lua. No se implementan TypeScript, JavaScript,
-  QuickJS ni bundles npm. El host expone tools y UI, pero no comandos; Lua no
-  tiene cuotas de CPU/memoria todavía.
+  QuickJS ni bundles npm. El host expone tools, comandos y UI; Lua no tiene
+  cuotas de CPU/memoria todavía.
 
 ## Verificación
 
@@ -114,4 +120,5 @@ ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
 - `PLAN-1.md`: plan de acción inmediato y checklist histórico.
 - `docs/PORT-PLAN.md`: plan completo M0-M9 y divergencias aceptadas.
 - `README.md`: superficie de usuario y límites.
-- `RESUMEN-47.md`: último resumen de implementación (UI de extensiones C/Lua).
+- `RESUMEN-48.md`: último resumen de implementación (comandos de extensión
+  C/Lua en CLI y RPC).

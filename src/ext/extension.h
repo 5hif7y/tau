@@ -15,11 +15,22 @@ typedef struct tau_ext_tool_slot {
 	struct tau_extension_host *host;
 } tau_ext_tool_slot;
 
+typedef struct tau_ext_command_slot {
+	tau_extension_command command;
+	char *base_name;
+	char *name;
+	char *description;
+	struct tau_extension_host *host;
+} tau_ext_command_slot;
+
 struct tau_extension_host {
 	char *cwd;
 	tau_ext_tool_slot **tools;
 	size_t tool_count;
 	size_t tool_cap;
+	tau_ext_command_slot **commands;
+	size_t command_count;
+	size_t command_cap;
 	void **dl_handles;
 	size_t dl_handle_count;
 	size_t dl_handle_cap;
@@ -37,6 +48,16 @@ struct tau_extension_host {
 int tau_extension_host__register_tool(tau_extension_host *host,
 									  const tau_extension_tool *tool, tau_err *err);
 void tau_extension_host__truncate_tools(tau_extension_host *host, size_t count);
+int tau_extension_host__register_command(tau_extension_host *host,
+										 const tau_extension_command *command, tau_err *err);
+void tau_extension_host__truncate_commands(tau_extension_host *host, size_t count);
+/*
+ * Match a prompt beginning with "/<command>" and return the command plus the
+ * argument text (never NULL). Returns NULL when text is not a command prompt or
+ * the name is unknown.
+ */
+const tau_extension_command *tau_extension_host__match_command(
+	const tau_extension_host *host, const char *text, const char **args);
 int tau_extension_host__track_handle(tau_extension_host *host, void *handle, tau_err *err);
 int tau_extension_host__track_shutdown(tau_extension_host *host,
 									   tau_extension_shutdown_fn shutdown, tau_err *err);

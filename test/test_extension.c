@@ -9,6 +9,8 @@
 static int shutdown_calls;
 static int ui_notify_calls;
 static tau_extension_ui_method ui_last_method;
+static char command_label_one[] = "cmd";
+static char command_label_two[] = "cmd2";
 
 static char *ui_dup(const char *text) {
 	size_t len = strlen(text);
@@ -142,6 +144,34 @@ static int c_ui(tau_extension_context *ctx, const char *arguments_json,
 	}
 }
 
+static int c_command(tau_extension_context *ctx, const char *args,
+					 tau_extension_command_result *result, void *userdata) {
+	const char *prefix = userdata != NULL ? (const char *)userdata : "cmd";
+	const char *cwd = tau_extension_context_cwd(ctx);
+	char prompt[256];
+	int written;
+
+	written = snprintf(prompt, sizeof(prompt), "%s:%s:%s", prefix, args,
+					   cwd != NULL ? cwd : "");
+	if (written < 0 || written >= (int)sizeof(prompt)) {
+		return 1;
+	}
+	return tau_extension_command_result_set_prompt(result, prompt, (size_t)written) ==
+				   TAU_STATUS_OK
+			   ? 0
+			   : 1;
+}
+
+static int c_command_error(tau_extension_context *ctx, const char *args,
+						   tau_extension_command_result *result, void *userdata) {
+	(void)ctx;
+	(void)args;
+	(void)userdata;
+	(void)tau_extension_command_result_set_error(result, "command error",
+												 strlen("command error"));
+	return 1;
+}
+
 static int test_init(tau_extension_host *host, tau_error *error) {
 	tau_extension_tool tools[] = {
 		{TAU_EXTENSION_ABI_VERSION, "c_echo", "echo", "{\"type\":\"object\"}", c_echo, NULL},
@@ -150,10 +180,21 @@ static int test_init(tau_extension_host *host, tau_error *error) {
 		{TAU_EXTENSION_ABI_VERSION, "c_cwd", "cwd", "{\"type\":\"object\"}", c_cwd, NULL},
 		{TAU_EXTENSION_ABI_VERSION, "c_ui", "ui", "{\"type\":\"object\"}", c_ui, NULL},
 	};
+	tau_extension_command commands[] = {
+		{TAU_EXTENSION_ABI_VERSION, "c_cmd", "first command", c_command, command_label_one},
+		{TAU_EXTENSION_ABI_VERSION, "c_cmd", "second command", c_command, command_label_two},
+		{TAU_EXTENSION_ABI_VERSION, "c_cmd_error", "failing command", c_command_error, NULL},
+	};
 	size_t i;
 
 	for (i = 0; i < sizeof(tools) / sizeof(tools[0]); i++) {
 		if (tau_extension_host_register_tool(host, &tools[i], error) != TAU_STATUS_OK) {
+			return 1;
+		}
+	}
+	for (i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		if (tau_extension_host_register_command(host, &commands[i], error) !=
+			TAU_STATUS_OK) {
 			return 1;
 		}
 	}
@@ -168,8 +209,14 @@ static int rollback_init(tau_extension_host *host, tau_error *error) {
 	tau_extension_tool tool = {
 		TAU_EXTENSION_ABI_VERSION, "rollback", "rollback", "{\"type\":\"object\"}", c_echo, NULL,
 	};
+	tau_extension_command command = {
+		TAU_EXTENSION_ABI_VERSION, "rollback_cmd", "rollback command", c_command, NULL,
+	};
 
 	if (tau_extension_host_register_tool(host, &tool, error) != TAU_STATUS_OK) {
+		return 1;
+	}
+	if (tau_extension_host_register_command(host, &command, error) != TAU_STATUS_OK) {
 		return 1;
 	}
 	if (error != NULL) {
@@ -212,6 +259,9 @@ int main(void) {
 	size_t count = 0;
 	tau_agent_tool_result result;
 	tau_extension_tool invalid;
+	tau_extension_command invalid_command;
+	tau_extension_command_result *command_result;
+	tau_error command_error;
 	tau_status status;
 
 	memset(&error, 0, sizeof(error));
@@ -229,6 +279,49 @@ int main(void) {
 	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 5);
 	TAU_CHECK_STR_EQ(tau_extension_host_tool_at(host, 0)->name, "c_echo");
 	TAU_CHECK_STR_EQ(tau_extension_host_tool_at(host, 0)->description, "echo");
+
+	TAU_CHECK_INT_EQ(tau_extension_host_command_count(host), 3);
+	TAU_CHECK_STR_EQ(tau_extension_host_command_at(host, 0)->name, "c_cmd");
+	TAU_CHECK_STR_EQ(tau_extension_host_command_at(host, 1)->name, "c_cmd:2");
+	TAU_CHECK_STR_EQ(tau_extension_host_command_at(host, 2)->name, "c_cmd_error");
+	TAU_CHECK(tau_extension_host_find_command(host, "c_cmd:2") != NULL);
+	TAU_CHECK(tau_extension_host_find_command(host, "missing") == NULL);
+	{
+		const char *command_args = NULL;
+		const tau_extension_command *matched =
+			tau_extension_host__match_command(host, "/c_cmd hello world", &command_args);
+
+		TAU_CHECK(matched != NULL);
+		TAU_CHECK_STR_EQ(matched->name, "c_cmd");
+		TAU_CHECK_STR_EQ(command_args, "hello world");
+		TAU_CHECK(tau_extension_host__match_command(host, "/missing", NULL) == NULL);
+		TAU_CHECK(tau_extension_host__match_command(host, "/", NULL) == NULL);
+		TAU_CHECK(tau_extension_host__match_command(host, "c_cmd", NULL) == NULL);
+	}
+
+	memset(&command_error, 0, sizeof(command_error));
+	command_result = tau_extension_host_execute_command(host, "c_cmd", "hello", &command_error);
+	TAU_CHECK(command_result != NULL);
+	TAU_CHECK_STR_EQ(tau_extension_command_result_prompt(command_result),
+					 "cmd:hello:/tmp/tau-ext-test");
+	TAU_CHECK(tau_extension_command_result_error(command_result) == NULL);
+	tau_extension_command_result_free(command_result);
+
+	command_result = tau_extension_host_execute_command(host, "c_cmd:2", "bye", &command_error);
+	TAU_CHECK(command_result != NULL);
+	TAU_CHECK_STR_EQ(tau_extension_command_result_prompt(command_result),
+					 "cmd2:bye:/tmp/tau-ext-test");
+	tau_extension_command_result_free(command_result);
+
+	command_result = tau_extension_host_execute_command(host, "c_cmd_error", "", &command_error);
+	TAU_CHECK(command_result != NULL);
+	TAU_CHECK_STR_EQ(tau_extension_command_result_error(command_result), "command error");
+	TAU_CHECK(tau_extension_command_result_prompt(command_result) == NULL);
+	tau_extension_command_result_free(command_result);
+
+	memset(&command_error, 0, sizeof(command_error));
+	TAU_CHECK(tau_extension_host_execute_command(host, "missing", "", &command_error) == NULL);
+	TAU_CHECK(command_error.message[0] != '\0');
 
 	TAU_CHECK_INT_EQ(tau_extension_host_append_agent_tools(host, agent_tools, 5, &count, NULL),
 					 TAU_OK);
@@ -323,6 +416,13 @@ int main(void) {
 	TAU_CHECK_INT_EQ(tau_extension_host_register_tool(host, &invalid, &error),
 					 TAU_STATUS_INVALID);
 
+	memset(&invalid_command, 0, sizeof(invalid_command));
+	invalid_command.abi_version = TAU_EXTENSION_ABI_VERSION + 1;
+	invalid_command.name = "bad";
+	invalid_command.execute = c_command;
+	TAU_CHECK_INT_EQ(tau_extension_host_register_command(host, &invalid_command, &error),
+					 TAU_STATUS_INVALID);
+
 	tau_extension_host_free(host);
 	TAU_CHECK_INT_EQ(shutdown_calls, 1);
 
@@ -333,6 +433,7 @@ int main(void) {
 	TAU_CHECK_INT_EQ(tau_extension_host_load(loaded, rollback_init, NULL, &error),
 					 TAU_STATUS_STATE);
 	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(loaded), 0);
+	TAU_CHECK_INT_EQ(tau_extension_host_command_count(loaded), 0);
 	TAU_CHECK_INT_EQ(tau_extension_host_load(loaded, duplicate_init, NULL, &error),
 					 TAU_STATUS_INVALID);
 	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(loaded), 0);
@@ -346,6 +447,7 @@ int main(void) {
 	status = tau_extension_host_load_c(loaded, TAU_TEST_EXTENSION_MODULE, &error);
 	TAU_CHECK_INT_EQ(status, TAU_STATUS_OK);
 	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(loaded), 1);
+	TAU_CHECK_INT_EQ(tau_extension_host_command_count(loaded), 1);
 	count = 0;
 	TAU_CHECK_INT_EQ(tau_extension_host_append_agent_tools(loaded, agent_tools, 1, &count, NULL),
 					 TAU_OK);
@@ -355,6 +457,12 @@ int main(void) {
 	TAU_CHECK_INT_EQ(call_tool(&agent_tools[0], "shared", &result), TAU_OK);
 	TAU_CHECK_STR_EQ(result.text, "shared");
 	tau_agent_tool_result_free(&result);
+	TAU_CHECK_STR_EQ(tau_extension_host_command_at(loaded, 0)->name, "c_shared_cmd");
+	command_result = tau_extension_host_execute_command(loaded, "c_shared_cmd", "ok",
+														&command_error);
+	TAU_CHECK(command_result != NULL);
+	TAU_CHECK_STR_EQ(tau_extension_command_result_prompt(command_result), "shared:ok");
+	tau_extension_command_result_free(command_result);
 	tau_extension_host_free(loaded);
 #endif
 

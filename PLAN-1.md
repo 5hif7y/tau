@@ -1,9 +1,9 @@
 # PLAN-1 - Plan de acción inmediato
 
-Fecha: 2026-11-02
+Fecha: 2026-11-03
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive;
-M8 avanza con el host de extensiones C/Lua y su UI. Quedan follow-ups
-opcionales. La API asíncrona de tools y DeepSeek ya están implementados.
+M8 avanza con el host de extensiones C/Lua, su UI y comandos `/<name>`.
+Quedan follow-ups opcionales. La API asíncrona de tools y DeepSeek ya están implementados.
 `--mode rpc` implementa el bucle JSONL,
 prompt/eventos, inspección de sesión, stats,
 compactación manual/automática, model switching (`set_model`/`cycle_model`),
@@ -30,7 +30,7 @@ de stdout usa una cola acotada y un hilo dedicado. Ver `RESUMEN-27.md`,
 `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`, `RESUMEN-40.md`,
 `RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md`, `RESUMEN-44.md`,
-`RESUMEN-45.md`, `RESUMEN-46.md` y `RESUMEN-47.md`. M4
+`RESUMEN-45.md`, `RESUMEN-46.md`, `RESUMEN-47.md` y `RESUMEN-48.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -110,6 +110,8 @@ Documentos relacionados:
   tests de carga dinámica/Lua.
 - `RESUMEN-47.md`: UI de extensiones C/Lua, `extension_ui_*` en RPC y
   cancelación por abort/EOF/timeout.
+- `RESUMEN-48.md`: comandos de extensión C/Lua en CLI y RPC, descubrimiento y
+  UI de comandos.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -253,10 +255,10 @@ proveedores.
   `003501f6d7a8668ce8b6d875e34dd97ad0d5d5b5`).
 - 74 tests CTest base (48 unitarios + 26 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan; con Python 3 y Lua se agregan `cli_rpc_python`,
-  `cli_rpc_concurrency`, `cli_rpc_bash_abort`, `cli_rpc_bash_context` y
-  `cli_rpc_extension_ui`, para 79 tests. Con Node >=22 y la fuente de pi se
-  agrega `cli_rpc_pi_client`, para 80 tests. macOS clang también compila y pasa
-  la suite en CI para `7f71c54`.
+  `cli_rpc_concurrency`, `cli_rpc_bash_abort`, `cli_rpc_bash_context`,
+  `cli_rpc_extension_ui` y `cli_rpc_extension_commands`, para 80 tests. Con
+  Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 81 tests.
+  macOS clang también compila y pasa la suite en CI para `7f71c54`.
   `test_embedded` compila solo con headers públicos y cubre 188 checks,
   incluidos steering, follow-up, `clear_queues`, la vista tipada de mensajes e
   imágenes, el resize con hint, la omisión de WebP sobredimensionado y
@@ -396,14 +398,14 @@ proveedores.
 
 ### Pendientes (M5+)
 
-Estado actual: 80/80 en local (extensiones C/Lua, UI, Python y Node) y
-78/78 con `TAU_WITH_LUA=OFF`; CI verde en los seis jobs para `7f71c54`. La
-lista transparente y operativa vive en `TODO.md`. Orden propuesto para
-retomar:
+Estado actual: 81/81 en local (extensiones C/Lua, UI, comandos, Python y Node),
+81/81 con ASan/UBSan+LSan y 78/78 con `TAU_WITH_LUA=OFF`; CI verde en los seis
+jobs para `7f71c54`, pendiente publicar la rebanada de comandos. La lista
+transparente y operativa vive en `TODO.md`. Orden propuesto para retomar:
 
-1. Follow-ups opcionales non-interactive de M8: comandos de extensión, MCP
-   stdio/HTTP y cuotas/sandbox de Lua. La compatibilidad con extensiones
-   TypeScript queda fuera de alcance.
+1. Follow-ups opcionales non-interactive de M8: MCP stdio/HTTP y
+   cuotas/sandbox de Lua. La compatibilidad con extensiones TypeScript queda
+   fuera de alcance.
 2. Retomar M6 (TUI) después de validar los follow-ups opcionales.
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
@@ -657,19 +659,20 @@ normalizadas en `prompt`/`steer`/`follow_up` y el procesamiento de controles
 durante un prompt. La API C estable está disponible en `include/tau/`, se
 instala/exporta con `find_package(tau)` y añade steering/follow-up, imágenes,
 una vista tipada de mensajes y providers personalizados. La CLI
-`--print`/`--mode json` acepta adjuntos `@file`. Linux compila y pasa 80 tests
-en local, incluidos los de extensiones C/Lua y UI; macOS sigue verde en CI para
-`7f71c54`. El writer de stdout usa una cola acotada de 16 MiB y un hilo
-dedicado; stdin se drena en un hilo lector (ver
+`--print`/`--mode json` acepta adjuntos `@file`. Linux compila y pasa 81 tests
+en local, incluidos los de extensiones C/Lua, UI y comandos; macOS sigue verde
+en CI para `7f71c54`. El writer de stdout usa una cola acotada de 16 MiB y un
+hilo dedicado; stdin se drena en un hilo lector (ver
 `RESUMEN-34.md`, `RESUMEN-35.md`,
 `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,
 `RESUMEN-40.md`, `RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md`,
-`RESUMEN-44.md`, `RESUMEN-45.md`, `RESUMEN-46.md` y `RESUMEN-47.md`). Ver
-`RESUMEN-27.md` a `RESUMEN-47.md` para
+`RESUMEN-44.md`, `RESUMEN-45.md`, `RESUMEN-46.md`, `RESUMEN-47.md` y
+`RESUMEN-48.md`). Ver `RESUMEN-27.md` a `RESUMEN-48.md` para
 el estado y los pendientes ordenados.
 
-- 33 comandos RPC, eventos y `extension_ui_*` para el host C/Lua. (hecho;
-  `bash`, `export_html` y la UI de extensiones están cubiertos)
+- 33 comandos RPC, eventos, `extension_ui_*` y comandos de extensión para el
+  host C/Lua. (hecho; `bash`, `export_html`, la UI y los comandos de extensión
+  están cubiertos)
 - Backpressure stdout. (hecha: cola acotada de 16 MiB con hilo escritor y
   callback de fallo; CLI y RPC usan el mismo módulo de writer; prueba de 300
   respuestas y cierre de stdout; stdin usa una cola con hilo lector; ver
@@ -826,6 +829,8 @@ el estado y los pendientes ordenados.
     `--extension` y tools de extensión (ver `RESUMEN-46.md`).
 68. [x] Exponer `extension_ui_*` en el host C/Lua, con backend RPC y
     cancelación por abort/EOF/timeout (ver `RESUMEN-47.md`).
-69. [ ] Continuar M8: comandos de extensión, MCP stdio/HTTP y cuotas/sandbox de
-    Lua (ver `TODO.md`).
-70. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
+69. [x] Comandos de extensión C/Lua, `/<name>` en CLI/RPC, `get_commands`,
+    disposiciones `handled`/`started` y UI/abort de comandos (ver
+    `RESUMEN-48.md`).
+70. [ ] Continuar M8: MCP stdio/HTTP y cuotas/sandbox de Lua (ver `TODO.md`).
+71. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.

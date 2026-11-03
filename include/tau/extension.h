@@ -14,9 +14,9 @@ extern "C" {
 /*
  * C/Lua extension ABI.
  *
- * Extensions register tools through tau_extension_host_register_tool() from
- * their init callback. The host copies names, descriptions and schemas, so the
- * extension only has to keep tool userdata alive until the host is freed.
+ * Extensions register tools and commands through the host from their init
+ * callback. The host copies names, descriptions and schemas, so the extension
+ * only has to keep userdata alive until the host is freed.
  *
  * A shared C extension exports:
  *
@@ -26,6 +26,13 @@ extern "C" {
  * Tool callbacks run synchronously on the agent thread. They may call
  * tau_extension_context_update() and the result setters, but must not call
  * agent or host lifecycle functions recursively.
+ *
+ * Command callbacks run synchronously from a prompt that starts with
+ * "/<name>". They receive a context with cwd and UI access. A command can
+ * return an optional prompt string; non-interactive frontends then run that
+ * prompt through the agent. Commands cannot call
+ * tau_extension_context_update(), and tau_extension_context_aborted() is
+ * always false.
  */
 
 #define TAU_EXTENSION_ABI_VERSION 1u
@@ -131,14 +138,34 @@ typedef struct tau_extension_tool {
 	void *userdata;
 } tau_extension_tool;
 
-/* Create a host. cwd is copied and exposed to extension tools. */
+typedef struct tau_extension_command_result tau_extension_command_result;
+
+/*
+ * Command handler. args is the text after "/name" (without the separating
+ * space) and is never NULL. Return 0 on success. On failure return nonzero and
+ * set an error through tau_extension_command_result_set_error().
+ */
+typedef int (*tau_extension_command_fn)(tau_extension_context *ctx, const char *args,
+										tau_extension_command_result *result,
+										void *userdata);
+
+typedef struct tau_extension_command {
+	uint32_t abi_version;
+	const char *name;
+	const char *description;
+	tau_extension_command_fn execute;
+	void *userdata;
+} tau_extension_command;
+
+/* Create a host. cwd is copied and exposed to extension tools and commands. */
 tau_extension_host *tau_extension_host_new(const char *cwd, tau_error *error);
 /* Free the agent before the host; extension tools borrow host state. */
 void tau_extension_host_free(tau_extension_host *host);
 
 /*
- * Load a statically linked C extension. init may register tools. shutdown is
- * called once from tau_extension_host_free(), in reverse load order.
+ * Load a statically linked C extension. init may register tools and commands.
+ * shutdown is called once from tau_extension_host_free(), in reverse load
+ * order.
  */
 tau_status tau_extension_host_load(tau_extension_host *host, tau_extension_init_fn init,
 								   tau_extension_shutdown_fn shutdown, tau_error *error);
@@ -166,11 +193,25 @@ tau_status tau_extension_host_load_c(tau_extension_host *host, const char *path,
  *         end,
  *       },
  *     },
+ *     commands = {
+ *       {
+ *         name = "echo",
+ *         description = "Echo command arguments",
+ *         execute = function(args)
+ *           return { prompt = args.arguments }
+ *         end,
+ *       },
+ *     },
  *   }
  *
- * execute receives one table with arguments_json and cwd. It may return a
- * string or a table with text, error, details_json and terminate fields.
- * Returns TAU_STATUS_UNSUPPORTED when tau was built without Lua 5.4.
+ * Tool execute receives one table with arguments_json, cwd and ui. It may
+ * return a string or a table with text, error, details_json and terminate
+ * fields.
+ *
+ * Command execute receives a table with arguments, cwd and ui. It may return
+ * nil, a string (used as the prompt), or a table with prompt and error fields.
+ * Both tools and commands are optional, but an extension must define at least
+ * one. Returns TAU_STATUS_UNSUPPORTED when tau was built without Lua 5.4.
  */
 tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *path,
 									   tau_error *error);
@@ -182,6 +223,44 @@ tau_status tau_extension_host_register_tool(tau_extension_host *host,
 size_t tau_extension_host_tool_count(const tau_extension_host *host);
 const tau_extension_tool *tau_extension_host_tool_at(const tau_extension_host *host,
 													 size_t index);
+
+/*
+ * Register a command. Duplicate base names are disambiguated in registration
+ * order: the first command keeps "name", later ones become "name:2",
+ * "name:3", ... and any resulting collision keeps adding suffixes. The name
+ * returned by tau_extension_host_command_at() is the invocation name.
+ */
+tau_status tau_extension_host_register_command(tau_extension_host *host,
+											   const tau_extension_command *command,
+											   tau_error *error);
+size_t tau_extension_host_command_count(const tau_extension_host *host);
+const tau_extension_command *tau_extension_host_command_at(const tau_extension_host *host,
+														   size_t index);
+/* Find by invocation name (without the leading slash). */
+const tau_extension_command *tau_extension_host_find_command(const tau_extension_host *host,
+															 const char *name);
+
+/*
+ * Execute a registered command by invocation name. Returns an owned result even
+ * when the handler reports an error through result; returns NULL on invalid
+ * arguments or if the command is not found. Free with
+ * tau_extension_command_result_free().
+ */
+tau_extension_command_result *tau_extension_host_execute_command(tau_extension_host *host,
+																 const char *name,
+																 const char *args,
+																 tau_error *error);
+
+void tau_extension_command_result_free(tau_extension_command_result *result);
+/* Optional prompt to run through the agent; NULL when no turn is requested. */
+const char *tau_extension_command_result_prompt(const tau_extension_command_result *result);
+/* Handler error, or NULL on success. */
+const char *tau_extension_command_result_error(const tau_extension_command_result *result);
+tau_status tau_extension_command_result_set_prompt(tau_extension_command_result *result,
+												   const char *prompt, size_t len);
+tau_status tau_extension_command_result_set_error(tau_extension_command_result *result,
+												  const char *error, size_t len);
+
 const char *tau_extension_host_cwd(const tau_extension_host *host);
 
 /*

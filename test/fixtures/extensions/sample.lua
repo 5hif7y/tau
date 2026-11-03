@@ -53,4 +53,46 @@ return {
 			end,
 		},
 	},
+	commands = {
+		{
+			name = "lua_cmd",
+			description = "Return a prompt from a Lua command",
+			execute = function(args)
+				return { prompt = "lua-cmd:" .. args.arguments .. ":" .. args.cwd }
+			end,
+		},
+		{
+			name = "lua_cmd_string",
+			description = "Return a prompt string from a Lua command",
+			execute = function(args)
+				return "lua-string:" .. args.arguments
+			end,
+		},
+		{
+			name = "lua_cmd_error",
+			description = "Always fail from a Lua command",
+			execute = function(args)
+				return { error = "lua command boom" }
+			end,
+		},
+		{
+			name = "lua_cmd_note",
+			description = "Notify from a Lua command",
+			execute = function(args)
+				args.ui.notify("lua note " .. args.arguments)
+				return nil
+			end,
+		},
+		{
+			name = "lua_cmd_ui",
+			description = "Use a dialog from a Lua command",
+			execute = function(args)
+				local choice = args.ui.select("Command", { "one", "two" }, 0)
+				if choice == nil then
+					return nil
+				end
+				return { prompt = "selected:" .. choice }
+			end,
+		},
+	},
 }

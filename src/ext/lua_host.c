@@ -22,8 +22,16 @@ typedef struct {
 
 typedef struct {
 	lua_State *L;
+	int function_ref;
+	tau_extension_host *host;
+} tau_lua_command;
+
+typedef struct {
+	lua_State *L;
 	tau_lua_tool *tools;
 	size_t tool_count;
+	tau_lua_command *commands;
+	size_t command_count;
 } tau_lua_extension;
 
 static void lua_error_message(tau_error *error, lua_State *L, const char *prefix) {
@@ -48,9 +56,9 @@ static void sandbox_globals(lua_State *L) {
 }
 
 /*
- * The current tool context is stored in the Lua registry only while execute is
- * running. UI closures are created per call, so a stored closure cannot use a
- * stale stack pointer after the tool returns.
+ * The current callback context is stored in the Lua registry only while a tool
+ * or command executes. UI closures are created per call, so a stored closure
+ * cannot use a stale stack pointer after the callback returns.
  */
 static const char lua_ui_ctx_key;
 
@@ -61,7 +69,7 @@ static tau_extension_context *lua_ui_ctx(lua_State *L) {
 	ctx = (tau_extension_context *)lua_touserdata(L, -1);
 	lua_pop(L, 1);
 	if (ctx == NULL) {
-		luaL_error(L, "ui is only available while a tool is executing");
+		luaL_error(L, "ui is only available while an extension callback is executing");
 	}
 	return ctx;
 }
@@ -494,8 +502,87 @@ static int lua_tool_execute(tau_extension_context *ctx, const char *arguments_js
 	return is_error ? 1 : 0;
 }
 
-static int read_tool_field(lua_State *L, int index, const char *name, const char **out,
-						   tau_error *error, bool required) {
+static int lua_command_execute(tau_extension_context *ctx, const char *args,
+							   tau_extension_command_result *result, void *userdata) {
+	tau_lua_command *command = (tau_lua_command *)userdata;
+	lua_State *L;
+	bool is_error = false;
+	int rc;
+
+	if (command == NULL || command->L == NULL || result == NULL) {
+		return 1;
+	}
+	L = command->L;
+	lua_rawgeti(L, LUA_REGISTRYINDEX, command->function_ref);
+	lua_newtable(L);
+	lua_pushstring(L, args != NULL ? args : "");
+	lua_setfield(L, -2, "arguments");
+	lua_pushstring(L, tau_extension_context_cwd(ctx) != NULL ? tau_extension_context_cwd(ctx)
+															  : "");
+	lua_setfield(L, -2, "cwd");
+	lua_pushlightuserdata(L, ctx);
+	lua_rawsetp(L, LUA_REGISTRYINDEX, &lua_ui_ctx_key);
+	push_ui_table(L, ctx);
+	lua_setfield(L, -2, "ui");
+	rc = lua_pcall(L, 1, 1, 0);
+	lua_pushnil(L);
+	lua_rawsetp(L, LUA_REGISTRYINDEX, &lua_ui_ctx_key);
+	if (rc != LUA_OK) {
+		const char *detail = lua_tostring(L, -1);
+		(void)tau_extension_command_result_set_error(
+			result, detail != NULL ? detail : "Lua command failed",
+			detail != NULL ? strlen(detail) : strlen("Lua command failed"));
+		lua_pop(L, 1);
+		return 1;
+	}
+	if (lua_isnil(L, -1)) {
+		lua_pop(L, 1);
+		return 0;
+	}
+	if (lua_isstring(L, -1)) {
+		size_t len = 0;
+		const char *prompt = lua_tolstring(L, -1, &len);
+		rc = (int)tau_extension_command_result_set_prompt(result, prompt, len);
+		lua_pop(L, 1);
+		return rc == 0 ? 0 : 1;
+	}
+	if (!lua_istable(L, -1)) {
+		(void)tau_extension_command_result_set_error(
+			result, "Lua command must return nil, a string or a table",
+			strlen("Lua command must return nil, a string or a table"));
+		lua_pop(L, 1);
+		return 1;
+	}
+
+	lua_getfield(L, -1, "prompt");
+	if (lua_isstring(L, -1)) {
+		size_t len = 0;
+		const char *prompt = lua_tolstring(L, -1, &len);
+		if (tau_extension_command_result_set_prompt(result, prompt, len) != 0) {
+			lua_pop(L, 2);
+			return 1;
+		}
+	}
+	lua_pop(L, 1);
+
+	lua_getfield(L, -1, "error");
+	if (lua_isstring(L, -1)) {
+		size_t len = 0;
+		const char *text = lua_tolstring(L, -1, &len);
+		if (tau_extension_command_result_set_error(result, text, len) != 0) {
+			lua_pop(L, 2);
+			return 1;
+		}
+		is_error = true;
+	}
+	lua_pop(L, 1);
+
+	lua_pop(L, 1);
+	return is_error ? 1 : 0;
+}
+
+static int read_string_field(lua_State *L, int index, const char *name, const char **out,
+							 tau_error *error, bool required) {
 	lua_getfield(L, index, name);
 	if (lua_isnil(L, -1)) {
 		lua_pop(L, 1);
@@ -503,7 +590,7 @@ static int read_tool_field(lua_State *L, int index, const char *name, const char
 			if (error != NULL) {
 				error->code = TAU_STATUS_INVALID;
 				(void)snprintf(error->message, sizeof(error->message),
-							   "Lua tool is missing '%s'", name);
+							   "Lua extension value is missing '%s'", name);
 			}
 			return TAU_ERR_INVALID;
 		}
@@ -515,7 +602,7 @@ static int read_tool_field(lua_State *L, int index, const char *name, const char
 		if (error != NULL) {
 			error->code = TAU_STATUS_INVALID;
 			(void)snprintf(error->message, sizeof(error->message),
-						   "Lua tool field '%s' must be a string", name);
+						   "Lua extension field '%s' must be a string", name);
 		}
 		return TAU_ERR_INVALID;
 	}
@@ -537,9 +624,16 @@ static void lua_extension_free(tau_lua_extension *extension) {
 						   extension->tools[i].function_ref);
 			}
 		}
+		for (i = 0; i < extension->command_count; i++) {
+			if (extension->commands[i].function_ref != LUA_NOREF) {
+				luaL_unref(extension->L, LUA_REGISTRYINDEX,
+						   extension->commands[i].function_ref);
+			}
+		}
 		lua_close(extension->L);
 	}
 	free(extension->tools);
+	free(extension->commands);
 	free(extension);
 }
 
@@ -559,7 +653,8 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 									   tau_error *error) {
 	lua_State *L = NULL;
 	tau_lua_extension *extension = NULL;
-	size_t before;
+	size_t before_tools;
+	size_t before_commands;
 	size_t count;
 	size_t i;
 	tau_err track_err;
@@ -572,7 +667,8 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 		}
 		return TAU_STATUS_INVALID;
 	}
-	before = host->tool_count;
+	before_tools = host->tool_count;
+	before_commands = host->command_count;
 	L = luaL_newstate();
 	if (L == NULL) {
 		if (error != NULL) {
@@ -598,17 +694,6 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 		status = TAU_STATUS_INVALID;
 		goto fail;
 	}
-	lua_getfield(L, -1, "tools");
-	if (!lua_istable(L, -1)) {
-		if (error != NULL) {
-			error->code = TAU_STATUS_INVALID;
-			(void)snprintf(error->message, sizeof(error->message),
-						   "Lua extension 'tools' must be a table");
-		}
-		status = TAU_STATUS_INVALID;
-		goto fail;
-	}
-	count = lua_rawlen(L, -1);
 	extension = (tau_lua_extension *)calloc(1, sizeof(*extension));
 	if (extension == NULL) {
 		if (error != NULL) {
@@ -620,15 +705,30 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 		goto fail;
 	}
 	extension->L = L;
-	extension->tools = (tau_lua_tool *)calloc(count != 0 ? count : 1, sizeof(*extension->tools));
-	if (extension->tools == NULL) {
+
+	lua_getfield(L, -1, "tools");
+	if (!lua_isnil(L, -1) && !lua_istable(L, -1)) {
 		if (error != NULL) {
-			error->code = TAU_STATUS_NOMEM;
+			error->code = TAU_STATUS_INVALID;
 			(void)snprintf(error->message, sizeof(error->message),
-						   "out of memory creating Lua tools");
+						   "Lua extension 'tools' must be a table");
 		}
-		status = TAU_STATUS_NOMEM;
+		status = TAU_STATUS_INVALID;
 		goto fail;
+	}
+	count = lua_istable(L, -1) ? lua_rawlen(L, -1) : 0;
+	if (count != 0) {
+		extension->tools =
+			(tau_lua_tool *)calloc(count, sizeof(*extension->tools));
+		if (extension->tools == NULL) {
+			if (error != NULL) {
+				error->code = TAU_STATUS_NOMEM;
+				(void)snprintf(error->message, sizeof(error->message),
+							   "out of memory creating Lua tools");
+			}
+			status = TAU_STATUS_NOMEM;
+			goto fail;
+		}
 	}
 	for (i = 0; i < count; i++) {
 		extension->tools[i].function_ref = LUA_NOREF;
@@ -650,9 +750,9 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 			status = TAU_STATUS_INVALID;
 			goto fail;
 		}
-		if (read_tool_field(L, -1, "name", &name, error, true) != TAU_OK ||
-			read_tool_field(L, -1, "description", &description, error, false) != TAU_OK ||
-			read_tool_field(L, -1, "parameters", &parameters, error, true) != TAU_OK) {
+		if (read_string_field(L, -1, "name", &name, error, true) != TAU_OK ||
+			read_string_field(L, -1, "description", &description, error, false) != TAU_OK ||
+			read_string_field(L, -1, "parameters", &parameters, error, true) != TAU_OK) {
 			status = TAU_STATUS_INVALID;
 			goto fail;
 		}
@@ -685,7 +785,98 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 		}
 		lua_pop(L, 1);
 	}
-	lua_pop(L, 2);
+	lua_pop(L, 1);
+
+	lua_getfield(L, -1, "commands");
+	if (!lua_isnil(L, -1) && !lua_istable(L, -1)) {
+		if (error != NULL) {
+			error->code = TAU_STATUS_INVALID;
+			(void)snprintf(error->message, sizeof(error->message),
+						   "Lua extension 'commands' must be a table");
+		}
+		status = TAU_STATUS_INVALID;
+		goto fail;
+	}
+	count = lua_istable(L, -1) ? lua_rawlen(L, -1) : 0;
+	if (count != 0) {
+		extension->commands =
+			(tau_lua_command *)calloc(count, sizeof(*extension->commands));
+		if (extension->commands == NULL) {
+			if (error != NULL) {
+				error->code = TAU_STATUS_NOMEM;
+				(void)snprintf(error->message, sizeof(error->message),
+							   "out of memory creating Lua commands");
+			}
+			status = TAU_STATUS_NOMEM;
+			goto fail;
+		}
+	}
+	for (i = 0; i < count; i++) {
+		extension->commands[i].function_ref = LUA_NOREF;
+	}
+	for (i = 0; i < count; i++) {
+		tau_lua_command *slot = &extension->commands[i];
+		tau_extension_command command;
+		const char *name = NULL;
+		const char *description = NULL;
+
+		lua_rawgeti(L, -1, (lua_Integer)(i + 1));
+		if (!lua_istable(L, -1)) {
+			if (error != NULL) {
+				error->code = TAU_STATUS_INVALID;
+				(void)snprintf(error->message, sizeof(error->message),
+							   "Lua commands[%zu] must be a table", i + 1);
+			}
+			status = TAU_STATUS_INVALID;
+			goto fail;
+		}
+		if (read_string_field(L, -1, "name", &name, error, true) != TAU_OK ||
+			read_string_field(L, -1, "description", &description, error, false) !=
+				TAU_OK) {
+			status = TAU_STATUS_INVALID;
+			goto fail;
+		}
+		lua_getfield(L, -1, "execute");
+		if (!lua_isfunction(L, -1)) {
+			lua_pop(L, 1);
+			if (error != NULL) {
+				error->code = TAU_STATUS_INVALID;
+				(void)snprintf(error->message, sizeof(error->message),
+							   "Lua command '%s' is missing execute",
+							   name != NULL ? name : "");
+			}
+			status = TAU_STATUS_INVALID;
+			goto fail;
+		}
+		slot->L = L;
+		slot->host = host;
+		slot->function_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+		extension->command_count = i + 1;
+
+		memset(&command, 0, sizeof(command));
+		command.abi_version = TAU_EXTENSION_ABI_VERSION;
+		command.name = name;
+		command.description = description != NULL ? description : "";
+		command.execute = lua_command_execute;
+		command.userdata = slot;
+		status = tau_extension_host_register_command(host, &command, error);
+		if (status != TAU_STATUS_OK) {
+			goto fail;
+		}
+		lua_pop(L, 1);
+	}
+	lua_pop(L, 1);
+
+	if (extension->tool_count == 0 && extension->command_count == 0) {
+		if (error != NULL) {
+			error->code = TAU_STATUS_INVALID;
+			(void)snprintf(error->message, sizeof(error->message),
+						   "Lua extension must define at least one tool or command");
+		}
+		status = TAU_STATUS_INVALID;
+		goto fail;
+	}
+	lua_pop(L, 1);
 	tau_err_clear(&track_err);
 	if (tau_extension_host__track_lua(host, extension, &track_err) != TAU_OK) {
 		tau_extension__set_public_error(error, &track_err);
@@ -695,7 +886,8 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 	return TAU_STATUS_OK;
 
 fail:
-	tau_extension_host__truncate_tools(host, before);
+	tau_extension_host__truncate_tools(host, before_tools);
+	tau_extension_host__truncate_commands(host, before_commands);
 	if (L != NULL) {
 		lua_settop(L, 0);
 	}

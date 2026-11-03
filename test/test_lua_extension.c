@@ -78,6 +78,8 @@ int main(void) {
 	tau_agent_tool tools[5];
 	size_t count = 0;
 	tau_agent_tool_result result;
+	tau_extension_command_result *command_result;
+	tau_error command_error;
 	tau_status status;
 
 	memset(&error, 0, sizeof(error));
@@ -88,8 +90,41 @@ int main(void) {
 	TAU_CHECK_INT_EQ(status, TAU_STATUS_OK);
 	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 4);
 	TAU_CHECK_STR_EQ(tau_extension_host_tool_at(host, 0)->name, "lua_echo");
+	TAU_CHECK_INT_EQ(tau_extension_host_command_count(host), 5);
+	TAU_CHECK_STR_EQ(tau_extension_host_command_at(host, 0)->name, "lua_cmd");
+	TAU_CHECK_STR_EQ(tau_extension_host_command_at(host, 1)->name, "lua_cmd_string");
+	TAU_CHECK_STR_EQ(tau_extension_host_command_at(host, 2)->name, "lua_cmd_error");
+	TAU_CHECK_STR_EQ(tau_extension_host_command_at(host, 3)->name, "lua_cmd_note");
+	TAU_CHECK_STR_EQ(tau_extension_host_command_at(host, 4)->name, "lua_cmd_ui");
 	TAU_CHECK_INT_EQ(tau_extension_host_append_agent_tools(host, tools, 5, &count, NULL), TAU_OK);
 	TAU_CHECK_INT_EQ(count, 4);
+
+	memset(&command_error, 0, sizeof(command_error));
+	command_result = tau_extension_host_execute_command(host, "lua_cmd", "hi", &command_error);
+	TAU_CHECK(command_result != NULL);
+	TAU_CHECK_STR_EQ(tau_extension_command_result_prompt(command_result),
+					 "lua-cmd:hi:/tmp/tau-lua-test");
+	TAU_CHECK(tau_extension_command_result_error(command_result) == NULL);
+	tau_extension_command_result_free(command_result);
+
+	command_result = tau_extension_host_execute_command(host, "lua_cmd_string", "str",
+														&command_error);
+	TAU_CHECK(command_result != NULL);
+	TAU_CHECK_STR_EQ(tau_extension_command_result_prompt(command_result), "lua-string:str");
+	tau_extension_command_result_free(command_result);
+
+	command_result = tau_extension_host_execute_command(host, "lua_cmd_error", "", &command_error);
+	TAU_CHECK(command_result != NULL);
+	TAU_CHECK_STR_EQ(tau_extension_command_result_error(command_result), "lua command boom");
+	TAU_CHECK(tau_extension_command_result_prompt(command_result) == NULL);
+	tau_extension_command_result_free(command_result);
+
+	command_result = tau_extension_host_execute_command(host, "lua_cmd_note", "note",
+														&command_error);
+	TAU_CHECK(command_result != NULL);
+	TAU_CHECK(tau_extension_command_result_prompt(command_result) == NULL);
+	TAU_CHECK(tau_extension_command_result_error(command_result) == NULL);
+	tau_extension_command_result_free(command_result);
 
 	tau_agent_tool_result_init(&result);
 	TAU_CHECK_INT_EQ(call_tool(&tools[0], "{\"text\":\"hi\"}", &result), TAU_OK);
@@ -138,6 +173,40 @@ int main(void) {
 	TAU_CHECK_INT_EQ(ui_set_editor_text_calls, 1);
 	tau_agent_tool_result_free(&result);
 
+	ui_notify_calls = 0;
+	command_result = tau_extension_host_execute_command(host, "lua_cmd_note", "with-ui",
+														&command_error);
+	TAU_CHECK(command_result != NULL);
+	TAU_CHECK(tau_extension_command_result_prompt(command_result) == NULL);
+	TAU_CHECK_INT_EQ(ui_notify_calls, 1);
+	tau_extension_command_result_free(command_result);
+
+	tau_extension_host_free(host);
+
+	memset(&error, 0, sizeof(error));
+	host = tau_extension_host_new("/tmp", &error);
+	TAU_CHECK(host != NULL);
+	status = tau_extension_host_load_lua(
+		host, TAU_TEST_FIXTURE_DIR "/extensions/commands_only.lua", &error);
+	TAU_CHECK_INT_EQ(status, TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 0);
+	TAU_CHECK_INT_EQ(tau_extension_host_command_count(host), 1);
+	command_result = tau_extension_host_execute_command(host, "only_cmd", "hello",
+														&command_error);
+	TAU_CHECK(command_result != NULL);
+	TAU_CHECK_STR_EQ(tau_extension_command_result_prompt(command_result), "only:hello");
+	tau_extension_command_result_free(command_result);
+	tau_extension_host_free(host);
+
+	memset(&error, 0, sizeof(error));
+	host = tau_extension_host_new("/tmp", &error);
+	TAU_CHECK(host != NULL);
+	status = tau_extension_host_load_lua(host, TAU_TEST_FIXTURE_DIR "/extensions/empty.lua",
+										 &error);
+	TAU_CHECK_INT_EQ(status, TAU_STATUS_INVALID);
+	TAU_CHECK(error.message[0] != '\0');
+	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 0);
+	TAU_CHECK_INT_EQ(tau_extension_host_command_count(host), 0);
 	tau_extension_host_free(host);
 
 	memset(&error, 0, sizeof(error));
