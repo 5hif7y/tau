@@ -5,9 +5,8 @@ Estado: M0-M5 completados para el alcance non-interactive. M8 avanza con el
 host de extensiones C/Lua (ABI versionada, Lua 5.4 opcional, `--extension`),
 la UI de extensiones (`extension_ui_*`) para RPC y API C, y comandos de
 extensión (`/<name>`) en CLI/RPC. Última rebanada funcional publicada:
-`7f71c54`, con CI verde en los seis jobs (Linux gcc/clang Debug y Release,
-Linux clang ASan/UBSan y macOS clang); los comandos están implementados y
-verificados en local, pendientes de publicar.
+`6f8ba64`, con CI verde en los seis jobs (Linux gcc/clang Debug y Release,
+Linux clang ASan/UBSan y macOS clang), incluidos los comandos de extensión.
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -38,7 +37,7 @@ reanudación está en `PLAN-1.md`.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
 - 81/81 tests en local con Lua, Python y Node; 78/78 con `TAU_WITH_LUA=OFF`;
   ASan/UBSan+LSan 81/81.
-- CI Linux y macOS verde para `7f71c54` en los seis jobs.
+- CI Linux y macOS verde para `6f8ba64` en los seis jobs.
 
 ## Pendientes opcionales non-interactive
 

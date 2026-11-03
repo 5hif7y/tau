@@ -1,8 +1,8 @@
 # RESUMEN-48 - Comandos de extensión C/Lua (tercera rebanada de M8)
 
 Fecha: 2026-11-03
-Estado: implementado y verificado en local; pendiente de publicar y de ejecutar
-CI Linux/macOS.
+Estado: implementado, publicado en `6f8ba64` y verificado en CI Linux/macOS
+(run 41570315085; los seis jobs están verdes).
 
 ## Objetivo
 
@@ -133,7 +133,8 @@ y antes de procesar el prompt normal:
 - `test_lua_extension`: 60 checks.
 - Manual CLI: `/lua_cmd hello` ejecuta el agente; `/lua_cmd_note hi` termina 0
   sin output en texto y sin eventos en `--mode json`.
-- CI Linux/macOS: pendiente de publicar esta rebanada.
+- CI Linux/macOS: run 41570315085 para `6f8ba64`, seis jobs verdes (Linux
+  gcc/clang Debug y Release, Linux clang ASan/UBSan y macOS clang).
 
 ## Límites aceptados
 
