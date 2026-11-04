@@ -760,10 +760,12 @@ static int execute_tool_batch_sequential(tau_agent *agent, const tau_ai_message 
 		completed++;
 		tau_agent_tool_result_free(&result);
 		tau_str_free(&prepared);
-		if (agent->aborted) {
-			break;
-		}
 	}
+	/*
+	 * On abort the remaining tool calls still get an "Operation aborted"
+	 * result: both OpenAI and Anthropic reject a tool_use block without its
+	 * matching tool_result on the following turn.
+	 */
 	*result_count = agent->messages.len - *result_start;
 	*terminate = completed != 0 && all_terminate;
 	return TAU_OK;
@@ -814,7 +816,6 @@ static int execute_tool_batch_parallel(tau_agent *agent, const tau_ai_message *a
 	tool_batch_item *items;
 	size_t item_count = 0;
 	size_t i;
-	bool stopped = false;
 	bool all_terminate;
 	int rc = TAU_OK;
 
@@ -830,7 +831,7 @@ static int execute_tool_batch_parallel(tau_agent *agent, const tau_ai_message *a
 		return TAU_ERR_NOMEM;
 	}
 
-	for (i = 0; i < assistant->content_len && !stopped; i++) {
+	for (i = 0; i < assistant->content_len; i++) {
 		const tau_ai_content *content = &assistant->content[i];
 		tool_batch_item *item;
 		tau_agent_before_tool_decision decision;
@@ -853,8 +854,7 @@ static int execute_tool_batch_parallel(tau_agent *agent, const tau_ai_message *a
 			set_result_error(&item->result, "Operation aborted");
 			emit_tool_end(agent, &item->call, &item->result);
 			item_count++;
-			stopped = true;
-			break;
+			continue;
 		}
 		if (assistant->stop_reason == TAU_AI_STOP_LENGTH) {
 			char message[512];
@@ -907,8 +907,7 @@ static int execute_tool_batch_parallel(tau_agent *agent, const tau_ai_message *a
 			set_result_error(&item->result, "Operation aborted");
 			emit_tool_end(agent, &item->call, &item->result);
 			item_count++;
-			stopped = true;
-			break;
+			continue;
 		}
 		if (decision.block) {
 			set_result_error(&item->result, decision.reason != NULL ? decision.reason

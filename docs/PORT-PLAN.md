@@ -542,6 +542,11 @@ Progreso 2026-10-23:
 - Tests nuevos: `test_retry` y `test_wire_fixtures`, más casos de retry en
   `test_anthropic` y `test_openai`; total 35 CTest al cierre de M2 (36 con
   `test_agent` de M3).
+- Auditoría 2026-11-04: Anthropic ahora reenvía `thinking` firmado y
+  `redacted_thinking`, concatena `signature_delta` y degrada thinking sin firma
+  a texto; `openai-responses` backfillea todos los items de razonamiento,
+  conserva deltas sin summary y aplica el mínimo de `max_output_tokens`. Ver
+  `RESUMEN-53.md`.
 
 Pendiente M2:
 
@@ -621,6 +626,10 @@ Comportamiento aceptado:
 - El agente bloquea mientras espera el job, así que el worker necesita otro
   hilo/tarea. En embedded single-thread sin event loop separado se usa
   `execute`.
+- Al abortar un batch, todos los tool calls restantes reciben un
+  `tool_result` con `"Operation aborted"` para no dejar `tool_use` huérfanos.
+  Los mensajes assistant con `stop_reason` `error`/`aborted` se omiten al
+  construir requests posteriores (quedan en la sesión/HTML).
 
 Aceptación: los tests de `packages/agent/test` relevantes portados y verdes;
 orden de eventos idéntico al de `pi` en escenarios con colas, tools paralelas y

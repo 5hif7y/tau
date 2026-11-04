@@ -323,13 +323,17 @@ static void handle_block_start(anthropic_stream *stream, yyjson_val *root) {
 		emit_simple(stream, TAU_AI_EVENT_TEXT_START, index, content->text, content->text_len, NULL);
 	} else if (strcmp(type, "thinking") == 0) {
 		const char *initial = val_str(block, "thinking");
+		const char *signature = val_str(block, "signature");
 		content = ensure_content(stream, index, TAU_AI_CONTENT_THINKING, NULL);
 		if (content == NULL) {
 			emit_error(stream, TAU_ERR_NOMEM, "out of memory");
 			return;
 		}
-		if (initial != NULL && initial[0] != '\0') {
-			(void)tau_ai_content_set_thinking(content, initial, strlen(initial), NULL, NULL);
+		if ((initial != NULL && initial[0] != '\0') ||
+			(signature != NULL && signature[0] != '\0')) {
+			(void)tau_ai_content_set_thinking(content, initial != NULL ? initial : "",
+											  initial != NULL ? strlen(initial) : 0, signature,
+											  NULL);
 		}
 		emit_simple(stream, TAU_AI_EVENT_THINKING_START, index, content->text, content->text_len, NULL);
 	} else if (strcmp(type, "tool_use") == 0) {
@@ -360,11 +364,19 @@ static void handle_block_start(anthropic_stream *stream, yyjson_val *root) {
 		free(arguments);
 		emit_simple(stream, TAU_AI_EVENT_TOOLCALL_START, index, NULL, 0, content);
 	} else if (strcmp(type, "redacted_thinking") == 0) {
+		char *payload;
+		size_t payload_len = 0;
+
 		content = ensure_content(stream, index, TAU_AI_CONTENT_THINKING, NULL);
 		if (content == NULL) {
 			emit_error(stream, TAU_ERR_NOMEM, "out of memory");
 			return;
 		}
+		payload = yyjson_val_write(block, YYJSON_WRITE_NOFLAG, &payload_len);
+		(void)payload_len;
+		(void)tau_ai_content_set_thinking(content, "[Reasoning redacted]",
+										  strlen("[Reasoning redacted]"), payload, NULL);
+		free(payload);
 		emit_simple(stream, TAU_AI_EVENT_THINKING_START, index, content->text, content->text_len, NULL);
 	}
 }
@@ -450,13 +462,25 @@ static void handle_block_delta(anthropic_stream *stream, yyjson_val *root) {
 		if (text == NULL) {
 			return;
 		}
-		signature = copy_string(text);
-		if (signature == NULL) {
-			emit_error(stream, TAU_ERR_NOMEM, "out of memory");
-			return;
+		if (content->signature == NULL) {
+			signature = copy_string(text);
+			if (signature == NULL) {
+				emit_error(stream, TAU_ERR_NOMEM, "out of memory");
+				return;
+			}
+			content->signature = signature;
+		} else {
+			size_t previous = strlen(content->signature);
+			size_t add = strlen(text);
+			char *next = (char *)realloc(content->signature, previous + add + 1);
+
+			if (next == NULL) {
+				emit_error(stream, TAU_ERR_NOMEM, "out of memory");
+				return;
+			}
+			memcpy(next + previous, text, add + 1);
+			content->signature = next;
 		}
-		free(content->signature);
-		content->signature = signature;
 	}
 }
 
@@ -768,6 +792,58 @@ static yyjson_mut_val *build_content_block(yyjson_mut_doc *doc, const tau_ai_con
 	return NULL;
 }
 
+/*
+ * Anthropic requires thinking blocks to be sent back unmodified when a turn is
+ * continued. Redacted blocks are stored as their opaque JSON payload in
+ * `signature`; unsigned thinking degrades to a text block (same fallback pi
+ * uses) so the context is not lost and the API does not reject the request.
+ */
+static yyjson_mut_val *build_thinking_block(yyjson_mut_doc *doc,
+											const tau_ai_content *content, tau_err *err) {
+	yyjson_mut_val *block;
+
+	if (content->signature != NULL && content->signature[0] != '\0') {
+		yyjson_doc *signature = read_json(content->signature, strlen(content->signature));
+
+		if (signature != NULL) {
+			yyjson_val *root = yyjson_doc_get_root(signature);
+			const char *type = val_str(root, "type");
+
+			if (type != NULL && strcmp(type, "redacted_thinking") == 0) {
+				yyjson_mut_val *copy = yyjson_val_mut_copy(doc, root);
+
+				yyjson_doc_free(signature);
+				if (copy == NULL) {
+					tau_err_set(err, TAU_ERR_NOMEM, "anthropic", "out of memory");
+				}
+				return copy;
+			}
+			yyjson_doc_free(signature);
+		}
+		block = yyjson_mut_obj(doc);
+		if (block == NULL) {
+			tau_err_set(err, TAU_ERR_NOMEM, "anthropic", "out of memory");
+			return NULL;
+		}
+		yyjson_mut_obj_add_strcpy(doc, block, "type", "thinking");
+		yyjson_mut_obj_add_strcpy(doc, block, "thinking",
+								  content->text != NULL ? content->text : "");
+		yyjson_mut_obj_add_strcpy(doc, block, "signature", content->signature);
+		return block;
+	}
+	if (content->text == NULL || content->text_len == 0) {
+		return NULL;
+	}
+	block = yyjson_mut_obj(doc);
+	if (block == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "anthropic", "out of memory");
+		return NULL;
+	}
+	yyjson_mut_obj_add_strcpy(doc, block, "type", "text");
+	yyjson_mut_obj_add_strcpy(doc, block, "text", content->text);
+	return block;
+}
+
 static yyjson_mut_val *copy_schema(yyjson_mut_doc *doc, const char *json, tau_err *err) {
 	yyjson_doc *parsed;
 	yyjson_val *root;
@@ -905,6 +981,11 @@ static int build_request(const tau_ai_anthropic_options *options, tau_str *out, 
 		if (message->role == TAU_AI_ROLE_SYSTEM) {
 			continue;
 		}
+		if (message->role == TAU_AI_ROLE_ASSISTANT &&
+			(message->stop_reason == TAU_AI_STOP_ERROR ||
+			 message->stop_reason == TAU_AI_STOP_ABORTED)) {
+			continue;
+		}
 		message_obj = yyjson_mut_obj(doc);
 		content_array = yyjson_mut_arr(doc);
 		if (message_obj == NULL || content_array == NULL) {
@@ -918,18 +999,30 @@ static int build_request(const tau_ai_anthropic_options *options, tau_str *out, 
 		for (j = 0; j < message->content_len; j++) {
 			yyjson_mut_val *block;
 			tau_err block_err;
-			if (message->content[j].type == TAU_AI_CONTENT_THINKING) {
-				continue;
-			}
+
 			tau_err_clear(&block_err);
-			block = build_content_block(doc, &message->content[j], &block_err);
-			if (block == NULL) {
-				rc = block_err.code != TAU_OK ? block_err.code : TAU_ERR_NOMEM;
-				tau_err_set(err, rc, "anthropic", "%s",
-							block_err.message[0] != '\0' ? block_err.message
-																 : "failed to build content block");
-				yyjson_mut_doc_free(doc);
-				return rc;
+			if (message->content[j].type == TAU_AI_CONTENT_THINKING) {
+				block = build_thinking_block(doc, &message->content[j], &block_err);
+				if (block == NULL) {
+					if (block_err.code != TAU_OK) {
+						rc = block_err.code;
+						tau_err_set(err, rc, "anthropic", "%s", block_err.message);
+						yyjson_mut_doc_free(doc);
+						return rc;
+					}
+					continue;
+				}
+			} else {
+				block = build_content_block(doc, &message->content[j], &block_err);
+				if (block == NULL) {
+					rc = block_err.code != TAU_OK ? block_err.code : TAU_ERR_NOMEM;
+					tau_err_set(err, rc, "anthropic", "%s",
+								block_err.message[0] != '\0'
+									? block_err.message
+									: "failed to build content block");
+					yyjson_mut_doc_free(doc);
+					return rc;
+				}
 			}
 			yyjson_mut_arr_append(content_array, block);
 			has_content = true;

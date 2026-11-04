@@ -1997,6 +1997,102 @@ static void test_abort_before_tool(void) {
 	tau_agent_free(agent);
 }
 
+
+static void test_abort_keeps_tool_pairing(void) {
+	script_ctx script;
+	tau_agent_tool tools[1];
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_TWO_TOOLS;
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.tool_mode = TAU_AGENT_TOOL_SEQUENTIAL;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.before_tool_call = abort_hook;
+	config.before_tool_ctx = &script;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 1);
+	TAU_CHECK_INT_EQ(script.execute_count, 0);
+	TAU_CHECK_INT_EQ(tau_agent_aborted(agent), true);
+	/* The second tool call must still get a result so the next request keeps
+	 * every tool_use paired with a tool_result. */
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 4);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_INT_EQ(messages[2].role, TAU_AI_ROLE_TOOL_RESULT);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "Operation aborted");
+	TAU_CHECK_INT_EQ(messages[2].content[0].is_error, true);
+	TAU_CHECK_INT_EQ(messages[3].role, TAU_AI_ROLE_TOOL_RESULT);
+	TAU_CHECK_STR_EQ(messages[3].content[0].text, "Operation aborted");
+	TAU_CHECK_INT_EQ(messages[3].content[0].is_error, true);
+	TAU_CHECK_INT_EQ(rec.turn_end_count, 1);
+	tau_agent_free(agent);
+}
+
+
+static void test_abort_keeps_tool_pairing_parallel(void) {
+	script_ctx script;
+	tau_agent_tool tools[1];
+	agent_ctx rec;
+	tau_agent *agent;
+	tau_agent_config config;
+	tau_err err;
+	const tau_ai_message *messages;
+
+	memset(&script, 0, sizeof(script));
+	memset(&rec, 0, sizeof(rec));
+	script.mode = SCRIPT_PARALLEL_TOOLS;
+	tools[0] = (tau_agent_tool){
+		"echo", "Echo text",
+		"{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+		"\"required\":[\"text\"]}",
+		TAU_AGENT_TOOL_EXEC_INHERIT, echo_execute, &script, NULL, NULL, NULL};
+	config = (tau_agent_config){0};
+	config.model = "script-model";
+	config.tools = tools;
+	config.tool_len = 1;
+	config.tool_mode = TAU_AGENT_TOOL_PARALLEL;
+	config.stream = script_stream;
+	config.stream_userdata = &script;
+	config.on_event = record;
+	config.event_ctx = &rec;
+	config.before_tool_call = abort_hook;
+	config.before_tool_ctx = &script;
+	agent = tau_agent_new(&config, &err);
+	TAU_CHECK(agent != NULL);
+	TAU_CHECK_INT_EQ(tau_agent_prompt(agent, "go", &err), TAU_OK);
+	TAU_CHECK_INT_EQ(script.calls, 1);
+	TAU_CHECK_INT_EQ(script.execute_count, 0);
+	TAU_CHECK_INT_EQ(tau_agent_aborted(agent), true);
+	/* SCRIPT_PARALLEL_TOOLS emits three calls (echo, missing, echo). */
+	TAU_CHECK_INT_EQ(tau_agent_message_count(agent), 5);
+	messages = tau_agent_messages(agent);
+	TAU_CHECK_INT_EQ(messages[2].content[0].is_error, true);
+	TAU_CHECK_INT_EQ(messages[3].content[0].is_error, true);
+	TAU_CHECK_INT_EQ(messages[4].content[0].is_error, true);
+	TAU_CHECK_STR_EQ(messages[2].content[0].text, "Operation aborted");
+	TAU_CHECK_STR_EQ(messages[3].content[0].text, "Operation aborted");
+	TAU_CHECK_STR_EQ(messages[4].content[0].text, "Operation aborted");
+	tau_agent_free(agent);
+}
+
 static void test_provider_error(void) {
 	script_ctx script;
 	agent_ctx rec;
@@ -2277,6 +2373,8 @@ int main(void) {
 	test_tool_failures_and_hooks();
 	test_request_cancellation();
 	test_abort_before_tool();
+	test_abort_keeps_tool_pairing();
+	test_abort_keeps_tool_pairing_parallel();
 	test_provider_error();
 	test_provider_error_event_without_message();
 	test_context_only_continuation();

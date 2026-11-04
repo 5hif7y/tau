@@ -113,7 +113,7 @@ static void test_header_and_message_roundtrip(void) {
 	TAU_CHECK_INT_EQ(tau_ai_content_set_thinking(content, "why", 3, "sig", &err), TAU_OK);
 	content = tau_ai_message_add(&assistant, TAU_AI_CONTENT_TOOL_CALL, &err);
 	TAU_CHECK(content != NULL);
-	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_call(content, "call1", "read",
+	TAU_CHECK_INT_EQ(tau_ai_content_set_tool_call(content, "call1|fc_1", "read",
 												  "{\"path\":\"a.txt\"}", &err),
 					 TAU_OK);
 	TAU_CHECK_INT_EQ(tau_ai_message_set_meta(&assistant, "faux", "faux", &err), TAU_OK);
@@ -166,6 +166,8 @@ static void test_header_and_message_roundtrip(void) {
 	TAU_CHECK_STR_EQ(view.id, assistant_id);
 	TAU_CHECK_STR_EQ(view.parent_id, user_id);
 	TAU_CHECK_INT_EQ(view.message->content_len, 3);
+	TAU_CHECK_STR_EQ(view.message->content[1].signature, "sig");
+	TAU_CHECK_STR_EQ(view.message->content[2].tool_call_id, "call1|fc_1");
 	TAU_CHECK_INT_EQ(view.message->stop_reason, TAU_AI_STOP_TOOL_USE);
 	TAU_CHECK_STR_EQ(view.message->provider, "faux");
 	TAU_CHECK_STR_EQ(view.message->model, "faux");

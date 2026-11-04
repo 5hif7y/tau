@@ -31,6 +31,9 @@ typedef struct {
 	bool saw_thinking;
 	bool abort_on_text;
 	bool canceled;
+	bool capture_assistant;
+	bool has_assistant;
+	tau_ai_message assistant;
 } anthropic_ctx;
 
 static void copy_str(char *dst, size_t cap, const char *src) {
@@ -118,6 +121,15 @@ static void record(const tau_ai_event *event, void *userdata) {
 	if (event->type == TAU_AI_EVENT_ERROR && event->error != NULL) {
 		copy_str(ctx->error, sizeof(ctx->error), event->error->message);
 	}
+	if (event->type == TAU_AI_EVENT_DONE && ctx->capture_assistant && !ctx->has_assistant &&
+		event->message != NULL) {
+		tau_err copy_err;
+
+		tau_err_clear(&copy_err);
+		if (tau_ai_message_copy(&ctx->assistant, event->message, &copy_err) == TAU_OK) {
+			ctx->has_assistant = true;
+		}
+	}
 }
 
 static bool should_cancel(void *userdata) {
@@ -138,6 +150,17 @@ static void init_message(tau_ai_message *message, tau_ai_role role, const char *
 
 static void make_url(char *buffer, size_t size, uint16_t port) {
 	(void)snprintf(buffer, size, "http://127.0.0.1:%u", (unsigned)port);
+}
+
+static void start_sse(tau_test_server **server, const char *sse, tau_err *err) {
+	tau_test_response response;
+
+	memset(&response, 0, sizeof(response));
+	response.status = 200;
+	response.content_type = "text/event-stream";
+	response.body = sse;
+	response.body_len = strlen(sse);
+	TAU_CHECK_INT_EQ(tau_test_server_start(server, &response, err), TAU_OK);
 }
 
 static void test_text_stream(void) {
@@ -690,6 +713,284 @@ static void test_cancel_stream(void) {
 	tau_test_server_stop(server);
 }
 
+
+static void test_thinking_replay(void) {
+	static const char turn1[] =
+		"event: message_start\n"
+		"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_t1\",\"usage\":{\"input_tokens\":5}}}\n\n"
+		"event: content_block_start\n"
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"plan\"}}\n\n"
+		"event: content_block_delta\n"
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" more\"}}\n\n"
+		"event: content_block_delta\n"
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-\"}}\n\n"
+		"event: content_block_delta\n"
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"1\"}}\n\n"
+		"event: content_block_stop\n"
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+		"event: content_block_start\n"
+		"data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"read_file\",\"input\":{}}}\n\n"
+		"event: content_block_delta\n"
+		"data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"x\\\"}\"}}\n\n"
+		"event: content_block_stop\n"
+		"data: {\"type\":\"content_block_stop\",\"index\":1}\n\n"
+		"event: message_delta\n"
+		"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":9}}\n\n"
+		"event: message_stop\n"
+		"data: {\"type\":\"message_stop\"}\n\n";
+	static const char turn2[] =
+		"event: content_block_start\n"
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+		"event: content_block_delta\n"
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"
+		"event: content_block_stop\n"
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+		"event: message_stop\n"
+		"data: {\"type\":\"message_stop\"}\n\n";
+	tau_ai_message messages[3];
+	tau_ai_content *content;
+	tau_ai_anthropic_options options;
+	tau_test_response responses[2];
+	tau_test_server *server = NULL;
+	anthropic_ctx ctx;
+	tau_err err;
+	char base_url[128];
+	const char *request_body;
+	const char *thinking_pos;
+	const char *tool_pos;
+
+	memset(&responses, 0, sizeof(responses));
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	responses[0].status = 200;
+	responses[0].content_type = "text/event-stream";
+	responses[0].body = turn1;
+	responses[0].body_len = strlen(turn1);
+	responses[1].status = 200;
+	responses[1].content_type = "text/event-stream";
+	responses[1].body = turn2;
+	responses[1].body_len = strlen(turn2);
+	ctx.capture_assistant = true;
+	init_message(&messages[0], TAU_AI_ROLE_USER, "use a tool");
+	TAU_CHECK_INT_EQ(tau_test_server_start_sequence(&server, responses, 2, &err), TAU_OK);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "claude-test";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = &messages[0];
+	options.message_len = 1;
+	options.thinking_level = "high";
+	options.on_event = record;
+	options.ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_OK);
+	TAU_CHECK(ctx.has_assistant);
+	TAU_CHECK_INT_EQ(ctx.assistant.content_len, 2);
+	TAU_CHECK_INT_EQ(ctx.assistant.content[0].type, TAU_AI_CONTENT_THINKING);
+	TAU_CHECK_STR_EQ(ctx.assistant.content[0].text, "plan more");
+	TAU_CHECK_STR_EQ(ctx.assistant.content[0].signature, "sig-1");
+
+	messages[1] = ctx.assistant;
+	memset(&ctx.assistant, 0, sizeof(ctx.assistant));
+	ctx.has_assistant = false;
+	ctx.capture_assistant = false;
+	tau_ai_message_init(&messages[2], TAU_AI_ROLE_TOOL_RESULT, 0);
+	content = tau_ai_message_add(&messages[2], TAU_AI_CONTENT_TOOL_RESULT, &err);
+	TAU_CHECK(content != NULL);
+	if (content != NULL) {
+		TAU_CHECK_INT_EQ(tau_ai_content_set_tool_result(content, "tool_1", "read_file", "ok", 2,
+														 false, &err),
+						 TAU_OK);
+	}
+	options.messages = messages;
+	options.message_len = 3;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_OK);
+	TAU_CHECK_INT_EQ(tau_test_server_request_count(server), 2);
+	request_body = tau_test_server_last_body(server);
+	TAU_CHECK(strstr(request_body,
+					 "\"type\":\"thinking\",\"thinking\":\"plan more\",\"signature\":\"sig-1\"") !=
+			  NULL);
+	TAU_CHECK(strstr(request_body, "\"type\":\"tool_use\",\"id\":\"tool_1\"") != NULL);
+	thinking_pos = strstr(request_body, "\"type\":\"thinking\"");
+	tool_pos = strstr(request_body, "\"type\":\"tool_use\"");
+	TAU_CHECK(thinking_pos != NULL && tool_pos != NULL && thinking_pos < tool_pos);
+	if (ctx.has_assistant) {
+		tau_ai_message_free(&ctx.assistant);
+	}
+	tau_ai_message_free(&messages[0]);
+	tau_ai_message_free(&messages[1]);
+	tau_ai_message_free(&messages[2]);
+	tau_test_server_stop(server);
+}
+
+static void test_redacted_thinking_replay(void) {
+	static const char turn1[] =
+		"event: message_start\n"
+		"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_r1\",\"usage\":{\"input_tokens\":1}}}\n\n"
+		"event: content_block_start\n"
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"opaque\"}}\n\n"
+		"event: content_block_stop\n"
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+		"event: message_stop\n"
+		"data: {\"type\":\"message_stop\"}\n\n";
+	static const char turn2[] =
+		"event: content_block_start\n"
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"ok\"}}\n\n"
+		"event: content_block_stop\n"
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+		"event: message_stop\n"
+		"data: {\"type\":\"message_stop\"}\n\n";
+	tau_ai_message messages[2];
+	tau_ai_anthropic_options options;
+	tau_test_response responses[2];
+	tau_test_server *server = NULL;
+	anthropic_ctx ctx;
+	tau_err err;
+	char base_url[128];
+	const char *request_body;
+
+	memset(&responses, 0, sizeof(responses));
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	responses[0].status = 200;
+	responses[0].content_type = "text/event-stream";
+	responses[0].body = turn1;
+	responses[0].body_len = strlen(turn1);
+	responses[1].status = 200;
+	responses[1].content_type = "text/event-stream";
+	responses[1].body = turn2;
+	responses[1].body_len = strlen(turn2);
+	ctx.capture_assistant = true;
+	init_message(&messages[0], TAU_AI_ROLE_USER, "think");
+	TAU_CHECK_INT_EQ(tau_test_server_start_sequence(&server, responses, 2, &err), TAU_OK);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "claude-test";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = &messages[0];
+	options.message_len = 1;
+	options.thinking_level = "high";
+	options.on_event = record;
+	options.ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_OK);
+	TAU_CHECK(ctx.has_assistant);
+	TAU_CHECK_INT_EQ(ctx.assistant.content_len, 1);
+	TAU_CHECK(ctx.assistant.content[0].signature != NULL);
+
+	messages[1] = ctx.assistant;
+	memset(&ctx.assistant, 0, sizeof(ctx.assistant));
+	ctx.has_assistant = false;
+	ctx.capture_assistant = false;
+	options.messages = messages;
+	options.message_len = 2;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_OK);
+	request_body = tau_test_server_last_body(server);
+	TAU_CHECK(strstr(request_body, "\"type\":\"redacted_thinking\",\"data\":\"opaque\"") != NULL);
+	if (ctx.has_assistant) {
+		tau_ai_message_free(&ctx.assistant);
+	}
+	tau_ai_message_free(&messages[0]);
+	tau_ai_message_free(&messages[1]);
+	tau_test_server_stop(server);
+}
+
+static void test_aborted_assistant_skipped(void) {
+	static const char sse[] =
+		"event: content_block_start\n"
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"ok\"}}\n\n"
+		"event: content_block_stop\n"
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+		"event: message_stop\n"
+		"data: {\"type\":\"message_stop\"}\n\n";
+	tau_ai_message messages[3];
+	tau_ai_content *content;
+	tau_ai_anthropic_options options;
+	tau_test_server *server = NULL;
+	anthropic_ctx ctx;
+	tau_err err;
+	char base_url[128];
+	const char *request_body;
+
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	init_message(&messages[0], TAU_AI_ROLE_USER, "first");
+	tau_ai_message_init(&messages[1], TAU_AI_ROLE_ASSISTANT, 0);
+	messages[1].stop_reason = TAU_AI_STOP_ABORTED;
+	content = tau_ai_message_add(&messages[1], TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(content != NULL);
+	if (content != NULL) {
+		TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, "partial", 7, &err), TAU_OK);
+	}
+	content = tau_ai_message_add(&messages[1], TAU_AI_CONTENT_TOOL_CALL, &err);
+	TAU_CHECK(content != NULL);
+	if (content != NULL) {
+		TAU_CHECK_INT_EQ(tau_ai_content_set_tool_call(content, "call_x", "read_file", "{}", &err),
+						 TAU_OK);
+	}
+	init_message(&messages[2], TAU_AI_ROLE_USER, "again");
+	start_sse(&server, sse, &err);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "claude-test";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = messages;
+	options.message_len = 3;
+	options.on_event = record;
+	options.ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_OK);
+	request_body = tau_test_server_last_body(server);
+	TAU_CHECK(strstr(request_body, "partial") == NULL);
+	TAU_CHECK(strstr(request_body, "call_x") == NULL);
+	TAU_CHECK(strstr(request_body, "again") != NULL);
+	tau_ai_message_free(&messages[0]);
+	tau_ai_message_free(&messages[1]);
+	tau_ai_message_free(&messages[2]);
+	tau_test_server_stop(server);
+}
+
+static void test_unsigned_thinking_becomes_text(void) {
+	static const char sse[] =
+		"event: content_block_start\n"
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"ok\"}}\n\n"
+		"event: content_block_stop\n"
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+		"event: message_stop\n"
+		"data: {\"type\":\"message_stop\"}\n\n";
+	tau_ai_message messages[2];
+	tau_ai_content *content;
+	tau_ai_anthropic_options options;
+	tau_test_server *server = NULL;
+	anthropic_ctx ctx;
+	tau_err err;
+	char base_url[128];
+	const char *request_body;
+
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	init_message(&messages[0], TAU_AI_ROLE_USER, "go");
+	tau_ai_message_init(&messages[1], TAU_AI_ROLE_ASSISTANT, 0);
+	content = tau_ai_message_add(&messages[1], TAU_AI_CONTENT_THINKING, &err);
+	TAU_CHECK(content != NULL);
+	if (content != NULL) {
+		TAU_CHECK_INT_EQ(tau_ai_content_set_thinking(content, "plan", 4, NULL, &err), TAU_OK);
+	}
+	start_sse(&server, sse, &err);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "claude-test";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = messages;
+	options.message_len = 2;
+	options.on_event = record;
+	options.ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_OK);
+	request_body = tau_test_server_last_body(server);
+	TAU_CHECK(strstr(request_body, "\"type\":\"text\",\"text\":\"plan\"") != NULL);
+	TAU_CHECK(strstr(request_body, "\"type\":\"thinking\"") == NULL);
+	tau_ai_message_free(&messages[0]);
+	tau_ai_message_free(&messages[1]);
+	tau_test_server_stop(server);
+}
+
 int main(void) {
 	test_text_stream();
 	test_thinking_tool_stream();
@@ -701,5 +1002,9 @@ int main(void) {
 	test_retry_exhausted();
 	test_retry_delay_cap();
 	test_invalid();
+	test_thinking_replay();
+	test_redacted_thinking_replay();
+	test_unsigned_thinking_becomes_text();
+	test_aborted_assistant_skipped();
 	TAU_TEST_REPORT("test_anthropic");
 }

@@ -807,12 +807,193 @@ static void test_reasoning_replay_requires_paired_ids(void) {
 	tau_test_server_stop(server);
 }
 
+
+static void test_reasoning_multi_backfill(void) {
+	static const char sse[] =
+		"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_a\"}}\n\n"
+		"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_a\",\"summary\":[]}}\n\n"
+		"data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_b\"}}\n\n"
+		"data: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_b\",\"summary\":[]}}\n\n"
+		"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_m\",\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\",\"id\":\"rs_a\",\"summary\":[],\"encrypted_content\":\"enc-a\"},{\"type\":\"reasoning\",\"id\":\"rs_b\",\"summary\":[],\"encrypted_content\":\"enc-b\"}]}}\n\n"
+		"data: [DONE]\n\n";
+	tau_ai_message user;
+	tau_ai_openai_responses_options options;
+	tau_test_server *server = NULL;
+	responses_ctx ctx;
+	tau_err err;
+	char base_url[128];
+
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.capture_assistant = true;
+	init_message(&user, TAU_AI_ROLE_USER, "think twice");
+	start_sse(&server, sse, &err);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "gpt-5";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = &user;
+	options.message_len = 1;
+	options.thinking_level = "high";
+	options.on_event = record;
+	options.ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_openai_responses_stream(&options, &err), TAU_OK);
+	TAU_CHECK(ctx.has_assistant);
+	TAU_CHECK_INT_EQ(ctx.assistant.content_len, 2);
+	if (ctx.assistant.content_len == 2) {
+		TAU_CHECK(ctx.assistant.content[0].signature != NULL);
+		TAU_CHECK(ctx.assistant.content[1].signature != NULL);
+		if (ctx.assistant.content[0].signature != NULL) {
+			TAU_CHECK(strstr(ctx.assistant.content[0].signature,
+							 "\"encrypted_content\":\"enc-a\"") != NULL);
+		}
+		if (ctx.assistant.content[1].signature != NULL) {
+			TAU_CHECK(strstr(ctx.assistant.content[1].signature,
+							 "\"encrypted_content\":\"enc-b\"") != NULL);
+		}
+	}
+	if (ctx.has_assistant) {
+		tau_ai_message_free(&ctx.assistant);
+	}
+	tau_ai_message_free(&user);
+	tau_test_server_stop(server);
+}
+
+static void test_reasoning_deltas_survive_empty_summary(void) {
+	static const char sse[] =
+		"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_c\"}}\n\n"
+		"data: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"delta\":\"kept\"}\n\n"
+		"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_c\",\"encrypted_content\":\"enc-c\"}}\n\n"
+		"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+		"data: [DONE]\n\n";
+	tau_ai_message user;
+	tau_ai_openai_responses_options options;
+	tau_test_server *server = NULL;
+	responses_ctx ctx;
+	tau_err err;
+	char base_url[128];
+
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.capture_assistant = true;
+	init_message(&user, TAU_AI_ROLE_USER, "think");
+	start_sse(&server, sse, &err);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "gpt-5";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = &user;
+	options.message_len = 1;
+	options.thinking_level = "high";
+	options.on_event = record;
+	options.ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_openai_responses_stream(&options, &err), TAU_OK);
+	TAU_CHECK(ctx.has_assistant);
+	TAU_CHECK_INT_EQ(ctx.assistant.content_len, 1);
+	if (ctx.assistant.content_len == 1) {
+		TAU_CHECK_STR_EQ(ctx.assistant.content[0].text, "kept");
+	}
+	if (ctx.has_assistant) {
+		tau_ai_message_free(&ctx.assistant);
+	}
+	tau_ai_message_free(&user);
+	tau_test_server_stop(server);
+}
+
+static void test_aborted_assistant_skipped(void) {
+	static const char sse[] =
+		"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\"}}\n\n"
+		"data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"ok\"}\n\n"
+		"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+		"data: [DONE]\n\n";
+	tau_ai_message messages[3];
+	tau_ai_content *content;
+	tau_ai_openai_responses_options options;
+	tau_test_server *server = NULL;
+	responses_ctx ctx;
+	tau_err err;
+	char base_url[128];
+	const char *request_body;
+
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	init_message(&messages[0], TAU_AI_ROLE_USER, "first");
+	tau_ai_message_init(&messages[1], TAU_AI_ROLE_ASSISTANT, 0);
+	messages[1].stop_reason = TAU_AI_STOP_ABORTED;
+	content = tau_ai_message_add(&messages[1], TAU_AI_CONTENT_TEXT, &err);
+	TAU_CHECK(content != NULL);
+	if (content != NULL) {
+		TAU_CHECK_INT_EQ(tau_ai_content_set_text(content, "partial", 7, &err), TAU_OK);
+	}
+	content = tau_ai_message_add(&messages[1], TAU_AI_CONTENT_TOOL_CALL, &err);
+	TAU_CHECK(content != NULL);
+	if (content != NULL) {
+		TAU_CHECK_INT_EQ(tau_ai_content_set_tool_call(content, "call_x", "read_file", "{}", &err),
+						 TAU_OK);
+	}
+	init_message(&messages[2], TAU_AI_ROLE_USER, "again");
+	start_sse(&server, sse, &err);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "gpt-5";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = messages;
+	options.message_len = 3;
+	options.on_event = record;
+	options.ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_openai_responses_stream(&options, &err), TAU_OK);
+	request_body = tau_test_server_last_body(server);
+	TAU_CHECK(strstr(request_body, "partial") == NULL);
+	TAU_CHECK(strstr(request_body, "call_x") == NULL);
+	TAU_CHECK(strstr(request_body, "again") != NULL);
+	tau_ai_message_free(&messages[0]);
+	tau_ai_message_free(&messages[1]);
+	tau_ai_message_free(&messages[2]);
+	tau_test_server_stop(server);
+}
+
+static void test_min_output_tokens(void) {
+	static const char sse[] =
+		"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\"}}\n\n"
+		"data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"ok\"}\n\n"
+		"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+		"data: [DONE]\n\n";
+	tau_ai_message user;
+	tau_ai_openai_responses_options options;
+	tau_test_server *server = NULL;
+	responses_ctx ctx;
+	tau_err err;
+	char base_url[128];
+
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	init_message(&user, TAU_AI_ROLE_USER, "hi");
+	start_sse(&server, sse, &err);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "gpt-5";
+	options.api_key = "test-key";
+	options.base_url = base_url;
+	options.messages = &user;
+	options.message_len = 1;
+	options.max_tokens = 1;
+	options.on_event = record;
+	options.ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_openai_responses_stream(&options, &err), TAU_OK);
+	TAU_CHECK(strstr(tau_test_server_last_body(server), "\"max_output_tokens\":16") != NULL);
+	tau_ai_message_free(&user);
+	tau_test_server_stop(server);
+}
+
 int main(void) {
 	test_text_stream();
 	test_reasoning_tool_stream();
 	test_reasoning_replay_two_turns();
 	test_reasoning_backfill_from_completed();
 	test_reasoning_replay_requires_paired_ids();
+	test_reasoning_multi_backfill();
+	test_reasoning_deltas_survive_empty_summary();
+	test_min_output_tokens();
+	test_aborted_assistant_skipped();
 	test_request_shapes();
 	test_incomplete_length();
 	test_failed_response();

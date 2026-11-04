@@ -414,8 +414,10 @@ Estado actual: 87/87 en local (extensiones C/Lua, UI, comandos, MCP,
 Node), 87/87 con ASan/UBSan+LSan y 84/84 con `TAU_WITH_LUA=OFF`; CI verde en
 los seis jobs para `6a30ac8`. `openai-responses` está publicado en `d41a94a`
 (CI pendiente de confirmar); el replay y la búsqueda están publicados en
-`bdda536` (ver `RESUMEN-52.md`). M8
-queda cerrado para el alcance non-interactive y M7 ya tiene su primera pieza.
+`bdda536` (ver `RESUMEN-52.md`). La auditoría del 2026-11-04 corrigió el replay
+de thinking de Anthropic, el pareo de tools al abortar y bordes de
+`openai-responses` (ver `RESUMEN-53.md`). M8 queda cerrado para el alcance
+non-interactive y M7 ya tiene su primera pieza.
 La lista transparente y operativa vive en `TODO.md`.
 
 Alcance confirmado (2026-11-04): solo servicios compatibles con las APIs de
@@ -875,3 +877,8 @@ de 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
 77. [x] Búsqueda difusa en `tau models list [query]` y `query` en
     `get_available_models`; la lista de modelos custom queda ligada al ítem 74
     (ver `RESUMEN-52.md`).
+78. [x] Auditoría OpenAI/Anthropic: replay de thinking Anthropic y
+    redacted, concatenación de firmas, backfill múltiple de Responses, mínimo
+    de `max_output_tokens`, pareo de tool results al abortar y omisión de
+    turnos abortados (ver `RESUMEN-53.md`).
+79. [ ] Confirmar la CI de `d41a94a`, `bdda536` y la rebanada de auditoría.

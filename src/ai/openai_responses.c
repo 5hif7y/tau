@@ -16,6 +16,7 @@
 #define RESPONSES_DEFAULT_BASE_URL "https://api.openai.com/v1"
 #define RESPONSES_DEFAULT_MAX_TOKENS 1024u
 #define RESPONSES_DEFAULT_TIMEOUT_MS 120000u
+#define RESPONSES_MIN_OUTPUT_TOKENS 16u
 #define RESPONSES_MAX_OUTPUT_SLOTS 32u
 
 typedef struct {
@@ -503,11 +504,14 @@ static void handle_item_done(responses_stream *stream, yyjson_val *root) {
 		}
 		content = &stream->message.content[slot->index];
 		{
+			/* Keep the streamed deltas when the done item carries no summary. */
+			const char *final_text = text.len != 0 ? tau_str_cstr(&text)
+												   : (content->text != NULL ? content->text : "");
+			size_t final_len = text.len != 0 ? text.len : content->text_len;
 			char *signature = serialize_json_value(item);
 
-			(void)tau_ai_content_set_thinking(
-				content, text.len != 0 ? tau_str_cstr(&text) : "", text.len, signature,
-				NULL);
+			(void)tau_ai_content_set_thinking(content, final_text, final_len, signature,
+											  NULL);
 			free(signature);
 		}
 		tau_str_free(&text);
@@ -672,9 +676,10 @@ static void backfill_reasoning_signatures(responses_stream *stream, yyjson_val *
 					free(content->signature);
 					content->signature = updated;
 				}
+				yyjson_doc_free(signature);
+				break;
 			}
 			yyjson_doc_free(signature);
-			break;
 		}
 	}
 }
@@ -1283,9 +1288,15 @@ static int build_request(const tau_ai_openai_responses_options *options, tau_str
 	yyjson_mut_obj_add_strcpy(doc, root, "model", options->model);
 	yyjson_mut_obj_add_bool(doc, root, "stream", true);
 	yyjson_mut_obj_add_bool(doc, root, "store", false);
-	yyjson_mut_obj_add_uint(doc, root, "max_output_tokens",
-							options->max_tokens != 0 ? options->max_tokens
-													 : RESPONSES_DEFAULT_MAX_TOKENS);
+	{
+		uint32_t max_output = options->max_tokens != 0 ? options->max_tokens
+													  : RESPONSES_DEFAULT_MAX_TOKENS;
+
+		if (max_output < RESPONSES_MIN_OUTPUT_TOKENS) {
+			max_output = RESPONSES_MIN_OUTPUT_TOKENS;
+		}
+		yyjson_mut_obj_add_uint(doc, root, "max_output_tokens", max_output);
+	}
 	if (options->has_temperature) {
 		yyjson_mut_obj_add_real(doc, root, "temperature", options->temperature);
 	}
@@ -1350,6 +1361,12 @@ static int build_request(const tau_ai_openai_responses_options *options, tau_str
 
 	for (i = 0; i < options->message_len; i++) {
 		const tau_ai_message *message = &options->messages[i];
+
+		if (message->role == TAU_AI_ROLE_ASSISTANT &&
+			(message->stop_reason == TAU_AI_STOP_ERROR ||
+			 message->stop_reason == TAU_AI_STOP_ABORTED)) {
+			continue;
+		}
 		switch (message->role) {
 		case TAU_AI_ROLE_SYSTEM:
 			break;

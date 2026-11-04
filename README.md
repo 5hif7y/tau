@@ -84,17 +84,19 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
 [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
 [RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md),
-[RESUMEN-49.md](RESUMEN-49.md), [RESUMEN-50.md](RESUMEN-50.md), and
-[RESUMEN-51.md](RESUMEN-51.md), and [RESUMEN-52.md](RESUMEN-52.md). Linux and
-macOS compile and pass the full suite
+[RESUMEN-49.md](RESUMEN-49.md), [RESUMEN-50.md](RESUMEN-50.md),
+[RESUMEN-51.md](RESUMEN-51.md), [RESUMEN-52.md](RESUMEN-52.md), and
+[RESUMEN-53.md](RESUMEN-53.md). Linux and macOS compile and pass the full suite
 in CI for `6a30ac8`, including the MCP client, async tool jobs, the DeepSeek
 provider, and the C/Lua extension host with UI, commands, and Lua
 quotas/sandbox. The `openai-responses` provider (M7a) is published in
 `d41a94a` and was verified locally; its CI result is pending confirmation.
 Reasoning replay for `openai-responses` (paired `rs_*`/`fc_*` items with
-`encrypted_content`) and fuzzy model search (`tau models list [query]`,
-`query` on `get_available_models`) are published in `bdda536` and verified
-locally; their CI result is pending confirmation.
+`encrypted_content`), Anthropic thinking/`redacted_thinking` replay and fuzzy
+model search (`tau models list [query]`, `query` on `get_available_models`)
+are published and verified locally; aborting a tool batch now keeps every
+`tool_use` paired with a `tool_result`, and errored/aborted turns are not
+replayed. CI results are pending confirmation.
 Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
 thread, while stdin is drained by a reader thread into its own queue.
 
@@ -142,8 +144,9 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
   [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
   [RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md),
-  [RESUMEN-49.md](RESUMEN-49.md), [RESUMEN-50.md](RESUMEN-50.md), and
-  [RESUMEN-51.md](RESUMEN-51.md)
+  [RESUMEN-49.md](RESUMEN-49.md), [RESUMEN-50.md](RESUMEN-50.md),
+  [RESUMEN-51.md](RESUMEN-51.md), [RESUMEN-52.md](RESUMEN-52.md), and
+  [RESUMEN-53.md](RESUMEN-53.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -618,8 +621,8 @@ available, CMake also adds `cli_rpc_pi_client`, for 87 tests.
 in CI for `6a30ac8`, including the MCP, attachment/custom-provider,
 async-tool, DeepSeek, stdout-writer, C/Lua extension, extension UI, extension
 command, and Lua quota/sandbox slices.
-`test_agent` runs 423 checks, `test_coding_tools` runs 248 checks,
-`test_session` runs 581 checks, `test_model` runs 99 checks,
+`test_agent` runs 448 checks, `test_coding_tools` runs 248 checks,
+`test_session` runs 583 checks, `test_model` runs 99 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,
@@ -628,7 +631,8 @@ command, and Lua quota/sandbox slices.
 `test_signal` runs 11 checks, `test_image` runs 82 checks,
 `test_attachments` runs 26 checks, `test_stdout_writer` runs 13 checks,
 `test_lua_extension` runs 109 checks, `test_mcp` runs 156 checks,
-`test_openai_responses` runs 157 checks, and
+`test_openai` runs 156 checks, `test_anthropic` runs 171 checks,
+`test_openai_responses` runs 192 checks, and
 `test_embedded` runs 188 checks against the public headers only. A staged
 install was consumed
 by an external

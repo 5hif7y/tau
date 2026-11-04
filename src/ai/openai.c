@@ -1000,6 +1000,14 @@ static int build_request(const tau_ai_openai_options *options, tau_str *out, tau
 
 	for (i = 0; i < options->message_len; i++) {
 		const tau_ai_message *message = &options->messages[i];
+
+		/* An incomplete turn must not be replayed: partial tool calls and
+		 * thinking would be rejected by the provider on the next turn. */
+		if (message->role == TAU_AI_ROLE_ASSISTANT &&
+			(message->stop_reason == TAU_AI_STOP_ERROR ||
+			 message->stop_reason == TAU_AI_STOP_ABORTED)) {
+			continue;
+		}
 		switch (message->role) {
 		case TAU_AI_ROLE_SYSTEM:
 			break;

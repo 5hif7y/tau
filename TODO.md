@@ -10,9 +10,11 @@ con sus bases en el código, pero no se implementa ahora.
 Estado: M0-M5 completados para el alcance non-interactive. M8 está cerrado para
 ese alcance (extensiones C/Lua y MCP). M7a (`openai-responses`) está publicado
 en `d41a94a`; el replay de razonamiento y la búsqueda difusa de modelos están
-publicados en `bdda536` (`RESUMEN-52.md`). La lista operativa de
-proveedores se reduce a lo que hace falta para usar servicios
-OpenAI/Anthropic-compatible.
+publicados en `bdda536` (`RESUMEN-52.md`). La auditoría del 2026-11-04
+corrigió el replay de thinking de Anthropic, el pareo de tools al abortar y
+varios bordes de `openai-responses` (`RESUMEN-53.md`; pendiente de publicar).
+La lista operativa de proveedores se reduce a lo que hace falta para usar
+servicios OpenAI/Anthropic-compatible.
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -50,10 +52,45 @@ reanudación está en `PLAN-1.md`.
   Ver `RESUMEN-52.md`.
 - Búsqueda difusa de modelos en `tau models list [query]` y `query` opcional
   en `get_available_models`. Ver `RESUMEN-52.md`.
+- Replay de thinking de Anthropic: `thinking` firmado y `redacted_thinking`
+  vuelven al request; thinking sin firma se degrada a texto; `signature_delta`
+  se concatena. Ver `RESUMEN-53.md`.
+- Turnos assistant con `stop_reason` `error`/`aborted` no se reenvían al
+  proveedor (paridad con pi) y los tool calls restantes de un batch abortado
+  reciben `tool_result` (`"Operation aborted"`). Ver `RESUMEN-53.md`.
+- `openai-responses`: backfill de varios items de razonamiento, deltas de
+  thinking conservados sin summary y `max_output_tokens` con mínimo de 16.
 - 87/87 tests en local con Lua, Python y Node; 84/84 con `TAU_WITH_LUA=OFF`;
   ASan/UBSan+LSan 87/87.
 - CI Linux y macOS verde para `6a30ac8` en los seis jobs. La rebanada de
   `openai-responses` está publicada en `d41a94a`; falta confirmar su CI.
+
+## Auditoría 2026-11-04
+
+Revisión del camino OpenAI/Anthropic-compatible (código, tests y docs). No
+apareció nada crítico fuera de lo corregido en `RESUMEN-53.md`:
+
+Corregido:
+
+1. Anthropic descartaba los bloques de thinking al reenviar historial (fallaba
+   el multi-turno con thinking + tools).
+2. `signature_delta` reemplazaba la firma en vez de concatenarla.
+3. `openai-responses` solo backfilleaba el primer item de razonamiento.
+4. Un `output_item.done` sin summary borraba el thinking ya streameado.
+5. `max_output_tokens` no respetaba el mínimo de 16.
+6. Un abort a mitad de batch dejaba `tool_use` sin `tool_result`.
+7. Los turnos abortados/con error se reenviaban al proveedor.
+8. Faltaba cubrir la persistencia de `thinkingSignature` y del id compuesto.
+
+Riesgos residuales (no son bugs conocidos):
+
+- No hay test end-to-end de un tool call de Responses a través del agente real
+  y la sesión; se verificó por inspección de `call.id`/`set_tool_result` y por
+  los tests de aborto y persistencia.
+- El replay de Anthropic depende de que el proveedor entregue firmas; sin
+  firma el thinking viaja como texto.
+- `cache_control`, headers beta y `stop_sequences` siguen pendientes (punto 3).
+- La CI de las rebanadas publicadas no se pudo confirmar sin autenticación.
 
 ## Pendiente inmediato (en alcance)
 
@@ -87,7 +124,9 @@ Ordenado por valor para el uso real: OpenAI/Anthropic-compatible con API key.
 3. **Anthropic-compatible: paridad de features del API.**
    Verificar y, si falta, agregar lo que usan los proxies Anthropic Messages
    reales: `anthropic-beta`/headers configurables, `cache_control` en system y
-   tools, y `stop_sequences`. (La autenticación `x-api-key` y la base URL ya
+   tools, y `stop_sequences`. Evaluar también el header
+   `interleaved-thinking-2025-05-14` para modelos con thinking no adaptativo.
+   (La autenticación `x-api-key`, la base URL y el replay de thinking ya
    funcionan.)
 
 4. **Modelos declarados por el usuario.**
@@ -96,6 +135,10 @@ Ordenado por valor para el uso real: OpenAI/Anthropic-compatible con API key.
    Cuando se implemente el bloque `providers` del punto 1, sus `models[]`
    deben entrar en `tau_ai_catalog_search`/`get_available_models` sin tocar
    CLI/RPC.
+
+5. **Confirmar CI de las rebanadas publicadas.**
+   `d41a94a` (`openai-responses`), `bdda536` (replay + búsqueda) y el commit de
+   esta auditoría. Requiere acceso autenticado a los runs del repositorio.
 
 ## Futuro (documentado, no se implementa ahora)
 
@@ -167,6 +210,10 @@ OAuth hasta que se pida explícitamente.
   `encrypted_content`; si el proveedor no los entrega, el turno sigue sin
   razonamiento previo (degradación segura). Historiales con tool calls sin
   `fc_*` omiten razonamiento e ids.
+- **Thinking Anthropic sin firma**: se reenvía como bloque de texto, no como
+  `thinking` (el API rechaza thinking sin firma).
+- **Turnos abortados/con error**: quedan en la sesión y en el HTML, pero se
+  omiten al construir requests posteriores.
 
 ## Verificación
 
@@ -191,7 +238,8 @@ ctest --test-dir build-nolua --output-on-failure
 - `PLAN-1.md`: plan de acción inmediato y checklist histórico.
 - `docs/PORT-PLAN.md`: plan completo M0-M9 y divergencias aceptadas.
 - `README.md`: superficie de usuario y límites.
-- `RESUMEN-52.md`: último resumen de implementación (replay y búsqueda).
+- `RESUMEN-53.md`: último resumen (auditoría y correcciones).
+- `RESUMEN-52.md`: replay de razonamiento y búsqueda de modelos.
 - `RESUMEN-51.md`: provider `openai-responses`.
 - `RESUMEN-50.md`: cliente MCP y cierre non-interactive de M8.
 - `RESUMEN-49.md`: cuotas y sandbox de Lua.
