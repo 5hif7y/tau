@@ -1,8 +1,8 @@
 # RESUMEN-53 - Auditoría del alcance OpenAI/Anthropic
 
 Fecha: 2026-11-04
-Estado: correcciones implementadas y verificadas en local. Pendiente de
-publicar.
+Estado: correcciones implementadas, verificadas en local y publicadas en
+`2e39987`. CI pendiente de confirmar.
 
 ## Objetivo
 
@@ -87,6 +87,11 @@ adaptadores.
   aborto/persistencia. Queda como mejora de cobertura, no como bug conocido.
 - La confirmación de CI de las rebanadas publicadas sigue pendiente (la API de
   GitHub no expone los runs sin autenticación).
+
+## Publicación
+
+Commit: `2e39987 fix(ai): replay Anthropic thinking and keep tool calls paired
+on abort`, pusheado a `main`. Falta la confirmación de los seis jobs de CI.
 
 ## Tests
 

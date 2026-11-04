@@ -416,7 +416,7 @@ los seis jobs para `6a30ac8`. `openai-responses` está publicado en `d41a94a`
 (CI pendiente de confirmar); el replay y la búsqueda están publicados en
 `bdda536` (ver `RESUMEN-52.md`). La auditoría del 2026-11-04 corrigió el replay
 de thinking de Anthropic, el pareo de tools al abortar y bordes de
-`openai-responses` (ver `RESUMEN-53.md`). M8 queda cerrado para el alcance
+`openai-responses` (ver `RESUMEN-53.md`, publicada en `2e39987`). M8 queda cerrado para el alcance
 non-interactive y M7 ya tiene su primera pieza.
 La lista transparente y operativa vive en `TODO.md`.
 
@@ -881,4 +881,4 @@ de 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
     redacted, concatenación de firmas, backfill múltiple de Responses, mínimo
     de `max_output_tokens`, pareo de tool results al abortar y omisión de
     turnos abortados (ver `RESUMEN-53.md`).
-79. [ ] Confirmar la CI de `d41a94a`, `bdda536` y la rebanada de auditoría.
+79. [ ] Confirmar la CI de `d41a94a`, `bdda536` y `2e39987`.

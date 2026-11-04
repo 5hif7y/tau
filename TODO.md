@@ -12,7 +12,8 @@ ese alcance (extensiones C/Lua y MCP). M7a (`openai-responses`) está publicado
 en `d41a94a`; el replay de razonamiento y la búsqueda difusa de modelos están
 publicados en `bdda536` (`RESUMEN-52.md`). La auditoría del 2026-11-04
 corrigió el replay de thinking de Anthropic, el pareo de tools al abortar y
-varios bordes de `openai-responses` (`RESUMEN-53.md`; pendiente de publicar).
+varios bordes de `openai-responses` (`RESUMEN-53.md`), publicada en
+`2e39987`.
 La lista operativa de proveedores se reduce a lo que hace falta para usar
 servicios OpenAI/Anthropic-compatible.
 
@@ -137,8 +138,8 @@ Ordenado por valor para el uso real: OpenAI/Anthropic-compatible con API key.
    CLI/RPC.
 
 5. **Confirmar CI de las rebanadas publicadas.**
-   `d41a94a` (`openai-responses`), `bdda536` (replay + búsqueda) y el commit de
-   esta auditoría. Requiere acceso autenticado a los runs del repositorio.
+   `d41a94a` (`openai-responses`), `bdda536` (replay + búsqueda) y `2e39987`
+   (auditoría). Requiere acceso autenticado a los runs del repositorio.
 
 ## Futuro (documentado, no se implementa ahora)
 
