@@ -268,8 +268,8 @@ proveedores.
   `cli_rpc_concurrency`, `cli_rpc_bash_abort`, `cli_rpc_bash_context`,
   `cli_rpc_extension_ui` y `cli_rpc_extension_commands`, para 82 tests. Con
   Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 83 tests.
-  macOS clang también compila y pasa la suite en CI para la rebanada de MCP;
-  la anterior `d1c1dfb` está verde en los seis jobs.
+  macOS clang también compila y pasa la suite en CI para `6a30ac8`, la
+  rebanada de MCP, en los seis jobs.
   `test_embedded` compila solo con headers públicos y cubre 188 checks,
   incluidos steering, follow-up, `clear_queues`, la vista tipada de mensajes e
   imágenes, el resize con hint, la omisión de WebP sobredimensionado y
@@ -410,16 +410,14 @@ proveedores.
 ### Pendientes (M5+)
 
 Estado actual: 83/83 en local (extensiones C/Lua, UI, comandos, MCP, Python y
-Node), 83/83 con ASan/UBSan+LSan y 80/80 con `TAU_WITH_LUA=OFF`; CI pendiente
-para la rebanada de MCP y verde en los seis jobs para la anterior `d1c1dfb`,
-incluida la de aislamiento de Lua. M8 queda cerrado para el alcance
-non-interactive. La lista transparente y operativa vive en `TODO.md`. Orden
-propuesto para retomar:
+Node), 83/83 con ASan/UBSan+LSan y 80/80 con `TAU_WITH_LUA=OFF`; CI verde en
+los seis jobs para `6a30ac8`, incluida la rebanada de MCP. M8 queda cerrado
+para el alcance non-interactive. La lista transparente y operativa vive en
+`TODO.md`. Orden propuesto para retomar:
 
-1. Publicar y verificar en CI la rebanada de MCP (stdio/HTTP, tools y
-   resources). La compatibilidad con extensiones TypeScript queda fuera de
-   alcance.
-2. Retomar M6 (TUI) después de validar el cierre non-interactive.
+1. Retomar M6 (TUI) después de validar el cierre non-interactive. La
+   compatibilidad con extensiones TypeScript queda fuera de alcance.
+2. Continuar M7 (providers/auth) y M9 (plataformas/endurecimiento).
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -674,7 +672,7 @@ instala/exporta con `find_package(tau)` y añade steering/follow-up, imágenes,
 una vista tipada de mensajes y providers personalizados. La CLI
 `--print`/`--mode json` acepta adjuntos `@file`. Linux compila y pasa 83 tests
 en local, incluidos los de extensiones C/Lua, UI, comandos y MCP; macOS sigue
-verde en CI para la rebanada de MCP. El writer de stdout usa una cola acotada
+verde en CI para `6a30ac8`. El writer de stdout usa una cola acotada
 de 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
 `RESUMEN-34.md`, `RESUMEN-35.md`,
 `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,

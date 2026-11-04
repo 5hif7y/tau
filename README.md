@@ -83,20 +83,19 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
 [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
 [RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md),
-[RESUMEN-49.md](RESUMEN-49.md), and [RESUMEN-50.md](RESUMEN-50.md). Linux
-compiles and passes the full suite locally for the MCP slice; macOS and CI are
-verified on publication. The previous slice, `d1c1dfb`, is green in all six
-jobs, including async tool jobs, the DeepSeek provider, and the C/Lua extension
-host with UI, commands, and Lua quotas/sandbox.
+[RESUMEN-49.md](RESUMEN-49.md), and [RESUMEN-50.md](RESUMEN-50.md). Linux and
+macOS compile and pass the full suite in CI for `6a30ac8`, including the MCP
+client, async tool jobs, the DeepSeek provider, and the C/Lua extension host
+with UI, commands, and Lua quotas/sandbox.
 Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
 thread, while stdin is drained by a reader thread into its own queue.
 
 Optional follow-ups, in priority order (tracked transparently in
 [TODO.md](TODO.md)):
 
-1. Publish and verify the M8 MCP slice in CI. TypeScript extensions are out of
-   scope.
-2. Resume M6 (TUI).
+1. Resume M6 (TUI) after the non-interactive M8 closure. TypeScript extensions
+   are out of scope.
+2. Continue M7 (providers/auth) and M9 (platform hardening).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -596,9 +595,8 @@ GCC/Clang ASan/UBSan+LSan. When Python 3 and Lua are available, CMake adds
 `cli_rpc_bash_context`, `cli_rpc_extension_ui`, and
 `cli_rpc_extension_commands`, for 82 tests. When Node >=22 and pi's source are
 available, CMake also adds `cli_rpc_pi_client`, for 83 tests.
-`TAU_WITH_LUA=OFF` builds pass 80 tests. Linux passes the full suite locally
-for the MCP slice; macOS and CI are verified on publication. The previous
-slice, `d1c1dfb`, is green in CI, including the attachment/custom-provider,
+`TAU_WITH_LUA=OFF` builds pass 80 tests. Linux and macOS pass the full suite
+in CI for `6a30ac8`, including the MCP, attachment/custom-provider,
 async-tool, DeepSeek, stdout-writer, C/Lua extension, extension UI, extension
 command, and Lua quota/sandbox slices.
 `test_agent` runs 423 checks, `test_coding_tools` runs 248 checks,

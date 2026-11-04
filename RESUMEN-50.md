@@ -1,8 +1,7 @@
 # RESUMEN-50 - MCP non-interactive y cierre de M8
 
 Fecha: 2026-11-04
-Estado: implementado y verificado localmente; pendiente de publicar y verificar
-en CI.
+Estado: implementado, publicado y verificado en CI (`6a30ac8`).
 
 ## Objetivo
 
@@ -99,6 +98,9 @@ QuickJS, npm, OAuth, `tool_search` ni codemode.
   cabeceras, y ejecución MCP desde un provider personalizado de la API C.
 - `test/cli_mcp.sh`: un servidor MCP configurado arranca, `--no-mcp` lo omite y
   un `mcp.json` inválido falla.
+- El directorio temporal del test se canonicaliza con `tau_path_canonical`, de
+  modo que la comparación de `cwd` funciona cuando macOS resuelve `/tmp` a
+  `/private/tmp`.
 
 ## Verificación
 
@@ -107,7 +109,8 @@ QuickJS, npm, OAuth, `tool_search` ni codemode.
 - Clang ASan/UBSan+LSan (`ASAN_OPTIONS=detect_leaks=1`): 83/83.
 - `TAU_WITH_LUA=OFF`: 80/80; MCP no depende de Lua.
 - `git diff --check` limpio.
-- macOS y los seis jobs de CI se verifican al publicar esta rebanada.
+- Los seis jobs de CI pasan para `6a30ac8`: Linux gcc/clang Debug, Linux
+  gcc/clang Release, Linux clang ASan/UBSan y macOS clang.
 
 ## Límites aceptados
 
@@ -131,6 +134,7 @@ QuickJS, npm, OAuth, `tool_search` ni codemode.
 
 ## Publicación
 
-Commit: pendiente de publicar.
-CI: pendiente de los seis jobs (Linux gcc/clang Debug y Release, Linux clang
-ASan/UBSan y macOS clang).
+Commit: `6a30ac8` (incluye `d7bb49f` y el fix de canonicalización de `/tmp` en
+macOS).
+CI: verde en los seis jobs (Linux gcc/clang Debug y Release, Linux clang
+ASan/UBSan y macOS clang), run `41800781643`.

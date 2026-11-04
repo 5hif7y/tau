@@ -19,10 +19,9 @@ un writer de stdout con cola acotada.
 La CLI `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes con
 sniffing de MIME. La paridad de `bash` está cerrada (registro, streaming y abort
 real) y la paridad HTML también (template autocontenido, temas, Markdown,
-metadatos y renderers). Linux compila y pasa 83 tests localmente, incluida la
-rebanada de MCP; la verificación macOS/CI se completa al publicar, y la
-anterior `d1c1dfb` está verde en los seis jobs. La lista transparente de
-pendientes está en `TODO.md`. El writer de stdout usa una cola acotada de
+metadatos y renderers). Linux y macOS compilan y pasan 83 tests en CI para
+`6a30ac8`, incluida la rebanada de MCP, en los seis jobs. La lista transparente
+de pendientes está en `TODO.md`. El writer de stdout usa una cola acotada de
 16 MiB con un hilo dedicado. El cliente MCP non-interactive soporta stdio y
 HTTP streamable, tools `direct`/`hidden`, resources y configuración
 global/proyecto compatible con pi, sin OAuth ni codemode. M4
@@ -731,9 +730,9 @@ agregan `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`,
 `cli_rpc_bash_context`, `cli_rpc_extension_ui` y
 `cli_rpc_extension_commands`, para 82 tests. Con Node >=22 y la fuente de pi se
 agrega `cli_rpc_pi_client`, para 83 tests, incluidos `test_mcp` y `cli_mcp`.
-Linux compila y pasa la suite localmente; la verificación macOS/CI se completa
-al publicar la rebanada de MCP, y la anterior `d1c1dfb` está verde en los seis
-jobs. La compilación con `TAU_WITH_LUA=OFF` se verificó localmente (80/80). La
+Linux y macOS compilan y pasan la suite en CI para `6a30ac8`, la rebanada de
+MCP, en los seis jobs. La compilación con `TAU_WITH_LUA=OFF` se verificó
+localmente (80/80). La
 superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado y la API C está
 instalada/exportada. Las imágenes base64 de RPC y de la API C se normalizan a
@@ -821,12 +820,12 @@ Entregables:
 - Node >=22 y la fuente de `pi` son opcionales sólo para
   `cli_rpc_pi_client`; el test usa un shim stdio y no requiere `node_modules` ni
   `dist` de `pi`.
-- Verificación de compilación y suite en macOS. (hecha en CI para `d1c1dfb`;
+- Verificación de compilación y suite en macOS. (hecha en CI para `6a30ac8`;
   macOS clang pasa los tests, incluidos el host C/Lua con Lua 5.4, la UI, los
-  comandos de extensión y el aislamiento de Lua; la rebanada de MCP se verifica
-  al publicar. Ver `RESUMEN-32.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
-  `RESUMEN-37.md`, `RESUMEN-43.md`, `RESUMEN-44.md`, `RESUMEN-47.md`,
-  `RESUMEN-48.md`, `RESUMEN-49.md` y `RESUMEN-50.md`)
+  comandos de extensión, el aislamiento de Lua y MCP. Ver `RESUMEN-32.md`,
+  `RESUMEN-35.md`, `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-43.md`,
+  `RESUMEN-44.md`, `RESUMEN-47.md`, `RESUMEN-48.md`, `RESUMEN-49.md` y
+  `RESUMEN-50.md`)
 
 API C embebida:
 
@@ -940,10 +939,9 @@ Divergencias de M5:
 
 Follow-ups opcionales ordenados (detalle operativo en `TODO.md`):
 
-1. Publicar y verificar en CI el cierre non-interactive de M8 (MCP
-   stdio/HTTP). La compatibilidad con extensiones TypeScript queda fuera de
-   alcance.
-2. Retomar M6 (TUI).
+1. Retomar M6 (TUI) después del cierre non-interactive de M8. La
+   compatibilidad con extensiones TypeScript queda fuera de alcance.
+2. Continuar M7 (providers/auth) y M9 (plataformas/endurecimiento).
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -958,8 +956,8 @@ equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
 durante un prompt (hecho); paridad de `bash` (hecho); paridad HTML (hecho);
 imágenes base64 en `prompt`/`steer`/`follow_up` con normalización por límites
 de modelo (hecho); adjuntos `@file` (hecho); providers personalizados en la API
-C (hecho); compilación y suite verdes en Linux y macOS (hecho para `d1c1dfb`;
-la rebanada de MCP se verifica al publicar).
+C (hecho); compilación y suite verdes en Linux y macOS (hecho para `6a30ac8`,
+incluida la rebanada de MCP).
 El cliente Python propio y el cliente TypeScript `RpcClient` de pi
 funcionan como pruebas de interoperabilidad (el segundo con shim stdio y Node
 >=22). Queda M6.
