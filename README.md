@@ -3,8 +3,9 @@
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
 Status: M2, M3, M4, and M5 are complete for the initial non-interactive scope;
-M8 is in progress with the C/Lua extension host, UI, and commands. Optional
-follow-ups remain. `--mode rpc` now provides a JSONL command/event
+M8 is in progress with the C/Lua extension host, UI, commands, and Lua
+isolation; MCP is the remaining optional follow-up. `--mode rpc` now provides a
+JSONL command/event
 loop for prompts (including base64 image attachments normalized to each
 model's inline limits), session creation/switching/forking/cloning, naming,
 entries/tree inspection, stats, compaction, model and thinking-level switching,
@@ -86,8 +87,8 @@ thread, while stdin is drained by a reader thread into its own queue.
 Optional follow-ups, in priority order (tracked transparently in
 [TODO.md](TODO.md)):
 
-1. Continue M8: MCP stdio/HTTP, and Lua CPU/memory limits plus a stronger
-   sandbox. TypeScript extensions are out of scope.
+1. Finish M8: MCP stdio/HTTP with tools and resources. TypeScript extensions
+   are out of scope.
 2. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
@@ -306,8 +307,17 @@ return {
 Tool `execute` receives `{ arguments_json, cwd, ui }` and may return a string
 or a table with `text`, `error`, `details_json`, and `terminate`. Lua
 extensions run in a reduced environment: `io`, `os`, `package`, `debug`,
-`dofile`, `loadfile`, and `require` are removed. CPU and memory quotas are not
-implemented yet.
+`coroutine`, `dofile`, `loadfile`, `load`, and `require` are removed, and
+`string.dump` is unavailable. `print` writes to stderr, so it cannot corrupt
+JSONL or `--print` stdout. The `pcall`/`xpcall` wrappers rethrow CPU-quota
+errors instead of letting a script swallow them.
+
+Every Lua state has a memory quota (64 MiB by default) enforced by its own
+allocator and a per-load/per-callback instruction quota (50 million
+instructions by default). `tau_extension_host_set_lua_limits()` configures both
+for subsequently loaded extensions; zero fields select the defaults. Limits
+also apply while the script is being loaded. CPU checks run every 1000 VM
+instructions, so the instruction quota can overshoot by less than one step.
 
 Commands are invoked from a prompt beginning with `/<name>` and receive
 `{ arguments, cwd, ui }`. `arguments` is the text after the command name. A
@@ -492,9 +502,9 @@ config.provider_ctx = NULL;
   caller-owned `tau_error`, config, event callback, typed message view with
   borrowed image views, prompt/steer/follow-up images, and version macros.
 - `src/ext/` — versioned C extension host (`dlopen` on desktop), optional Lua
-  5.4 loader, and the generic UI backend; adapts extension tools to the agent,
-  exposes progress updates and `args.ui`, and keeps the core Lua-free when
-  `TAU_WITH_LUA=OFF`.
+  5.4 loader with memory/instruction quotas and a reduced sandbox, and the
+  generic UI backend; adapts extension tools to the agent, exposes progress
+  updates and `args.ui`, and keeps the core Lua-free when `TAU_WITH_LUA=OFF`.
 - `src/api/` — embedded client facade over the agent, session, tools, auth, and
   providers; supports custom provider callbacks, normalizes prompt images,
   persists `message_end` messages, and serializes events.
@@ -532,7 +542,8 @@ extension command slices.
 `test_trust` runs 134 checks, `test_usage` runs 154 checks,
 `test_bash_exec` runs 53 checks, `test_export_html` runs 132 checks,
 `test_signal` runs 11 checks, `test_image` runs 82 checks,
-`test_attachments` runs 26 checks, `test_stdout_writer` runs 13 checks, and
+`test_attachments` runs 26 checks, `test_stdout_writer` runs 13 checks,
+`test_lua_extension` runs 109 checks, and
 `test_embedded` runs 188 checks against the public headers only. A staged
 install was consumed
 by an external

@@ -1,9 +1,10 @@
 # PLAN-1 - Plan de acción inmediato
 
-Fecha: 2026-11-03
+Fecha: 2026-11-04
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive;
-M8 avanza con el host de extensiones C/Lua, su UI y comandos `/<name>`.
-Quedan follow-ups opcionales. La API asíncrona de tools y DeepSeek ya están implementados.
+M8 avanza con el host de extensiones C/Lua, su UI, comandos `/<name>` y el
+aislamiento de Lua (cuotas y sandbox). Queda MCP como follow-up opcional. La
+API asíncrona de tools y DeepSeek ya están implementados.
 `--mode rpc` implementa el bucle JSONL,
 prompt/eventos, inspección de sesión, stats,
 compactación manual/automática, model switching (`set_model`/`cycle_model`),
@@ -30,7 +31,8 @@ de stdout usa una cola acotada y un hilo dedicado. Ver `RESUMEN-27.md`,
 `RESUMEN-33.md`, `RESUMEN-34.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
 `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`, `RESUMEN-40.md`,
 `RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md`, `RESUMEN-44.md`,
-`RESUMEN-45.md`, `RESUMEN-46.md`, `RESUMEN-47.md` y `RESUMEN-48.md`. M4
+`RESUMEN-45.md`, `RESUMEN-46.md`, `RESUMEN-47.md`, `RESUMEN-48.md` y
+`RESUMEN-49.md`. M4
 (coding core) está cerrado con las siete tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep` y `bash`), el núcleo de sesiones JSONL v3 (branching/fork,
 descubrimiento de directorio, flags de sesión, migración v1/v2 y extracción de
@@ -112,6 +114,7 @@ Documentos relacionados:
   cancelación por abort/EOF/timeout.
 - `RESUMEN-48.md`: comandos de extensión C/Lua en CLI y RPC, descubrimiento y
   UI de comandos.
+- `RESUMEN-49.md`: cuotas de memoria/instrucciones y sandbox reforzado de Lua.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -403,10 +406,9 @@ Estado actual: 81/81 en local (extensiones C/Lua, UI, comandos, Python y Node),
 jobs para `6f8ba64`, incluida la rebanada de comandos. La lista transparente y
 operativa vive en `TODO.md`. Orden propuesto para retomar:
 
-1. Follow-ups opcionales non-interactive de M8: MCP stdio/HTTP y
-   cuotas/sandbox de Lua. La compatibilidad con extensiones TypeScript queda
-   fuera de alcance.
-2. Retomar M6 (TUI) después de validar los follow-ups opcionales.
+1. Follow-up opcional non-interactive de M8: MCP stdio/HTTP. La compatibilidad
+   con extensiones TypeScript queda fuera de alcance.
+2. Retomar M6 (TUI) después de validar el follow-up opcional.
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -832,5 +834,7 @@ el estado y los pendientes ordenados.
 69. [x] Comandos de extensión C/Lua, `/<name>` en CLI/RPC, `get_commands`,
     disposiciones `handled`/`started` y UI/abort de comandos (ver
     `RESUMEN-48.md`).
-70. [ ] Continuar M8: MCP stdio/HTTP y cuotas/sandbox de Lua (ver `TODO.md`).
-71. [ ] Retomar M6 (TUI) después de validar los follow-ups opcionales.
+70. [x] Aislamiento de Lua: cuotas de memoria/instrucciones, sandbox reforzado
+    y tests de carga/callback (ver `RESUMEN-49.md`).
+71. [ ] Continuar M8: MCP stdio/HTTP (ver `TODO.md`).
+72. [ ] Retomar M6 (TUI) después de validar el follow-up opcional.

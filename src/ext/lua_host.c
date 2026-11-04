@@ -14,25 +14,63 @@
 #error "tau requires Lua 5.4 or newer"
 #endif
 
+typedef struct tau_lua_extension tau_lua_extension;
+
 typedef struct {
 	lua_State *L;
 	int function_ref;
 	tau_extension_host *host;
+	tau_lua_extension *extension;
 } tau_lua_tool;
 
 typedef struct {
 	lua_State *L;
 	int function_ref;
 	tau_extension_host *host;
+	tau_lua_extension *extension;
 } tau_lua_command;
 
-typedef struct {
+struct tau_lua_extension {
 	lua_State *L;
 	tau_lua_tool *tools;
 	size_t tool_count;
 	tau_lua_command *commands;
 	size_t command_count;
-} tau_lua_extension;
+	size_t memory_limit;
+	size_t memory_used;
+	uint64_t instruction_limit;
+	uint64_t instructions_remaining;
+	uint64_t instruction_step;
+	bool memory_enforced;
+	bool memory_limit_hit;
+	bool instruction_limit_hit;
+};
+
+static char lua_quota_error_key;
+
+static bool lua_quota_error(lua_State *L) {
+	return lua_islightuserdata(L, -1) &&
+		   lua_touserdata(L, -1) == (void *)&lua_quota_error_key;
+}
+
+static bool lua_quota_message(const tau_lua_extension *extension, char *message,
+							  size_t message_size) {
+	if (extension == NULL || message == NULL || message_size == 0) {
+		return false;
+	}
+	if (extension->instruction_limit_hit) {
+		(void)snprintf(message, message_size,
+					   "Lua instruction quota exceeded (%llu instructions)",
+					   (unsigned long long)extension->instruction_limit);
+		return true;
+	}
+	if (extension->memory_limit_hit) {
+		(void)snprintf(message, message_size, "Lua memory quota exceeded (%zu bytes)",
+					   extension->memory_limit);
+		return true;
+	}
+	return false;
+}
 
 static void lua_error_message(tau_error *error, lua_State *L, const char *prefix) {
 	const char *detail = lua_tostring(L, -1);
@@ -44,15 +82,221 @@ static void lua_error_message(tau_error *error, lua_State *L, const char *prefix
 	}
 }
 
+static void lua_execution_error(tau_error *error, const tau_lua_extension *extension,
+								lua_State *L, const char *prefix) {
+	char quota[160];
+
+	if (lua_quota_message(extension, quota, sizeof(quota))) {
+		if (error != NULL) {
+			error->code = TAU_STATUS_STATE;
+			(void)snprintf(error->message, sizeof(error->message), "%s: %s", prefix, quota);
+		}
+		return;
+	}
+	lua_error_message(error, L, prefix);
+}
+
+static void *lua_allocator(void *userdata, void *pointer, size_t old_size, size_t new_size) {
+	tau_lua_extension *extension = (tau_lua_extension *)userdata;
+	size_t base;
+	void *next;
+
+	if (extension == NULL) {
+		return NULL;
+	}
+	base = extension->memory_used >= old_size ? extension->memory_used - old_size : 0;
+	if (new_size == 0) {
+		free(pointer);
+		extension->memory_used = base;
+		return NULL;
+	}
+	if (extension->memory_enforced &&
+		(base > extension->memory_limit || new_size > extension->memory_limit - base)) {
+		extension->memory_limit_hit = true;
+		return NULL;
+	}
+	next = realloc(pointer, new_size);
+	if (next == NULL) {
+		return NULL;
+	}
+	extension->memory_used = base + new_size;
+	return next;
+}
+
+static void lua_instruction_hook(lua_State *L, lua_Debug *debug) {
+	tau_lua_extension *extension;
+	void *userdata = NULL;
+
+	(void)debug;
+	(void)lua_getallocf(L, &userdata);
+	extension = (tau_lua_extension *)userdata;
+	if (extension == NULL) {
+		return;
+	}
+	if (extension->instructions_remaining == 0) {
+		lua_pushlightuserdata(L, &lua_quota_error_key);
+		(void)lua_error(L);
+	}
+	if (extension->instructions_remaining <= extension->instruction_step) {
+		extension->instructions_remaining = 0;
+		extension->instruction_limit_hit = true;
+		/* Once exhausted, check every instruction so pcall cannot keep going. */
+		lua_sethook(L, lua_instruction_hook, LUA_MASKCOUNT, 1);
+		lua_pushlightuserdata(L, &lua_quota_error_key);
+		(void)lua_error(L);
+	}
+	extension->instructions_remaining -= extension->instruction_step;
+}
+
+static void lua_quota_begin(tau_lua_extension *extension) {
+	if (extension == NULL || extension->L == NULL) {
+		return;
+	}
+	extension->instructions_remaining = extension->instruction_limit;
+	extension->instruction_step =
+		extension->instruction_limit < 1000 ? extension->instruction_limit : 1000;
+	if (extension->instruction_step == 0) {
+		extension->instruction_step = 1;
+	}
+	extension->instruction_limit_hit = false;
+	extension->memory_limit_hit = false;
+	lua_sethook(extension->L, lua_instruction_hook, LUA_MASKCOUNT,
+				(int)extension->instruction_step);
+}
+
+static void lua_quota_end(tau_lua_extension *extension) {
+	if (extension == NULL || extension->L == NULL) {
+		return;
+	}
+	lua_sethook(extension->L, NULL, 0, 0);
+	extension->instructions_remaining = 0;
+}
+
+static int lua_safe_print(lua_State *L) {
+	int count = lua_gettop(L);
+	int i;
+
+	for (i = 1; i <= count; i++) {
+		size_t len = 0;
+		const char *text;
+
+		if (i > 1) {
+			(void)fputc('\t', stderr);
+		}
+		text = luaL_tolstring(L, i, &len);
+		if (len != 0) {
+			(void)fwrite(text, 1, len, stderr);
+		}
+		lua_pop(L, 1);
+	}
+	(void)fputc('\n', stderr);
+	(void)fflush(stderr);
+	return 0;
+}
+
+/*
+ * pcall/xpcall wrappers make the CPU quota non-catchable: quota errors are
+ * rethrown instead of being exposed to the script. Memory and ordinary Lua
+ * errors keep normal pcall semantics.
+ */
+static int lua_safe_pcall(lua_State *L) {
+	int arguments = lua_gettop(L);
+	int status;
+
+	if (arguments < 1) {
+		return luaL_error(L, "pcall expects a function");
+	}
+	luaL_checktype(L, 1, LUA_TFUNCTION);
+	status = lua_pcall(L, arguments - 1, LUA_MULTRET, 0);
+	if (status == LUA_OK) {
+		lua_pushboolean(L, 1);
+		lua_insert(L, 1);
+		return lua_gettop(L);
+	}
+	if (lua_quota_error(L)) {
+		return lua_error(L);
+	}
+	lua_pushboolean(L, 0);
+	lua_insert(L, -2);
+	return 2;
+}
+
+static int lua_xpcall_handler(lua_State *L) {
+	if (lua_quota_error(L)) {
+		return lua_error(L);
+	}
+	lua_pushvalue(L, lua_upvalueindex(1));
+	lua_pushvalue(L, 1);
+	lua_call(L, 1, 1);
+	return 1;
+}
+
+static int lua_safe_xpcall(lua_State *L) {
+	int arguments = lua_gettop(L);
+	int status;
+
+	if (arguments < 2) {
+		return luaL_error(L, "xpcall expects a function and a message handler");
+	}
+	luaL_checktype(L, 1, LUA_TFUNCTION);
+	luaL_checktype(L, 2, LUA_TFUNCTION);
+	lua_pushvalue(L, 2);
+	lua_pushcclosure(L, lua_xpcall_handler, 1);
+	lua_remove(L, 2);
+	lua_insert(L, 1);
+	status = lua_pcall(L, arguments - 2, LUA_MULTRET, 1);
+	lua_remove(L, 1);
+	if (status == LUA_OK) {
+		lua_pushboolean(L, 1);
+		lua_insert(L, 1);
+		return lua_gettop(L);
+	}
+	if (lua_quota_error(L)) {
+		return lua_error(L);
+	}
+	lua_pushboolean(L, 0);
+	lua_insert(L, -2);
+	return 2;
+}
+
 static void sandbox_globals(lua_State *L) {
 	static const char *const removed[] = {
-		"io", "os", "package", "debug", "dofile", "loadfile", "require",
+		"io",	  "os",	   "package", "debug",	  "dofile", "loadfile",
+		"require", "load", "coroutine",
 	};
 
 	for (size_t i = 0; i < sizeof(removed) / sizeof(removed[0]); i++) {
 		lua_pushnil(L);
 		lua_setglobal(L, removed[i]);
 	}
+	lua_getglobal(L, "string");
+	if (lua_istable(L, -1)) {
+		lua_pushnil(L);
+		lua_setfield(L, -2, "dump");
+	}
+	lua_pop(L, 1);
+	lua_pushcfunction(L, lua_safe_print);
+	lua_setglobal(L, "print");
+	lua_pushcfunction(L, lua_safe_pcall);
+	lua_setglobal(L, "pcall");
+	lua_pushcfunction(L, lua_safe_xpcall);
+	lua_setglobal(L, "xpcall");
+}
+
+static int lua_open_sandbox(lua_State *L) {
+	luaL_openlibs(L);
+	sandbox_globals(L);
+	return 0;
+}
+
+static int lua_load_extension_file(lua_State *L) {
+	const char *path = lua_tostring(L, 1);
+	int status = luaL_loadfile(L, path);
+
+	if (status != LUA_OK) {
+		return lua_error(L);
+	}
+	return 1;
 }
 
 /*
@@ -407,37 +651,102 @@ static void push_ui_table(lua_State *L, tau_extension_context *ctx) {
 	lua_setfield(L, -2, "set_editor_text");
 }
 
+typedef struct {
+	int function_ref;
+	tau_extension_context *ctx;
+	const char *input;
+	bool is_command;
+} tau_lua_callback_call;
+
+static int lua_invoke_callback(lua_State *L) {
+	tau_lua_callback_call *call = (tau_lua_callback_call *)lua_touserdata(L, 1);
+
+	if (call == NULL) {
+		return luaL_error(L, "missing Lua callback context");
+	}
+	lua_rawgeti(L, LUA_REGISTRYINDEX, call->function_ref);
+	lua_newtable(L);
+	if (call->is_command) {
+		lua_pushstring(L, call->input != NULL ? call->input : "");
+		lua_setfield(L, -2, "arguments");
+	} else {
+		lua_pushstring(L, call->input != NULL ? call->input : "{}");
+		lua_setfield(L, -2, "arguments_json");
+	}
+	lua_pushstring(L, tau_extension_context_cwd(call->ctx) != NULL
+						  ? tau_extension_context_cwd(call->ctx)
+						  : "");
+	lua_setfield(L, -2, "cwd");
+	lua_pushlightuserdata(L, call->ctx);
+	lua_rawsetp(L, LUA_REGISTRYINDEX, &lua_ui_ctx_key);
+	push_ui_table(L, call->ctx);
+	lua_setfield(L, -2, "ui");
+	lua_call(L, 1, 1);
+	return 1;
+}
+
+static int lua_run_callback(tau_lua_extension *extension, tau_lua_callback_call *call) {
+	lua_State *L;
+	int rc;
+
+	if (extension == NULL || extension->L == NULL || call == NULL) {
+		return LUA_ERRRUN;
+	}
+	L = extension->L;
+	lua_quota_begin(extension);
+	extension->memory_enforced = false;
+	if (!lua_checkstack(L, 4)) {
+		extension->memory_limit_hit = true;
+		extension->memory_enforced = true;
+		lua_quota_end(extension);
+		extension->memory_enforced = false;
+		return LUA_ERRMEM;
+	}
+	lua_pushcfunction(L, lua_invoke_callback);
+	lua_pushlightuserdata(L, call);
+	extension->memory_enforced = true;
+	rc = lua_pcall(L, 1, 1, 0);
+	lua_quota_end(extension);
+	extension->memory_enforced = false;
+	lua_pushnil(L);
+	lua_rawsetp(L, LUA_REGISTRYINDEX, &lua_ui_ctx_key);
+	return rc;
+}
+
 static int lua_tool_execute(tau_extension_context *ctx, const char *arguments_json,
 							tau_extension_result *result, void *userdata) {
 	tau_lua_tool *tool = (tau_lua_tool *)userdata;
+	tau_lua_extension *extension;
 	lua_State *L;
+	tau_lua_callback_call call;
 	bool is_error = false;
 	int rc;
 
-	if (tool == NULL || tool->L == NULL || result == NULL) {
+	if (tool == NULL || tool->L == NULL || tool->extension == NULL || result == NULL) {
 		return 1;
 	}
 	L = tool->L;
-	lua_rawgeti(L, LUA_REGISTRYINDEX, tool->function_ref);
-	lua_newtable(L);
-	lua_pushstring(L, arguments_json != NULL ? arguments_json : "{}");
-	lua_setfield(L, -2, "arguments_json");
-	lua_pushstring(L, tau_extension_context_cwd(ctx) != NULL ? tau_extension_context_cwd(ctx)
-															  : "");
-	lua_setfield(L, -2, "cwd");
-	lua_pushlightuserdata(L, ctx);
-	lua_rawsetp(L, LUA_REGISTRYINDEX, &lua_ui_ctx_key);
-	push_ui_table(L, ctx);
-	lua_setfield(L, -2, "ui");
-	rc = lua_pcall(L, 1, 1, 0);
-	lua_pushnil(L);
-	lua_rawsetp(L, LUA_REGISTRYINDEX, &lua_ui_ctx_key);
-	if (rc != LUA_OK) {
-		const char *detail = lua_tostring(L, -1);
-		(void)tau_extension_result_set_error(result, detail != NULL ? detail : "Lua tool failed",
-											 detail != NULL ? strlen(detail)
-															: strlen("Lua tool failed"));
-		lua_pop(L, 1);
+	extension = tool->extension;
+	memset(&call, 0, sizeof(call));
+	call.function_ref = tool->function_ref;
+	call.ctx = ctx;
+	call.input = arguments_json;
+	call.is_command = false;
+	rc = lua_run_callback(extension, &call);
+	if (rc != LUA_OK || extension->instruction_limit_hit || extension->memory_limit_hit) {
+		char quota[160];
+		const char *detail = rc != LUA_OK && lua_gettop(L) > 0 ? lua_tostring(L, -1) : NULL;
+		const char *message = "Lua tool failed";
+
+		if (lua_quota_message(extension, quota, sizeof(quota))) {
+			message = quota;
+		} else if (detail != NULL) {
+			message = detail;
+		}
+		(void)tau_extension_result_set_error(result, message, strlen(message));
+		if (lua_gettop(L) > 0) {
+			lua_pop(L, 1);
+		}
 		return 1;
 	}
 	if (lua_isnil(L, -1)) {
@@ -505,34 +814,38 @@ static int lua_tool_execute(tau_extension_context *ctx, const char *arguments_js
 static int lua_command_execute(tau_extension_context *ctx, const char *args,
 							   tau_extension_command_result *result, void *userdata) {
 	tau_lua_command *command = (tau_lua_command *)userdata;
+	tau_lua_extension *extension;
 	lua_State *L;
+	tau_lua_callback_call call;
 	bool is_error = false;
 	int rc;
 
-	if (command == NULL || command->L == NULL || result == NULL) {
+	if (command == NULL || command->L == NULL || command->extension == NULL ||
+		result == NULL) {
 		return 1;
 	}
 	L = command->L;
-	lua_rawgeti(L, LUA_REGISTRYINDEX, command->function_ref);
-	lua_newtable(L);
-	lua_pushstring(L, args != NULL ? args : "");
-	lua_setfield(L, -2, "arguments");
-	lua_pushstring(L, tau_extension_context_cwd(ctx) != NULL ? tau_extension_context_cwd(ctx)
-															  : "");
-	lua_setfield(L, -2, "cwd");
-	lua_pushlightuserdata(L, ctx);
-	lua_rawsetp(L, LUA_REGISTRYINDEX, &lua_ui_ctx_key);
-	push_ui_table(L, ctx);
-	lua_setfield(L, -2, "ui");
-	rc = lua_pcall(L, 1, 1, 0);
-	lua_pushnil(L);
-	lua_rawsetp(L, LUA_REGISTRYINDEX, &lua_ui_ctx_key);
-	if (rc != LUA_OK) {
-		const char *detail = lua_tostring(L, -1);
-		(void)tau_extension_command_result_set_error(
-			result, detail != NULL ? detail : "Lua command failed",
-			detail != NULL ? strlen(detail) : strlen("Lua command failed"));
-		lua_pop(L, 1);
+	extension = command->extension;
+	memset(&call, 0, sizeof(call));
+	call.function_ref = command->function_ref;
+	call.ctx = ctx;
+	call.input = args;
+	call.is_command = true;
+	rc = lua_run_callback(extension, &call);
+	if (rc != LUA_OK || extension->instruction_limit_hit || extension->memory_limit_hit) {
+		char quota[160];
+		const char *detail = rc != LUA_OK && lua_gettop(L) > 0 ? lua_tostring(L, -1) : NULL;
+		const char *message = "Lua command failed";
+
+		if (lua_quota_message(extension, quota, sizeof(quota))) {
+			message = quota;
+		} else if (detail != NULL) {
+			message = detail;
+		}
+		(void)tau_extension_command_result_set_error(result, message, strlen(message));
+		if (lua_gettop(L) > 0) {
+			lua_pop(L, 1);
+		}
 		return 1;
 	}
 	if (lua_isnil(L, -1)) {
@@ -669,19 +982,74 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 	}
 	before_tools = host->tool_count;
 	before_commands = host->command_count;
-	L = luaL_newstate();
+	extension = (tau_lua_extension *)calloc(1, sizeof(*extension));
+	if (extension == NULL) {
+		if (error != NULL) {
+			error->code = TAU_STATUS_NOMEM;
+			(void)snprintf(error->message, sizeof(error->message),
+						   "out of memory creating Lua extension");
+		}
+		return TAU_STATUS_NOMEM;
+	}
+	extension->memory_limit = host->lua_memory_limit;
+	extension->instruction_limit = host->lua_instruction_limit;
+	L = lua_newstate(lua_allocator, extension);
 	if (L == NULL) {
 		if (error != NULL) {
 			error->code = TAU_STATUS_NOMEM;
 			(void)snprintf(error->message, sizeof(error->message),
 						   "out of memory creating Lua state");
 		}
+		lua_extension_free(extension);
 		return TAU_STATUS_NOMEM;
 	}
-	luaL_openlibs(L);
-	sandbox_globals(L);
-	if (luaL_loadfile(L, path) != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
-		lua_error_message(error, L, "Lua extension load failed");
+	extension->L = L;
+	lua_pushcfunction(L, lua_open_sandbox);
+	if (lua_pcall(L, 0, 0, 0) != LUA_OK) {
+		lua_error_message(error, L, "Lua extension sandbox failed");
+		status = TAU_STATUS_STATE;
+		goto fail;
+	}
+	if (extension->memory_used > extension->memory_limit) {
+		if (error != NULL) {
+			error->code = TAU_STATUS_STATE;
+			(void)snprintf(error->message, sizeof(error->message),
+						   "Lua memory quota exceeded during sandbox setup (%zu bytes)",
+						   extension->memory_limit);
+		}
+		status = TAU_STATUS_STATE;
+		goto fail;
+	}
+	extension->memory_enforced = true;
+	lua_quota_begin(extension);
+	extension->memory_enforced = false;
+	if (!lua_checkstack(L, 4)) {
+		extension->memory_limit_hit = true;
+		extension->memory_enforced = true;
+		lua_quota_end(extension);
+		lua_execution_error(error, extension, L, "Lua extension load failed");
+		status = TAU_STATUS_STATE;
+		goto fail;
+	}
+	lua_pushcfunction(L, lua_load_extension_file);
+	(void)lua_pushstring(L, path);
+	extension->memory_enforced = true;
+	if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+		lua_quota_end(extension);
+		lua_execution_error(error, extension, L, "Lua extension load failed");
+		status = TAU_STATUS_STATE;
+		goto fail;
+	}
+	if (lua_pcall(L, 0, 1, 0) != LUA_OK) {
+		lua_quota_end(extension);
+		lua_execution_error(error, extension, L, "Lua extension load failed");
+		status = TAU_STATUS_STATE;
+		goto fail;
+	}
+	lua_quota_end(extension);
+	extension->memory_enforced = false;
+	if (extension->instruction_limit_hit || extension->memory_limit_hit) {
+		lua_execution_error(error, extension, L, "Lua extension load failed");
 		status = TAU_STATUS_STATE;
 		goto fail;
 	}
@@ -694,17 +1062,6 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 		status = TAU_STATUS_INVALID;
 		goto fail;
 	}
-	extension = (tau_lua_extension *)calloc(1, sizeof(*extension));
-	if (extension == NULL) {
-		if (error != NULL) {
-			error->code = TAU_STATUS_NOMEM;
-			(void)snprintf(error->message, sizeof(error->message),
-						   "out of memory creating Lua extension");
-		}
-		status = TAU_STATUS_NOMEM;
-		goto fail;
-	}
-	extension->L = L;
 
 	lua_getfield(L, -1, "tools");
 	if (!lua_isnil(L, -1) && !lua_istable(L, -1)) {
@@ -769,6 +1126,7 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 		}
 		slot->L = L;
 		slot->host = host;
+		slot->extension = extension;
 		slot->function_ref = luaL_ref(L, LUA_REGISTRYINDEX);
 		extension->tool_count = i + 1;
 
@@ -850,6 +1208,7 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 		}
 		slot->L = L;
 		slot->host = host;
+		slot->extension = extension;
 		slot->function_ref = luaL_ref(L, LUA_REGISTRYINDEX);
 		extension->command_count = i + 1;
 
@@ -886,15 +1245,15 @@ tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *pat
 	return TAU_STATUS_OK;
 
 fail:
+	if (extension != NULL) {
+		extension->memory_enforced = false;
+	}
 	tau_extension_host__truncate_tools(host, before_tools);
 	tau_extension_host__truncate_commands(host, before_commands);
 	if (L != NULL) {
 		lua_settop(L, 0);
 	}
 	lua_extension_free(extension);
-	if (L != NULL && extension == NULL) {
-		lua_close(L);
-	}
 	return status;
 }
 

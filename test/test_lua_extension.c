@@ -75,7 +75,7 @@ static int call_tool(const tau_agent_tool *tool, const char *arguments_json,
 int main(void) {
 	tau_extension_host *host;
 	tau_error error;
-	tau_agent_tool tools[5];
+	tau_agent_tool tools[6];
 	size_t count = 0;
 	tau_agent_tool_result result;
 	tau_extension_command_result *command_result;
@@ -141,7 +141,7 @@ int main(void) {
 
 	tau_agent_tool_result_init(&result);
 	TAU_CHECK_INT_EQ(call_tool(&tools[2], "{}", &result), TAU_OK);
-	TAU_CHECK_STR_EQ(result.text, "nil:nil:nil");
+	TAU_CHECK_STR_EQ(result.text, "nil:nil:nil:nil:nil:nil:function");
 	tau_agent_tool_result_free(&result);
 
 	/* Without a backend, Lua dialogs return nil/false and setters are no-ops. */
@@ -215,6 +215,163 @@ int main(void) {
 	status = tau_extension_host_load_lua(host, "/tmp/tau-no-such-extension.lua", &error);
 	TAU_CHECK(status != TAU_STATUS_OK);
 	TAU_CHECK(error.message[0] != '\0');
+	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 0);
+	tau_extension_host_free(host);
+
+	/* Lua quotas: CPU, memory, load-time enforcement and pcall behavior. */
+	memset(&error, 0, sizeof(error));
+	host = tau_extension_host_new("/tmp/tau-lua-limits", &error);
+	TAU_CHECK(host != NULL);
+	{
+		tau_extension_lua_limits limits;
+
+		memset(&limits, 0, sizeof(limits));
+		limits.abi_version = TAU_EXTENSION_LUA_LIMITS_ABI_VERSION;
+		limits.memory_limit_bytes = 2 * 1024 * 1024;
+		limits.instruction_limit = 10000;
+		TAU_CHECK_INT_EQ(tau_extension_host_set_lua_limits(host, &limits, &error),
+						 TAU_STATUS_OK);
+		limits.abi_version++;
+		TAU_CHECK_INT_EQ(tau_extension_host_set_lua_limits(host, &limits, &error),
+						 TAU_STATUS_INVALID);
+		limits.abi_version = TAU_EXTENSION_LUA_LIMITS_ABI_VERSION;
+		TAU_CHECK_INT_EQ(tau_extension_host_set_lua_limits(host, &limits, &error),
+						 TAU_STATUS_OK);
+	}
+	status = tau_extension_host_load_lua(host, TAU_TEST_FIXTURE_DIR "/extensions/limits.lua",
+										 &error);
+	TAU_CHECK_INT_EQ(status, TAU_STATUS_OK);
+	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 6);
+	TAU_CHECK_INT_EQ(tau_extension_host_command_count(host), 1);
+	count = 0;
+	TAU_CHECK_INT_EQ(tau_extension_host_append_agent_tools(host, tools, 6, &count, NULL), TAU_OK);
+	TAU_CHECK_INT_EQ(count, 6);
+
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(call_tool(&tools[0], "{}", &result), TAU_ERR_STATE);
+	TAU_CHECK(result.is_error);
+	TAU_CHECK(strstr(result.text, "instruction quota") != NULL);
+	tau_agent_tool_result_free(&result);
+
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(call_tool(&tools[1], "{}", &result), TAU_ERR_STATE);
+	TAU_CHECK(result.is_error);
+	TAU_CHECK(strstr(result.text, "instruction quota") != NULL);
+	tau_agent_tool_result_free(&result);
+
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(call_tool(&tools[3], "{}", &result), TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "pcall:false:false:handled:true:1:2:true:x:y");
+	tau_agent_tool_result_free(&result);
+
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(call_tool(&tools[5], "{}", &result), TAU_ERR_STATE);
+	TAU_CHECK(result.is_error);
+	TAU_CHECK(strstr(result.text, "instruction quota") != NULL);
+	tau_agent_tool_result_free(&result);
+
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(call_tool(&tools[2], "{}", &result), TAU_ERR_STATE);
+	TAU_CHECK(result.is_error);
+	TAU_CHECK(strstr(result.text, "memory quota") != NULL);
+	tau_agent_tool_result_free(&result);
+
+	tau_agent_tool_result_init(&result);
+	TAU_CHECK_INT_EQ(call_tool(&tools[4], "{}", &result), TAU_OK);
+	TAU_CHECK_STR_EQ(result.text, "ok");
+	tau_agent_tool_result_free(&result);
+
+	command_result = tau_extension_host_execute_command(host, "lua_cmd_cpu", "",
+														&command_error);
+	TAU_CHECK(command_result != NULL);
+	TAU_CHECK(tau_extension_command_result_prompt(command_result) == NULL);
+	TAU_CHECK(tau_extension_command_result_error(command_result) != NULL);
+	TAU_CHECK(strstr(tau_extension_command_result_error(command_result),
+					 "instruction quota") != NULL);
+	tau_extension_command_result_free(command_result);
+	tau_extension_host_free(host);
+
+	memset(&error, 0, sizeof(error));
+	host = tau_extension_host_new("/tmp/tau-lua-load-cpu", &error);
+	TAU_CHECK(host != NULL);
+	{
+		tau_extension_lua_limits limits;
+
+		memset(&limits, 0, sizeof(limits));
+		limits.abi_version = TAU_EXTENSION_LUA_LIMITS_ABI_VERSION;
+		limits.memory_limit_bytes = 2 * 1024 * 1024;
+		limits.instruction_limit = 10000;
+		TAU_CHECK_INT_EQ(tau_extension_host_set_lua_limits(host, &limits, &error),
+						 TAU_STATUS_OK);
+	}
+	status = tau_extension_host_load_lua(
+		host, TAU_TEST_FIXTURE_DIR "/extensions/infinite_load.lua", &error);
+	TAU_CHECK_INT_EQ(status, TAU_STATUS_STATE);
+	TAU_CHECK(strstr(error.message, "instruction quota") != NULL);
+	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 0);
+	tau_extension_host_free(host);
+
+	/* Very small CPU budgets are enforced too, without waiting for a 1000
+	 * instruction step. */
+	memset(&error, 0, sizeof(error));
+	host = tau_extension_host_new("/tmp/tau-lua-tiny-cpu", &error);
+	TAU_CHECK(host != NULL);
+	{
+		tau_extension_lua_limits limits;
+
+		memset(&limits, 0, sizeof(limits));
+		limits.abi_version = TAU_EXTENSION_LUA_LIMITS_ABI_VERSION;
+		limits.memory_limit_bytes = 2 * 1024 * 1024;
+		limits.instruction_limit = 1;
+		TAU_CHECK_INT_EQ(tau_extension_host_set_lua_limits(host, &limits, &error),
+						 TAU_STATUS_OK);
+	}
+	status = tau_extension_host_load_lua(host, TAU_TEST_FIXTURE_DIR "/extensions/sample.lua",
+										 &error);
+	TAU_CHECK_INT_EQ(status, TAU_STATUS_STATE);
+	TAU_CHECK(strstr(error.message, "instruction quota") != NULL);
+	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 0);
+	tau_extension_host_free(host);
+
+	memset(&error, 0, sizeof(error));
+	host = tau_extension_host_new("/tmp/tau-lua-load-memory", &error);
+	TAU_CHECK(host != NULL);
+	{
+		tau_extension_lua_limits limits;
+
+		memset(&limits, 0, sizeof(limits));
+		limits.abi_version = TAU_EXTENSION_LUA_LIMITS_ABI_VERSION;
+		limits.memory_limit_bytes = 2 * 1024 * 1024;
+		limits.instruction_limit = 10000;
+		TAU_CHECK_INT_EQ(tau_extension_host_set_lua_limits(host, &limits, &error),
+						 TAU_STATUS_OK);
+	}
+	status = tau_extension_host_load_lua(
+		host, TAU_TEST_FIXTURE_DIR "/extensions/memory_load.lua", &error);
+	TAU_CHECK_INT_EQ(status, TAU_STATUS_STATE);
+	TAU_CHECK(strstr(error.message, "memory quota") != NULL);
+	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 0);
+	tau_extension_host_free(host);
+
+	/* A limit below the standard-library baseline fails cleanly, without a
+	 * Lua panic. */
+	memset(&error, 0, sizeof(error));
+	host = tau_extension_host_new("/tmp/tau-lua-tiny-memory", &error);
+	TAU_CHECK(host != NULL);
+	{
+		tau_extension_lua_limits limits;
+
+		memset(&limits, 0, sizeof(limits));
+		limits.abi_version = TAU_EXTENSION_LUA_LIMITS_ABI_VERSION;
+		limits.memory_limit_bytes = 1024;
+		limits.instruction_limit = 10000;
+		TAU_CHECK_INT_EQ(tau_extension_host_set_lua_limits(host, &limits, &error),
+						 TAU_STATUS_OK);
+	}
+	status = tau_extension_host_load_lua(host, TAU_TEST_FIXTURE_DIR "/extensions/sample.lua",
+										 &error);
+	TAU_CHECK_INT_EQ(status, TAU_STATUS_STATE);
+	TAU_CHECK(strstr(error.message, "memory quota") != NULL);
 	TAU_CHECK_INT_EQ(tau_extension_host_tool_count(host), 0);
 	tau_extension_host_free(host);
 

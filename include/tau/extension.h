@@ -178,6 +178,36 @@ tau_status tau_extension_host_load_c(tau_extension_host *host, const char *path,
 									 tau_error *error);
 
 /*
+ * Lua extension quotas. They apply to each Lua state created after
+ * tau_extension_host_set_lua_limits(); states that are already loaded keep the
+ * limits they were created with.
+ *
+ * memory_limit_bytes covers the Lua heap (including the standard libraries and
+ * every allocation made by the script). instruction_limit is a per-callback
+ * VM instruction budget used for loading the script and for each tool/command
+ * call. Zero selects the corresponding default. CPU checks run every 1000 VM
+ * instructions, so the instruction quota can overshoot by less than one step.
+ */
+#define TAU_EXTENSION_LUA_LIMITS_ABI_VERSION 1u
+#define TAU_EXTENSION_LUA_DEFAULT_MEMORY_LIMIT (UINT64_C(64) * 1024 * 1024)
+#define TAU_EXTENSION_LUA_DEFAULT_INSTRUCTION_LIMIT (UINT64_C(50) * 1000 * 1000)
+
+typedef struct {
+	uint32_t abi_version;
+	uint64_t memory_limit_bytes;
+	uint64_t instruction_limit;
+} tau_extension_lua_limits;
+
+/*
+ * Set quotas for Lua extensions loaded afterwards. Passing NULL resets the
+ * defaults. Returns TAU_STATUS_INVALID for an unsupported ABI version or a
+ * memory limit that cannot be represented by size_t.
+ */
+tau_status tau_extension_host_set_lua_limits(tau_extension_host *host,
+											 const tau_extension_lua_limits *limits,
+											 tau_error *error);
+
+/*
  * Load a Lua 5.4 extension. The script returns a table:
  *
  *   return {
@@ -212,6 +242,11 @@ tau_status tau_extension_host_load_c(tau_extension_host *host, const char *path,
  * nil, a string (used as the prompt), or a table with prompt and error fields.
  * Both tools and commands are optional, but an extension must define at least
  * one. Returns TAU_STATUS_UNSUPPORTED when tau was built without Lua 5.4.
+ *
+ * The Lua sandbox removes io, os, package, debug, coroutine, dofile, loadfile,
+ * load and require, and removes string.dump. print writes to stderr so it
+ * cannot corrupt JSONL/stdout protocols. Memory and instruction quotas are
+ * enforced during loading and during every callback.
  */
 tau_status tau_extension_host_load_lua(tau_extension_host *host, const char *path,
 									   tau_error *error);

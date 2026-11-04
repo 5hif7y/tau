@@ -508,6 +508,8 @@ tau_extension_host *tau_extension_host_new(const char *cwd, tau_error *error) {
 		free(host);
 		return NULL;
 	}
+	host->lua_memory_limit = (size_t)TAU_EXTENSION_LUA_DEFAULT_MEMORY_LIMIT;
+	host->lua_instruction_limit = TAU_EXTENSION_LUA_DEFAULT_INSTRUCTION_LIMIT;
 	return host;
 }
 
@@ -741,6 +743,46 @@ tau_extension_command_result *tau_extension_host_execute_command(tau_extension_h
 
 const char *tau_extension_host_cwd(const tau_extension_host *host) {
 	return host != NULL ? host->cwd : NULL;
+}
+
+tau_status tau_extension_host_set_lua_limits(tau_extension_host *host,
+											 const tau_extension_lua_limits *limits,
+											 tau_error *error) {
+	uint64_t memory_limit;
+	uint64_t instruction_limit;
+
+	if (host == NULL) {
+		set_public_error(error, TAU_ERR_INVALID, "extension host is null");
+		return TAU_STATUS_INVALID;
+	}
+	if (limits != NULL && limits->abi_version != TAU_EXTENSION_LUA_LIMITS_ABI_VERSION) {
+		tau_err err;
+
+		tau_err_clear(&err);
+		tau_err_set(&err, TAU_ERR_INVALID, "extension",
+					"Lua limits ABI version %u is not supported (expected %u)",
+					(unsigned)limits->abi_version,
+					(unsigned)TAU_EXTENSION_LUA_LIMITS_ABI_VERSION);
+		tau_extension__set_public_error(error, &err);
+		return TAU_STATUS_INVALID;
+	}
+	memory_limit = limits != NULL ? limits->memory_limit_bytes : 0;
+	instruction_limit = limits != NULL ? limits->instruction_limit : 0;
+	if (memory_limit == 0) {
+		memory_limit = TAU_EXTENSION_LUA_DEFAULT_MEMORY_LIMIT;
+	}
+#if SIZE_MAX < UINT64_MAX
+	if (memory_limit > (uint64_t)SIZE_MAX) {
+		set_public_error(error, TAU_ERR_INVALID, "Lua memory limit is too large");
+		return TAU_STATUS_INVALID;
+	}
+#endif
+	if (instruction_limit == 0) {
+		instruction_limit = TAU_EXTENSION_LUA_DEFAULT_INSTRUCTION_LIMIT;
+	}
+	host->lua_memory_limit = (size_t)memory_limit;
+	host->lua_instruction_limit = instruction_limit;
+	return TAU_STATUS_OK;
 }
 
 tau_status tau_extension_host_set_ui(tau_extension_host *host, const tau_extension_ui *ui,

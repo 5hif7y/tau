@@ -1,10 +1,10 @@
 # Plan de port: pi (TypeScript) a tau (C99)
 
-Fecha: 2026-11-03
+Fecha: 2026-11-04
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive
-(2026-10-29); quedan follow-ups opcionales. M8 ya incluye host C/Lua, UI y
-comandos de extensión. El bucle RPC JSONL cubre
+(2026-10-29); quedan follow-ups opcionales. M8 ya incluye host C/Lua, UI,
+comandos y aislamiento de Lua. El bucle RPC JSONL cubre
 prompt/eventos (incluidas imágenes base64 normalizadas a los límites del
 modelo), inspección de sesión, stats,
 compactación, model switching, creación/cambio/fork/clone y nombres de sesión,
@@ -756,8 +756,8 @@ RPC), `RESUMEN-42.md` (normalización/redimensionado de imágenes y API C de
 imágenes), `RESUMEN-43.md` (adjuntos `@file`, MIME, providers personalizados e
 interop con el cliente de pi), `RESUMEN-44.md` (writer de stdout con cola),
 `RESUMEN-45.md` (tools asíncronas y DeepSeek), `RESUMEN-46.md` (host de
-extensiones C/Lua), `RESUMEN-47.md` (UI de extensiones C/Lua) y
-`RESUMEN-48.md` (comandos de extensión C/Lua).
+extensiones C/Lua), `RESUMEN-47.md` (UI de extensiones C/Lua), `RESUMEN-48.md`
+(comandos de extensión C/Lua) y `RESUMEN-49.md` (cuotas y sandbox de Lua).
 En idle,
 `steer`/`follow_up` responden `disposition:"queued"`, emiten `queue_update` y
 se entregan en el siguiente `prompt`; `clear_queue` devuelve y vacía ambas
@@ -933,8 +933,8 @@ Divergencias de M5:
 
 Follow-ups opcionales ordenados (detalle operativo en `TODO.md`):
 
-1. Continuar M8: MCP stdio/HTTP y cuotas/sandbox de Lua. La compatibilidad con
-   extensiones TypeScript queda fuera de alcance.
+1. Continuar M8: MCP stdio/HTTP. La compatibilidad con extensiones TypeScript
+   queda fuera de alcance.
 2. Retomar M6 (TUI).
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
@@ -999,8 +999,14 @@ Rebanadas implementadas:
 - Carga de `.so`/`.dylib` con `dlopen` en Linux/macOS y registro estático
   mediante `tau_extension_host_load()` para embedded.
 - Host Lua 5.4 opcional (`TAU_WITH_LUA=OFF` mantiene el core sin Lua), scripts
-  que devuelven tools y un sandbox básico que elimina `io`, `os`, `package`,
-  `debug`, `dofile`, `loadfile` y `require`.
+  que devuelven tools y un sandbox que elimina `io`, `os`, `package`, `debug`,
+  `coroutine`, `dofile`, `loadfile`, `load` y `require`, elimina
+  `string.dump`, redirige `print` a stderr y protege `pcall`/`xpcall` contra
+  errores de cuota.
+- Cuotas Lua configurables con `tau_extension_host_set_lua_limits()`: allocator
+  propio con límite de memoria y presupuesto de instrucciones por carga y por
+  callback. Los valores por defecto son 64 MiB y 50 millones de instrucciones;
+  las cuotas se aplican también durante la carga del script.
 - `--extension <path>` repetible en la CLI; las tools de extensión pasan por
   `--tools`, `--exclude-tools` y `--no-tools`, y no pueden colisionar con las
   built-in.
@@ -1013,14 +1019,15 @@ Rebanadas implementadas:
   resultado con `prompt`/`error`, display names duplicados, UI desde comandos,
   `get_commands` con `source:"extension"` y disposiciones
   `handled`/`started` en RPC. Ver `RESUMEN-48.md`.
+- Cuotas de memoria/instrucciones y sandbox de Lua, con tests de carga y
+  callback. Ver `RESUMEN-49.md`.
 - Tests C/Lua, carga real de un módulo compartido y compilación sin Lua. Ver
-  `RESUMEN-46.md` y `RESUMEN-48.md`.
+  `RESUMEN-46.md`, `RESUMEN-48.md` y `RESUMEN-49.md`.
 
 Pendiente de M8:
 
 - Cliente MCP stdio y HTTP streamable; tools/resources expuestos al agente.
-- Límites de CPU/memoria y sandbox reforzado para Lua; si se mantiene
-  codemode, ese sandbox debe cubrirlo.
+  Si se mantiene codemode, debe ejecutarse dentro del sandbox de Lua.
 - Un host JSON-RPC fuera de proceso queda como opción de aislamiento para
   desktop, no como requisito del embedded.
 
@@ -1030,8 +1037,9 @@ necesita rendimiento JIT, se evalúa como backend separado sin cambiar el
 contrato C/Lua.
 
 Aceptación parcial: una extensión C y una extensión Lua de ejemplo exponen una
-tool, un comando y usan la UI; faltan MCP y la suite de conformidad. El core
-compila con Lua desactivado.
+tool, un comando y usan la UI; las cuotas y el sandbox de Lua están cubiertos
+por tests. Faltan MCP y la suite de conformidad. El core compila con Lua
+desactivado.
 
 ### M9 - Plataformas y endurecimiento (3-4 semanas)
 

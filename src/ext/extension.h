@@ -40,6 +40,8 @@ struct tau_extension_host {
 	void **lua_states;
 	size_t lua_count;
 	size_t lua_cap;
+	size_t lua_memory_limit;
+	uint64_t lua_instruction_limit;
 	tau_extension_ui ui;
 	bool has_ui;
 };

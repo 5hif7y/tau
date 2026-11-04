@@ -1,12 +1,13 @@
 # TODO - pendientes de tau
 
-Fecha: 2026-11-03
-Estado: M0-M5 completados para el alcance non-interactive. M8 avanza con el
-host de extensiones C/Lua (ABI versionada, Lua 5.4 opcional, `--extension`),
-la UI de extensiones (`extension_ui_*`) para RPC y API C, y comandos de
-extensión (`/<name>`) en CLI/RPC. Última rebanada funcional publicada:
-`6f8ba64`, con CI verde en los seis jobs (Linux gcc/clang Debug y Release,
-Linux clang ASan/UBSan y macOS clang), incluidos los comandos de extensión.
+Fecha: 2026-11-04
+Estado: M0-M5 completados para el alcance non-interactive. M8 sigue abierto:
+el host C/Lua (ABI versionada, Lua 5.4 opcional y `--extension`), la UI de
+extensiones (`extension_ui_*`) y los comandos (`/<name>`) están completos en
+CLI/RPC; el aislamiento de Lua (cuotas y sandbox) también está completo. Falta
+el follow-up non-interactive de MCP. Última rebanada funcional publicada:
+`6f8ba64`; último commit verificado: `03497e8`, con CI verde en los seis jobs
+(Linux gcc/clang Debug y Release, Linux clang ASan/UBSan y macOS clang).
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -34,30 +35,34 @@ reanudación está en `PLAN-1.md`.
   resultados con `prompt`/`error`, display names duplicados (`name:2`), UI en
   comandos, `get_commands` con `source:"extension"`, disposiciones
   `handled`/`started` y abort durante un diálogo de comando.
+- Aislamiento de Lua: cuotas configurables de memoria (allocator propio) e
+  instrucciones por callback, sandbox sin `io`/`os`/`package`/`debug`/
+  `coroutine`/`load`/`require`/`dofile`/`loadfile`, sin `string.dump`, `print`
+  redirigido a stderr y `pcall`/`xpcall` que no pueden ocultar el agotamiento
+  de CPU.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
 - 81/81 tests en local con Lua, Python y Node; 78/78 con `TAU_WITH_LUA=OFF`;
   ASan/UBSan+LSan 81/81.
-- CI Linux y macOS verde para `6f8ba64` en los seis jobs.
+- CI Linux y macOS verde para `03497e8` en los seis jobs.
 
-## Pendientes opcionales non-interactive
+## Pendiente non-interactive (cierre de M8)
 
-1. **MCP**: cliente stdio y HTTP streamable; exponer tools/resources al agente.
-2. **Lua**: cuotas de CPU/memoria y sandbox reforzado. Si se mantiene
-   codemode, ese sandbox debe cubrirlo (sin QuickJS/JavaScript).
-   La compatibilidad con extensiones TypeScript queda fuera de alcance.
+M8 sólo mantiene abierto MCP. Al completarlo queda cerrado para el alcance
+non-interactive, salvo los límites aceptados de abajo.
+
+1. **MCP**: cliente stdio y HTTP streamable; exponer tools y resources al
+   agente. Incluye configuración y tests offline contra servidores locales.
+   Si se mantiene codemode, debe ejecutarse dentro del sandbox de Lua.
 
 ## Hitos diferidos
 
-4. **M6 (TUI)**: retomar después de validar o aceptar los pendientes
+2. **M6 (TUI)**: retomar después de validar o aceptar el pendiente
    non-interactive. Incluye raw mode/`termios`, renderer diferencial, editor,
    Markdown, keybindings, temas y `interactive-mode`.
-5. **M7 (providers/auth)**: `openai-responses`, Azure, Google, Vertex, Mistral,
+3. **M7 (providers/auth)**: `openai-responses`, Azure, Google, Vertex, Mistral,
    Bedrock con SigV4, Codex con SSE/WebSocket, OAuth (PKCE, device code,
    refresh/storage) y catálogo con búsqueda difusa. DeepSeek ya está hecho.
-6. **M8 (extensiones/MCP/codemode)**: host C/Lua, UI y comandos completados.
-   Falta cliente MCP stdio/HTTP, tools/resources, límites de CPU/memoria y
-   sandbox reforzado para Lua.
-7. **M9 (plataformas/endurecimiento)**: Windows, `kqueue` opcional en macOS,
+4. **M9 (plataformas/endurecimiento)**: Windows, `kqueue` opcional en macOS,
    fuzzing continuo, valgrind, empaquetado/instalación y documentación de
    migración.
 
@@ -98,8 +103,10 @@ reanudación está en `PLAN-1.md`.
 - **Writer de stdout**: cola acotada a 16 MiB; una cola llena devuelve
   `TAU_ERR_AGAIN`. `close` puede esperar si el consumidor nunca drena el pipe.
 - **Extensiones**: sólo C y Lua. No se implementan TypeScript, JavaScript,
-  QuickJS ni bundles npm. El host expone tools, comandos y UI; Lua no tiene
-  cuotas de CPU/memoria todavía.
+  QuickJS ni bundles npm. El host expone tools, comandos y UI.
+- **Cuotas Lua**: la cuota de CPU es un presupuesto de instrucciones por
+  callback, no un timeout de reloj; las extensiones C nativas son código
+  confiable y no están aisladas por estas cuotas.
 
 ## Verificación
 
@@ -119,5 +126,4 @@ ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
 - `PLAN-1.md`: plan de acción inmediato y checklist histórico.
 - `docs/PORT-PLAN.md`: plan completo M0-M9 y divergencias aceptadas.
 - `README.md`: superficie de usuario y límites.
-- `RESUMEN-48.md`: último resumen de implementación (comandos de extensión
-  C/Lua en CLI y RPC).
+- `RESUMEN-49.md`: último resumen de implementación (cuotas y sandbox de Lua).

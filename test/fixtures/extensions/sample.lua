@@ -26,7 +26,11 @@ return {
 			description = "Report removed globals",
 			parameters = [[{"type":"object"}]],
 			execute = function(args)
-				return { text = tostring(os) .. ":" .. tostring(io) .. ":" .. tostring(require) }
+				return {
+					text = tostring(os) .. ":" .. tostring(io) .. ":" .. tostring(require) ..
+						":" .. tostring(load) .. ":" .. tostring(coroutine) ..
+						":" .. tostring(string.dump) .. ":" .. type(print),
+				}
 			end,
 		},
 		{
