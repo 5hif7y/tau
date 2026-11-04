@@ -10,7 +10,7 @@ con sus bases en el código, pero no se implementa ahora.
 Estado: M0-M5 completados para el alcance non-interactive. M8 está cerrado para
 ese alcance (extensiones C/Lua y MCP). M7a (`openai-responses`) está publicado
 en `d41a94a`; el replay de razonamiento y la búsqueda difusa de modelos están
-implementados y verificados en local (`RESUMEN-52.md`). La lista operativa de
+publicados en `bdda536` (`RESUMEN-52.md`). La lista operativa de
 proveedores se reduce a lo que hace falta para usar servicios
 OpenAI/Anthropic-compatible.
 

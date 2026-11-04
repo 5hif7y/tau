@@ -1,8 +1,8 @@
 # RESUMEN-52 - Replay de razonamiento y búsqueda de modelos
 
 Fecha: 2026-11-04
-Estado: implementado y verificado en local (Debug, Release, ASan/UBSan+LSan y
-`TAU_WITH_LUA=OFF`). Pendiente de publicar.
+Estado: implementado, verificado en local (Debug, Release, ASan/UBSan+LSan y
+`TAU_WITH_LUA=OFF`) y publicado en `bdda536`. CI pendiente de confirmar.
 
 ## Objetivo
 
@@ -110,6 +110,12 @@ tenga que alimentar la lista, sin tocar CLI/RPC.
 - `TAU_WITH_LUA=OFF`: 84/84.
 - `test_openai_responses`: 157 checks; `test_model`: 99 checks.
 - `git diff --check` limpio; sin warnings nuevos.
+
+## Publicación
+
+Commit: `bdda536 feat(ai): replay reasoning items and add fuzzy model search`,
+pusheado a `main`. Verificación local completa; falta la confirmación de los
+seis jobs de CI.
 
 ## Archivos principales
 

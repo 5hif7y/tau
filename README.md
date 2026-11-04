@@ -93,7 +93,8 @@ quotas/sandbox. The `openai-responses` provider (M7a) is published in
 `d41a94a` and was verified locally; its CI result is pending confirmation.
 Reasoning replay for `openai-responses` (paired `rs_*`/`fc_*` items with
 `encrypted_content`) and fuzzy model search (`tau models list [query]`,
-`query` on `get_available_models`) are implemented and verified locally.
+`query` on `get_available_models`) are published in `bdda536` and verified
+locally; their CI result is pending confirmation.
 Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
 thread, while stdin is drained by a reader thread into its own queue.
 
