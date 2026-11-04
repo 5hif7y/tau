@@ -103,16 +103,19 @@ thread, while stdin is drained by a reader thread into its own queue.
 Optional follow-ups, in priority order (tracked transparently in
 [TODO.md](TODO.md)):
 
-1. Provider scope is limited to OpenAI- and Anthropic-compatible APIs with an
-   API key: arbitrary compatible endpoints (settings + CLI), Azure OpenAI,
-   reasoning replay for `openai-responses`, and custom-model listing.
-2. Resume M6 (TUI) after the non-interactive M8 closure. TypeScript extensions
-   are out of scope.
-3. Continue M9 (platform hardening).
+1. DeepSeek is complete. Make Ollama and llama.cpp first-class: keyless local
+   endpoints, persistent `providers`/`models` settings, local model listing,
+   per-model limits, and compatibility tests/smoke runs.
+2. Anthropic proxy parity: `cache_control`, beta/custom headers,
+   `stop_sequences`, interleaved thinking.
+3. User-declared models feeding the existing fuzzy search, plus the residual
+   audit items (Responses tool-call end-to-end test, local `stream_options`).
+4. Resume M6 (TUI) and continue M9 (platform hardening).
 
-Google/Vertex, Mistral native, Bedrock, Codex/ChatGPT, OAuth and Copilot are
-documented in [TODO.md](TODO.md) as future work with their extension points;
-they are not implemented now.
+Azure, OpenRouter/Groq/Together/Fireworks, Google/Vertex, Mistral native,
+Bedrock, Codex/ChatGPT, OAuth and Copilot are documented in
+[TODO.md](TODO.md) as future work with their extension points; they are not
+implemented now.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -198,6 +201,13 @@ Requirements:
 ./build/tau --print "hello" --model faux/faux
 ./build/tau --print --model faux/faux @README.md "summarize this file"
 ./build/tau --print "hello" --model anthropic/claude-sonnet-4-5
+# DeepSeek (requires DEEPSEEK_API_KEY)
+./build/tau --print "hello" --model deepseek/deepseek-flash
+# Ollama / llama.cpp: OpenAI-compatible local server, any dummy key for now
+./build/tau --print --model openai/llama3.1 \
+  --base-url http://127.0.0.1:11434/v1 --api-key local "hello"
+./build/tau --print --model openai/<model> \
+  --base-url http://127.0.0.1:8080/v1 --api-key local "hello"
 ./build/tau --print --extension ./examples/echo.lua --model faux/faux "hello"
 ./build/tau --mode json --no-session --model faux/faux "hello"
 ./build/tau --mode json --session /tmp/session.jsonl --model faux/faux "hello"

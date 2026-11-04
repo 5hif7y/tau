@@ -420,21 +420,24 @@ de thinking de Anthropic, el pareo de tools al abortar y bordes de
 non-interactive y M7 ya tiene su primera pieza.
 La lista transparente y operativa vive en `TODO.md`.
 
-Alcance confirmado (2026-11-04): solo servicios compatibles con las APIs de
-OpenAI y Anthropic, con API key y base URL. El resto queda documentado como
-futuro con sus bases, pero no se implementa ahora. Orden propuesto:
+Prioridad confirmada (2026-11-04): **DeepSeek, Ollama y llama.cpp**. DeepSeek
+ya está completo. Ollama y llama.cpp funcionan hoy como endpoints
+OpenAI-compatible con `--base-url` + `--api-key` dummy; falta hacerlos de
+primera clase. El resto de servicios compatibles (Azure, OpenRouter, Groq,
+Together, Fireworks, Google, Vertex, Mistral, Bedrock, Codex, OAuth) queda a
+futuro con sus bases documentadas. Orden propuesto:
 
-1. Endpoints compatibles arbitrarios (settings + CLI): OpenRouter, Groq,
-   Together, Fireworks, Ollama, vLLM, LM Studio, proxies. Ver `TODO.md` 1.
-2. Azure OpenAI (reutiliza `openai-responses`/`openai-completions`). `TODO.md` 2.
-3. Paridad del API Anthropic para proxies (`cache_control`, beta headers,
-   `stop_sequences`). `TODO.md` 3.
-4. Modelos declarados por el usuario: la búsqueda/listado ya está
+1. Ollama/llama.cpp de primera clase: keyless, `providers`/`models` en
+   settings, listado de modelos, límites y tests/smoke. `TODO.md` 1.
+2. Paridad del API Anthropic para proxies (`cache_control`, beta headers,
+   `stop_sequences`, interleaved thinking). `TODO.md` 2.
+3. Modelos declarados por el usuario: la búsqueda/listado ya está
    (`RESUMEN-52.md`); falta que el bloque `providers` del punto 1 los alimente.
-   `TODO.md` 4.
-5. M6 (TUI) y M9 (plataformas) quedan como frentes separados. Google, Vertex,
-   Mistral nativo, Bedrock, Codex y OAuth quedan documentados en `TODO.md`
-   como futuro y no se implementan ahora.
+   `TODO.md` 3.
+4. Cerrar riesgos residuales: e2e de Responses con tool call, compatibilidad
+   local de `stream_options`, firma Anthropic y smoke DeepSeek. `TODO.md` 4.
+5. Confirmar CI de `d41a94a`, `bdda536` y `2e39987`. `TODO.md` 5.
+6. M6 (TUI) y M9 (plataformas) quedan como frentes separados y a futuro.
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -882,3 +885,10 @@ de 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
     de `max_output_tokens`, pareo de tool results al abortar y omisión de
     turnos abortados (ver `RESUMEN-53.md`).
 79. [ ] Confirmar la CI de `d41a94a`, `bdda536` y `2e39987`.
+80. [ ] Ollama/llama.cpp de primera clase: keyless, configuración persistente
+    de `baseUrl`/modelos, listado, límites y tests/smoke.
+81. [ ] Paridad Anthropic para proxies (`cache_control`, beta headers,
+    `stop_sequences`, interleaved thinking).
+82. [ ] Test end-to-end de un tool call de `openai-responses` a través del
+    agente, la sesión y el segundo turno; compatibilidad local de
+    `stream_options` y firma Anthropic.

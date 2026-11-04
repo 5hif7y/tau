@@ -1,25 +1,43 @@
 # TODO - pendientes de tau
 
 Fecha: 2026-11-04
-Alcance confirmado: **solo servicios compatibles con las APIs de OpenAI y
-Anthropic** — OpenAI Chat Completions, OpenAI Responses y Anthropic Messages,
-con API key y base URL configurables. Todo lo demás (Gemini/Vertex, Bedrock,
-Codex/ChatGPT, OAuth, catálogo remoto, etc.) queda **documentado como futuro**
-con sus bases en el código, pero no se implementa ahora.
+Prioridad confirmada: **DeepSeek, Ollama y llama.cpp**. DeepSeek ya está
+completo; Ollama y llama.cpp funcionan hoy como endpoints OpenAI-compatible,
+pero les faltan comodidades (config persistente, sin API key, listado de
+modelos y smoke real). El resto de servicios compatibles con OpenAI/Anthropic
+(Azure, OpenRouter, Groq, Together, Fireworks, etc.) queda a futuro y no es
+prioridad.
 
 Estado: M0-M5 completados para el alcance non-interactive. M8 está cerrado para
-ese alcance (extensiones C/Lua y MCP). M7a (`openai-responses`) está publicado
-en `d41a94a`; el replay de razonamiento y la búsqueda difusa de modelos están
-publicados en `bdda536` (`RESUMEN-52.md`). La auditoría del 2026-11-04
-corrigió el replay de thinking de Anthropic, el pareo de tools al abortar y
-varios bordes de `openai-responses` (`RESUMEN-53.md`), publicada en
-`2e39987`.
-La lista operativa de proveedores se reduce a lo que hace falta para usar
-servicios OpenAI/Anthropic-compatible.
+ese alcance (extensiones C/Lua y MCP). `openai-responses` está publicado en
+`d41a94a`; el replay de razonamiento y la búsqueda difusa en `bdda536`; la
+auditoría del 2026-11-04 (replay de thinking Anthropic, pareo de tools al
+abortar y bordes de Responses) en `2e39987`.
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
 reanudación está en `PLAN-1.md`.
+
+## Soporte actual (2026-11-04)
+
+- **DeepSeek: completo.** `deepseek/deepseek-flash` y
+  `deepseek/deepseek-v4-pro` con `openai-completions`, `DEEPSEEK_API_KEY`,
+  reasoning, tools, usage y reintentos. Tests de wire y del adaptador OpenAI
+  cubren el formato; falta solo un smoke manual opcional con clave real.
+- **Ollama / llama.cpp: funcionan hoy** como servidores OpenAI-compatible:
+  ```sh
+  ./build/tau --print --model openai/llama3.1 \
+      --base-url http://127.0.0.1:11434/v1 --api-key local "hola"
+  ./build/tau --print --model openai/<modelo> \
+      --base-url http://127.0.0.1:8080/v1 --api-key local "hola"
+  ```
+  Cualquier id de modelo bajo `openai` usa `openai-completions` aunque no esté
+  en el catálogo. Verificado contra un servidor OpenAI-compatible de prueba
+  (texto y streaming); no hay binarios de Ollama/llama.cpp en esta máquina para
+  un smoke real. Faltan comodidades, no transporte: API key opcional, base URL
+  persistente, listado/declaración de modelos y límites por modelo.
+- **Resto de servicios compatibles**: a futuro. `--base-url` + `--api-key`
+  permiten probar muchos de ellos hoy, pero sin configuración persistente.
 
 ## Hecho y verificado
 
@@ -33,48 +51,42 @@ reanudación está en `PLAN-1.md`.
   real, cancelación cooperativa y tests de dos jobs concurrentes.
 - `anthropic-messages`, `openai-completions` y `openai-responses` completos
   (texto, thinking, tool calls, retries, cancelación).
-- DeepSeek como proveedor OpenAI-compatible: `deepseek-flash` y
-  `deepseek-v4-pro`, con `DEEPSEEK_API_KEY`.
+- DeepSeek (`deepseek-flash`, `deepseek-v4-pro`, `DEEPSEEK_API_KEY`).
+- Ollama/llama.cpp por endpoint OpenAI-compatible con `--base-url` y un id de
+  modelo arbitrario bajo el proveedor `openai` (verificado con mock).
 - Base URL y API key por flags (`--base-url`, `--api-key`) en CLI, RPC y API C;
   precedencia `--api-key` → `~/.pi/agent/auth.json` → variable de entorno.
 - Auth con archivo para API keys y mapa de variables de entorno que ya incluye
   `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`,
   `XAI_API_KEY`, `MISTRAL_API_KEY`, `GOOGLE_API_KEY` y `DEEPSEEK_API_KEY`.
 - Host de extensiones C/Lua de M8: ABI `TAU_EXTENSION_ABI_VERSION 1`,
-  `tau_extension_host_*`, `--extension <path>`, carga `.so` con `dlopen` y
-  scripts Lua 5.4 opcionales (`TAU_WITH_LUA=OFF` compila sin Lua), UI,
-  comandos, cuotas y sandbox.
+  `--extension <path>`, Lua 5.4 opcional (`TAU_WITH_LUA=OFF`), UI, comandos,
+  cuotas y sandbox.
 - Cliente MCP non-interactive: stdio y HTTP streamable, tools y resources,
   configuración compatible con pi, sin OAuth ni codemode.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
 - Replay de razonamiento en `openai-responses`: ids compuestos
-  `call_id|fc_id`, firma del item de razonamiento con `encrypted_content`,
-  `include`, backfill desde `response.completed` y regla de pareo seguro.
-  Ver `RESUMEN-52.md`.
-- Búsqueda difusa de modelos en `tau models list [query]` y `query` opcional
-  en `get_available_models`. Ver `RESUMEN-52.md`.
-- Replay de thinking de Anthropic: `thinking` firmado y `redacted_thinking`
-  vuelven al request; thinking sin firma se degrada a texto; `signature_delta`
-  se concatena. Ver `RESUMEN-53.md`.
-- Turnos assistant con `stop_reason` `error`/`aborted` no se reenvían al
-  proveedor (paridad con pi) y los tool calls restantes de un batch abortado
-  reciben `tool_result` (`"Operation aborted"`). Ver `RESUMEN-53.md`.
-- `openai-responses`: backfill de varios items de razonamiento, deltas de
-  thinking conservados sin summary y `max_output_tokens` con mínimo de 16.
+  `call_id|fc_id`, firma con `encrypted_content`, `include`, backfill y pareo
+  seguro (`RESUMEN-52.md`).
+- Replay de thinking Anthropic (`thinking` firmado y `redacted_thinking`),
+  concatenación de `signature_delta` y degradación de thinking sin firma a
+  texto (`RESUMEN-53.md`).
+- Tool calls pareadas al abortar (secuencial y paralelo) y turnos
+  abortados/con error omitidos al construir requests (`RESUMEN-53.md`).
+- Búsqueda difusa de modelos en `tau models list [query]` y `query` opcional en
+  `get_available_models` (`RESUMEN-52.md`).
 - 87/87 tests en local con Lua, Python y Node; 84/84 con `TAU_WITH_LUA=OFF`;
   ASan/UBSan+LSan 87/87.
-- CI Linux y macOS verde para `6a30ac8` en los seis jobs. La rebanada de
-  `openai-responses` está publicada en `d41a94a`; falta confirmar su CI.
+- CI Linux y macOS verde para `6a30ac8` en los seis jobs. Las rebanadas
+  posteriores (`d41a94a`, `bdda536`, `2e39987`) están publicadas; falta
+  confirmar su CI.
 
 ## Auditoría 2026-11-04
 
-Revisión del camino OpenAI/Anthropic-compatible (código, tests y docs). No
-apareció nada crítico fuera de lo corregido en `RESUMEN-53.md`:
+Revisión del camino OpenAI/Anthropic-compatible (código, tests y docs).
+Corregido en `RESUMEN-53.md`:
 
-Corregido:
-
-1. Anthropic descartaba los bloques de thinking al reenviar historial (fallaba
-   el multi-turno con thinking + tools).
+1. Anthropic descartaba los bloques de thinking al reenviar historial.
 2. `signature_delta` reemplazaba la firma en vez de concatenarla.
 3. `openai-responses` solo backfilleaba el primer item de razonamiento.
 4. Un `output_item.done` sin summary borraba el thinking ya streameado.
@@ -83,65 +95,65 @@ Corregido:
 7. Los turnos abortados/con error se reenviaban al proveedor.
 8. Faltaba cubrir la persistencia de `thinkingSignature` y del id compuesto.
 
-Riesgos residuales (no son bugs conocidos):
+Los riesgos residuales de esa auditoría pasan a ser tareas del punto 4.
 
-- No hay test end-to-end de un tool call de Responses a través del agente real
-  y la sesión; se verificó por inspección de `call.id`/`set_tool_result` y por
-  los tests de aborto y persistencia.
-- El replay de Anthropic depende de que el proveedor entregue firmas; sin
-  firma el thinking viaja como texto.
-- `cache_control`, headers beta y `stop_sequences` siguen pendientes (punto 3).
-- La CI de las rebanadas publicadas no se pudo confirmar sin autenticación.
+## Pendiente inmediato
 
-## Pendiente inmediato (en alcance)
+Ordenado por la prioridad confirmada.
 
-Ordenado por valor para el uso real: OpenAI/Anthropic-compatible con API key.
+1. **Ollama / llama.cpp de primera clase.**
+   Hoy funcionan con flags, pero cada invocación necesita `--base-url` y una
+   API key dummy. Tareas:
+   - **Keyless local**: si el endpoint es local y no hay credencial, omitir la
+     cabecera `Authorization` (o agregar `--no-auth`) sin romper los proveedores
+     remotos que sí exigen clave.
+   - **Configuración persistente**: bloque `providers`/`models` en
+     `~/.pi/agent/settings.json` y `<cwd>/.pi/settings.json` con
+     `{ id, baseUrl, api, apiKeyEnv?, models[] }`, para no repetir flags.
+   - **Listado de modelos**: `models list` incluye los modelos declarados y,
+     opcionalmente, consulta `GET /v1/models` del endpoint local.
+   - **Límites por modelo**: `contextWindow`, `maxTokens`, imágenes y
+     reasoning declarados por el usuario, usados por compactación y
+     normalización de imágenes.
+   - **Compatibilidad**: verificar `stream_options.include_usage` y
+     `reasoning_effort` contra Ollama y llama.cpp reales; si un servidor los
+     rechaza, omitirlos para endpoints locales.
+   - **Tests y docs**: test de compatibilidad en CI contra un mock
+     OpenAI-compatible y smoke opt-in con `ollama`/`llama-server` reales;
+     recetas de uso en README.
 
-1. **Endpoints compatibles arbitrarios (settings + CLI).**
-   Hoy `--model` acepta ids desconocidos bajo `anthropic`/`openai`/`deepseek`,
-   pero no se puede declarar un proveedor nuevo ni elegir el API para ids
-   fuera del catálogo. Hace falta:
-   - bloque `providers` en `~/.pi/agent/settings.json` y `<cwd>/.pi/settings.json`
-     con `{ id, baseUrl, api, apiKeyEnv | apiKeyFile, headers, models[] }`;
-   - `api` limitado a `openai-completions`, `openai-responses` y
-     `anthropic-messages`;
-   - `models[]` con `id`, `name`, `contextWindow`, `maxTokens`, `reasoning`,
-     `supportsTools`, `supportsImages` (los límites de imagen pueden usar los
-     defaults actuales);
-   - flag `--api <api>` para forzar el API con `--base-url`, y
-     `--provider <id>` cuando el id no sea un proveedor conocido;
-   - validación de colisiones con el catálogo y de credenciales.
-   Esto habilita OpenRouter, Groq, Together, Fireworks, Ollama, vLLM, LM Studio,
-   llama.cpp y cualquier proxy OpenAI/Anthropic sin tocar código.
-
-2. **Azure OpenAI.**
-   Es OpenAI sobre Azure: reutiliza los módulos actuales con
-   `Authentication: api-key`, URL `/openai/deployments/<deployment>/...` y
-   `api-version`. Tareas:
-   - variante de URL/headers para `openai-completions` y `openai-responses`;
-   - modelo de catálogo/entrada custom con `baseUrl` y `deployment`;
-   - test offline contra el servidor de fixtures.
-
-3. **Anthropic-compatible: paridad de features del API.**
+2. **Anthropic-compatible: paridad de features del API (antes punto 3).**
    Verificar y, si falta, agregar lo que usan los proxies Anthropic Messages
    reales: `anthropic-beta`/headers configurables, `cache_control` en system y
-   tools, y `stop_sequences`. Evaluar también el header
+   tools, y `stop_sequences`. Evaluar el header
    `interleaved-thinking-2025-05-14` para modelos con thinking no adaptativo.
    (La autenticación `x-api-key`, la base URL y el replay de thinking ya
    funcionan.)
 
-4. **Modelos declarados por el usuario.**
+3. **Modelos declarados por el usuario (antes punto 4).**
    La búsqueda y el listado ya existen (`models list [query]`,
    `get_available_models` con `query`), pero el catálogo sigue siendo estático.
-   Cuando se implemente el bloque `providers` del punto 1, sus `models[]`
-   deben entrar en `tau_ai_catalog_search`/`get_available_models` sin tocar
-   CLI/RPC.
+   El bloque `providers`/`models` del punto 1 debe alimentar
+   `tau_ai_catalog_search`/`get_available_models` sin tocar CLI/RPC. Es la
+   pieza que hace que Ollama/llama.cpp muestren sus modelos.
 
-5. **Confirmar CI de las rebanadas publicadas.**
+4. **Cerrar los riesgos residuales de la auditoría.**
+   - **Test end-to-end de Responses**: un tool call real a través del agente,
+     la sesión y el segundo turno (hoy hay tests del adaptador, del agente con
+     scripts y de persistencia, pero no el recorrido completo).
+   - **Compatibilidad local**: confirmar `stream_options`/`reasoning_effort`
+     con Ollama y llama.cpp reales (depende del punto 1).
+   - **Firma Anthropic**: el replay depende de que el proveedor entregue
+     firmas; agregar un test/fixture que fije la degradación a texto cuando no
+     las hay y documentar el límite.
+   - **Smoke DeepSeek**: script/manual documentado con `DEEPSEEK_API_KEY`
+     (no puede correr en CI sin secreto).
+
+5. **Confirmar CI de las rebanadas publicadas (antes punto 5).**
    `d41a94a` (`openai-responses`), `bdda536` (replay + búsqueda) y `2e39987`
    (auditoría). Requiere acceso autenticado a los runs del repositorio.
 
-## Futuro (documentado, no se implementa ahora)
+## Futuro (no prioridad ahora)
 
 Bases existentes para retomarlo sin rehacer el diseño:
 
@@ -156,29 +168,32 @@ Bases existentes para retomarlo sin rehacer el diseño:
 - **Auth**: `src/ai/auth.c` ya resuelve `--api-key`, `auth.json` y variables
   de entorno, y tiene el mapa de proveedores. No hay flujos OAuth.
 - **Flags**: `--base-url` y `--api-key` ya llegan a CLI, RPC y API C.
-- **Catálogo**: `src/ai/model.c` es estático; no hay refresco remoto.
+- **Catálogo**: `src/ai/model.c` es estático; el bloque `providers` del punto 1
+  será la primera fuente de modelos externos.
 
-| Fuera de alcance | Qué falta | Base existente |
+| Futuro | Qué falta | Base existente |
 |---|---|---|
+| Azure OpenAI | `api-key`, `api-version`, URL de deployment | `openai.c` + `openai_responses.c` |
+| OpenRouter / Groq / Together / Fireworks / xAI | configuración persistente y catálogo; el transporte OpenAI-compatible ya funciona con flags | `openai.c` + auth env map |
 | Google Generative AI | adaptador Gemini (contenido/partes, SSE propio) | registro + `types.h` + `auth.c` |
-| Google Vertex | ídem + auth de cuenta de servicio/OAuth | ídem + `GOOGLE_API_KEY` en el mapa |
-| Mistral (API nativa) | adaptador nativo; su endpoint OpenAI-compatible ya se cubre con endpoints custom | `provider.c` + `openai.c` |
+| Google Vertex | ídem + auth de cuenta de servicio/OAuth | ídem + `GOOGLE_API_KEY` |
+| Mistral (API nativa) | adaptador nativo; su endpoint OpenAI-compatible se cubre con endpoints custom | `provider.c` + `openai.c` |
 | AWS Bedrock (Converse) | adaptador + firma SigV4 y credenciales AWS | `core/http` + `provider.c` |
 | OpenAI Codex / ChatGPT | SSE + WebSocket, `openai-codex-responses`, OAuth (PKCE/device) | `openai_responses.c` + `auth.c` |
 | OAuth en general | PKCE, callback server, device code, refresh, storage | `auth.c` (solo archivo de keys) |
 | GitHub Copilot | OAuth + API compatible | `auth.c` + `openai.c` |
-| Catálogo remoto | descarga/merge del catálogo de pi y búsqueda difusa | `model.c` estático |
+| Catálogo remoto | descarga/merge del catálogo de pi | `model.c` estático |
 | MCP `tool_search` / codemode | índices y ejecución sandbox | MCP actual + sandbox Lua |
 | M6 (TUI) | raw mode, renderer diferencial, editor, Markdown, keybindings, temas | M5 non-interactive + RPC |
 | M9 (plataformas) | Windows, `kqueue` opcional, fuzzing, valgrind, empaquetado | CI Linux/macOS actual |
 
-Estos ítems quedan como base documentada: no agregar adaptadores ni flujos
-OAuth hasta que se pida explícitamente.
+Estos ítems no se implementan hasta que se pidan explícitamente.
 
 ## Decisiones confirmadas
 
-- **Alcance de proveedores**: solo APIs compatibles OpenAI/Anthropic con API
-  key. Nada de OAuth ni de APIs propietarias por ahora.
+- **Prioridad de proveedores**: DeepSeek (hecho), Ollama y llama.cpp. El resto
+  de APIs compatibles OpenAI/Anthropic queda a futuro; nada de OAuth ni APIs
+  propietarias por ahora.
 - **Host de extensiones**: Lua 5.4 embebido + ABI C versionada; LuaJIT
   descartado (Lua 5.1, JIT específico de arquitectura, memoria ejecutable).
 - **Windows**: Linux/macOS primero; Windows solo si se pide (M9).
@@ -215,6 +230,8 @@ OAuth hasta que se pida explícitamente.
   `thinking` (el API rechaza thinking sin firma).
 - **Turnos abortados/con error**: quedan en la sesión y en el HTML, pero se
   omiten al construir requests posteriores.
+- **Endpoints locales**: hoy requieren una API key dummy; el soporte keyless es
+  parte del punto 1.
 
 ## Verificación
 

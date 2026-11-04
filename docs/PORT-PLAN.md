@@ -382,10 +382,11 @@ omisión de `undefined` son observables en los fixtures de sesión. Reglas:
 Cada proveedor se implementa contra fixtures de SSE grabados. Un proveedor sin
 fixture no se marca como terminado.
 
-Alcance confirmado (2026-11-04): solo `anthropic-messages`,
-`openai-completions`, `openai-responses` y Azure OpenAI (que reutiliza
-Responses). Las fases M7b/M7c y Google/Vertex/Mistral nativo quedan como base
-documentada en `TODO.md`, sin implementación prevista.
+Prioridad confirmada (2026-11-04): DeepSeek (completo), Ollama y llama.cpp
+(OpenAI-compatible local). `openai-responses` y Anthropic Messages siguen
+soportados. Azure, OpenRouter/Groq/Together/Fireworks, las fases M7b/M7c y
+Google/Vertex/Mistral nativo quedan como base documentada en `TODO.md`, sin
+implementación prevista.
 
 ### 6.3 Auxiliares
 
@@ -1006,21 +1007,23 @@ item con `encrypted_content`, `include` y backfill desde `response.completed`;
 los historiales con ids no pareables degradan sin reenviar razonamiento ni ids.
 Ver `RESUMEN-51.md` y `RESUMEN-52.md`.
 
-Pendiente en alcance (solo APIs compatibles OpenAI/Anthropic con API key):
+Pendiente prioritario:
 
-- endpoints compatibles arbitrarios: bloque `providers` en settings,
-  `--api`/`--provider`, modelos custom con sus límites;
-- Azure OpenAI: `api-key`, `api-version` y URL de deployment sobre los módulos
-  actuales;
-- modelos declarados por el usuario, alimentando la búsqueda ya implementada
-  (`models list [query]`, `query` en `get_available_models`);
+- Ollama/llama.cpp de primera clase: endpoints locales sin API key,
+  `providers`/`models` persistentes en settings, listado de modelos, límites
+  por modelo y tests/smoke;
 - paridad del API Anthropic que usan los proxies: headers/beta configurables,
-  `cache_control` y `stop_sequences`.
+  `cache_control`, `stop_sequences` e interleaved thinking;
+- modelos declarados por el usuario alimentando la búsqueda ya implementada
+  (`models list [query]`, `query` en `get_available_models`);
+- riesgos residuales: e2e de `openai-responses` con tool call, compatibilidad
+  local de `stream_options` y firma Anthropic.
 
 Futuro documentado, sin implementación prevista (bases en `src/ai/provider.c`,
 `src/ai/types.h`, `src/ai/auth.c`, `--base-url`/`--api-key` y
-`test/support/test_server.c`): Google Generative AI, Google Vertex, Mistral
-nativo, Bedrock Converse con SigV4, `openai-codex-responses` con SSE/WS, OAuth
+`test/support/test_server.c`): Azure OpenAI, OpenRouter/Groq/Together/
+Fireworks, Google Generative AI, Google Vertex, Mistral nativo, Bedrock
+Converse con SigV4, `openai-codex-responses` con SSE/WS, OAuth
 (PKCE/device/refresh/storage), GitHub Copilot y catálogo remoto. Detalle y
 tabla de bases en `TODO.md`.
 
