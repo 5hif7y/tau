@@ -1,7 +1,8 @@
 # RESUMEN-51 - Provider `openai-responses` (M7a)
 
 Fecha: 2026-11-04
-Estado: implementado y verificado en local. Pendiente de publicar y de CI.
+Estado: implementado, verificado en local y publicado en `d41a94a`. CI
+pendiente de confirmar (el repositorio no expone los runs sin autenticación).
 
 ## Objetivo
 
@@ -116,6 +117,11 @@ usa `openai-responses`.
 - `CMakeLists.txt`
 - `test/test_openai_responses.c`, `test/test_provider.c`, `test/test_model.c`
 - `TODO.md`, `PLAN-1.md`, `docs/PORT-PLAN.md`, `README.md`
+
+## Publicación
+
+Commit: `d41a94a feat(ai): add openai-responses provider`, pusheado a `main`.
+Verificación local completa; falta la confirmación de los seis jobs de CI.
 
 ## Pendiente de M7
 

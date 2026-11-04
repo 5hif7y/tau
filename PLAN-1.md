@@ -411,8 +411,8 @@ proveedores.
 
 Estado actual: 84/84 en local (extensiones C/Lua, UI, comandos, MCP,
 `openai-responses`, Python y Node), 84/84 con ASan/UBSan+LSan y 81/81 con
-`TAU_WITH_LUA=OFF`; CI verde en los seis jobs para `6a30ac8`, antes de la
-rebanada de `openai-responses`. M8 queda cerrado para el alcance
+`TAU_WITH_LUA=OFF`; CI verde en los seis jobs para `6a30ac8`.
+`openai-responses` está publicado en `d41a94a` (CI pendiente de confirmar). M8 queda cerrado para el alcance
 non-interactive y M7 ya tiene su primera pieza. La lista transparente y
 operativa vive en `TODO.md`. Orden propuesto para retomar:
 

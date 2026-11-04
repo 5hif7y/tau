@@ -87,8 +87,9 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-49.md](RESUMEN-49.md), [RESUMEN-50.md](RESUMEN-50.md), and
 [RESUMEN-51.md](RESUMEN-51.md). Linux and macOS compile and pass the full suite
 in CI for `6a30ac8`, including the MCP client, async tool jobs, the DeepSeek
-provider, the C/Lua extension host with UI, commands, and Lua quotas/sandbox,
-and the `openai-responses` provider (M7a).
+provider, and the C/Lua extension host with UI, commands, and Lua
+quotas/sandbox. The `openai-responses` provider (M7a) is published in
+`d41a94a` and was verified locally; its CI result is pending confirmation.
 Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
 thread, while stdin is drained by a reader thread into its own queue.
 

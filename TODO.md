@@ -54,8 +54,8 @@ reanudación está en `PLAN-1.md`.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
 - 84/84 tests en local con Lua, Python y Node; 81/81 con `TAU_WITH_LUA=OFF`;
   ASan/UBSan+LSan 84/84.
-- CI Linux y macOS verde para `6a30ac8` en los seis jobs (todavía sin publicar
-  la rebanada de `openai-responses`).
+- CI Linux y macOS verde para `6a30ac8` en los seis jobs. La rebanada de
+  `openai-responses` está publicada en `d41a94a`; falta confirmar su CI.
 
 ## Cierre non-interactive de M8
 
