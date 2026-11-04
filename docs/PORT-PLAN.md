@@ -19,9 +19,10 @@ un writer de stdout con cola acotada.
 La CLI `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes con
 sniffing de MIME. La paridad de `bash` está cerrada (registro, streaming y abort
 real) y la paridad HTML también (template autocontenido, temas, Markdown,
-metadatos y renderers). Linux y macOS compilan y pasan 83 tests en CI para
-`6a30ac8`, incluida la rebanada de MCP, en los seis jobs. La lista transparente
-de pendientes está en `TODO.md`. El writer de stdout usa una cola acotada de
+metadatos y renderers). Linux y macOS compilan y pasan la suite en CI para
+`6a30ac8`, incluida la rebanada de MCP, en los seis jobs (83 tests en Linux con
+Node; 82 en macOS sin `cli_rpc_pi_client`). La lista transparente de pendientes
+está en `TODO.md`. El writer de stdout usa una cola acotada de
 16 MiB con un hilo dedicado. El cliente MCP non-interactive soporta stdio y
 HTTP streamable, tools `direct`/`hidden`, resources y configuración
 global/proyecto compatible con pi, sin OAuth ni codemode. M4
