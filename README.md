@@ -96,10 +96,16 @@ thread, while stdin is drained by a reader thread into its own queue.
 Optional follow-ups, in priority order (tracked transparently in
 [TODO.md](TODO.md)):
 
-1. Resume M6 (TUI) after the non-interactive M8 closure. TypeScript extensions
+1. Provider scope is limited to OpenAI- and Anthropic-compatible APIs with an
+   API key: arbitrary compatible endpoints (settings + CLI), Azure OpenAI,
+   reasoning replay for `openai-responses`, and custom-model listing.
+2. Resume M6 (TUI) after the non-interactive M8 closure. TypeScript extensions
    are out of scope.
-2. Continue M7 (providers/auth; `openai-responses` already done) and M9
-   (platform hardening).
+3. Continue M9 (platform hardening).
+
+Google/Vertex, Mistral native, Bedrock, Codex/ChatGPT, OAuth and Copilot are
+documented in [TODO.md](TODO.md) as future work with their extension points;
+they are not implemented now.
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.

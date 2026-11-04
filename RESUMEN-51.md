@@ -123,10 +123,18 @@ usa `openai-responses`.
 Commit: `d41a94a feat(ai): add openai-responses provider`, pusheado a `main`.
 Verificación local completa; falta la confirmación de los seis jobs de CI.
 
-## Pendiente de M7
+## Pendiente de M7 (alcance confirmado 2026-11-04)
 
-- `azure-openai-responses` (reutiliza este módulo con otra URL/auth).
-- `google-generative-ai`, `google-vertex`, `mistral-conversations`.
-- `bedrock-converse-stream` con SigV4 y `openai-codex-responses` con SSE/WS.
-- OAuth (PKCE, device code, refresh, storage).
-- Catálogo con búsqueda difusa y `--list-models` enriquecido.
+Solo servicios compatibles con las APIs de OpenAI y Anthropic, con API key:
+
+- endpoints compatibles arbitrarios (settings + CLI) para OpenRouter, Groq,
+  Together, Fireworks, Ollama, vLLM, LM Studio y proxies;
+- Azure OpenAI (reutiliza este módulo con `api-key`, `api-version` y URL de
+  deployment);
+- replay de razonamiento (`rs_*`/`fc_*` pareados) para mejorar el multi-turno;
+- catálogo y `--list-models` para modelos custom, con búsqueda difusa;
+- paridad del API Anthropic que usan los proxies: `cache_control`, headers
+  beta y `stop_sequences`.
+
+Google, Vertex, Mistral nativo, Bedrock, Codex, OAuth y Copilot quedan
+documentados como futuro con sus bases en `TODO.md`; no se implementan ahora.

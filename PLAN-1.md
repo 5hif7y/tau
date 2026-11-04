@@ -412,14 +412,22 @@ proveedores.
 Estado actual: 84/84 en local (extensiones C/Lua, UI, comandos, MCP,
 `openai-responses`, Python y Node), 84/84 con ASan/UBSan+LSan y 81/81 con
 `TAU_WITH_LUA=OFF`; CI verde en los seis jobs para `6a30ac8`.
-`openai-responses` está publicado en `d41a94a` (CI pendiente de confirmar). M8 queda cerrado para el alcance
-non-interactive y M7 ya tiene su primera pieza. La lista transparente y
-operativa vive en `TODO.md`. Orden propuesto para retomar:
+`openai-responses` está publicado en `d41a94a` (CI pendiente de confirmar). M8
+queda cerrado para el alcance non-interactive y M7 ya tiene su primera pieza.
+La lista transparente y operativa vive en `TODO.md`.
 
-1. Retomar M6 (TUI) después de validar el cierre non-interactive. La
-   compatibilidad con extensiones TypeScript queda fuera de alcance.
-2. Continuar M7 (providers/auth) y M9 (plataformas/endurecimiento). M7a
-   (`openai-responses`) está hecho; ver `RESUMEN-51.md`.
+Alcance confirmado (2026-11-04): solo servicios compatibles con las APIs de
+OpenAI y Anthropic, con API key y base URL. El resto queda documentado como
+futuro con sus bases, pero no se implementa ahora. Orden propuesto:
+
+1. Endpoints compatibles arbitrarios (settings + CLI): OpenRouter, Groq,
+   Together, Fireworks, Ollama, vLLM, LM Studio, proxies. Ver `TODO.md` 1.
+2. Azure OpenAI (reutiliza `openai-responses`/`openai-completions`). `TODO.md` 2.
+3. Replay de razonamiento en `openai-responses` (calidad multi-turno). `TODO.md` 3.
+4. Catálogo y `--list-models` para modelos custom. `TODO.md` 4.
+5. M6 (TUI) y M9 (plataformas) quedan como frentes separados. Google, Vertex,
+   Mistral nativo, Bedrock, Codex y OAuth quedan documentados en `TODO.md`
+   como futuro y no se implementan ahora.
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -853,3 +861,8 @@ de 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
 73. [x] Implementar `openai-responses` (M7a): request/input tipado, streaming
     de texto/reasoning/tools, usage, reintentos, cancelación y tests
     (ver `RESUMEN-51.md`).
+74. [ ] Endpoints compatibles arbitrarios: bloque `providers` en settings,
+    `--api`/`--provider`, modelos custom.
+75. [ ] Azure OpenAI: `api-key`, `api-version` y URL de deployment.
+76. [ ] Replay de razonamiento en `openai-responses` (`rs_*`/`fc_*` pareados).
+77. [ ] Catálogo/`--list-models` con modelos custom y búsqueda difusa.

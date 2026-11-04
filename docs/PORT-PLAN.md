@@ -382,6 +382,11 @@ omisión de `undefined` son observables en los fixtures de sesión. Reglas:
 Cada proveedor se implementa contra fixtures de SSE grabados. Un proveedor sin
 fixture no se marca como terminado.
 
+Alcance confirmado (2026-11-04): solo `anthropic-messages`,
+`openai-completions`, `openai-responses` y Azure OpenAI (que reutiliza
+Responses). Las fases M7b/M7c y Google/Vertex/Mistral nativo quedan como base
+documentada en `TODO.md`, sin implementación prevista.
+
 ### 6.3 Auxiliares
 
 | Paquete | Decisión |
@@ -990,12 +995,24 @@ stop reasons, reintentos y cancelación; `openai/gpt-5` lo usa. Los items de
 razonamiento no se reenvían (tau no conserva los ids `rs_*`/`fc_*` pareados).
 Ver `RESUMEN-51.md`.
 
-Pendiente:
+Pendiente en alcance (solo APIs compatibles OpenAI/Anthropic con API key):
 
-- `azure` (reutiliza el módulo Responses), `google`, `vertex`, `mistral`.
-- `bedrock` con SigV4; `codex` con SSE y WebSocket.
-- OAuth: PKCE, callback server, device code, refresh y storage.
-- Refresh del catálogo y `--list-models` con búsqueda difusa.
+- endpoints compatibles arbitrarios: bloque `providers` en settings,
+  `--api`/`--provider`, modelos custom con sus límites;
+- Azure OpenAI: `api-key`, `api-version` y URL de deployment sobre los módulos
+  actuales;
+- replay de razonamiento en `openai-responses` (`rs_*`/`fc_*` pareados y
+  `encrypted_content`);
+- catálogo y `--list-models` para modelos custom, con búsqueda difusa;
+- paridad del API Anthropic que usan los proxies: headers/beta configurables,
+  `cache_control` y `stop_sequences`.
+
+Futuro documentado, sin implementación prevista (bases en `src/ai/provider.c`,
+`src/ai/types.h`, `src/ai/auth.c`, `--base-url`/`--api-key` y
+`test/support/test_server.c`): Google Generative AI, Google Vertex, Mistral
+nativo, Bedrock Converse con SigV4, `openai-codex-responses` con SSE/WS, OAuth
+(PKCE/device/refresh/storage), GitHub Copilot y catálogo remoto. Detalle y
+tabla de bases en `TODO.md`.
 
 Aceptación: un fixture por proveedor; smoke manual con credenciales reales
 documentado. Sin secretos en logs.
