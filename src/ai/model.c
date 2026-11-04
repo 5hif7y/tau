@@ -61,7 +61,7 @@ static const tau_ai_model catalog[] = {
 		"openai",
 		"gpt-5",
 		"GPT-5",
-		"openai-completions",
+		"openai-responses",
 		"https://api.openai.com/v1",
 		400000,
 		128000,

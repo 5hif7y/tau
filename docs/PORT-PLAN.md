@@ -983,11 +983,16 @@ snapshots de render diferencial estables en Linux y macOS.
 
 Hecho: DeepSeek reutiliza `openai-completions` con `deepseek-flash` (1M de
 contexto, visión) y `deepseek-v4-pro` (1M, sin visión), base URL
-`https://api.deepseek.com` y `DEEPSEEK_API_KEY`.
+`https://api.deepseek.com` y `DEEPSEEK_API_KEY`. `openai-responses` está
+implementado en `src/ai/openai_responses.c`: `instructions`, `input` tipado,
+imágenes, tools, streaming de texto/reasoning/tool calls, usage con cacheados,
+stop reasons, reintentos y cancelación; `openai/gpt-5` lo usa. Los items de
+razonamiento no se reenvían (tau no conserva los ids `rs_*`/`fc_*` pareados).
+Ver `RESUMEN-51.md`.
 
 Pendiente:
 
-- `openai-responses`, `azure`, `google`, `vertex`, `mistral`.
+- `azure` (reutiliza el módulo Responses), `google`, `vertex`, `mistral`.
 - `bedrock` con SigV4; `codex` con SSE y WebSocket.
 - OAuth: PKCE, callback server, device code, refresh y storage.
 - Refresh del catálogo y `--list-models` con búsqueda difusa.

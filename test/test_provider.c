@@ -53,10 +53,14 @@ static void test_lookup(void) {
 
 	TAU_CHECK(tau_ai_provider_find("anthropic-messages") != NULL);
 	TAU_CHECK(tau_ai_provider_find("openai-completions") != NULL);
+	TAU_CHECK(tau_ai_provider_find("openai-responses") != NULL);
 	TAU_CHECK(tau_ai_provider_find("unknown") == NULL);
 	TAU_CHECK(tau_ai_provider_find(NULL) == NULL);
 	provider = tau_ai_provider_find("openai-completions");
 	TAU_CHECK_STR_EQ(provider->api, "openai-completions");
+	TAU_CHECK(provider->stream != NULL);
+	provider = tau_ai_provider_find("openai-responses");
+	TAU_CHECK_STR_EQ(provider->api, "openai-responses");
 	TAU_CHECK(provider->stream != NULL);
 }
 

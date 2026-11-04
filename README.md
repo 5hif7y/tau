@@ -33,9 +33,10 @@ and expansion, `custom_message`/`branch_summary` context projection, and
 attachments for the first prompt. The I/O runtime (reactor, streams, HTTP, SSE), core
 crypto/encoding helpers, the AI foundation
 (normalized message/types, model catalog, API-key resolution, and a
-deterministic `faux` provider), the streaming Anthropic and OpenAI adapters,
-DeepSeek's OpenAI-compatible models, provider retries/backoff, the provider
-registry, auth-file storage, wire fixtures, and `tau --print` are implemented.
+deterministic `faux` provider), the streaming Anthropic, OpenAI Chat
+Completions and OpenAI Responses adapters, DeepSeek's OpenAI-compatible
+models, provider retries/backoff, the provider registry, auth-file storage,
+wire fixtures, and `tau --print` are implemented.
 The M3 first pass adds the opaque `Agent`, its loop, tool scheduling,
 steering/follow-up queues, hooks, and agent/turn/message events.
 `TAU_AGENT_TOOL_PARALLEL` follows pi's scheduling and event order. Synchronous
@@ -83,10 +84,11 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
 [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
 [RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md),
-[RESUMEN-49.md](RESUMEN-49.md), and [RESUMEN-50.md](RESUMEN-50.md). Linux and
-macOS compile and pass the full suite in CI for `6a30ac8`, including the MCP
-client, async tool jobs, the DeepSeek provider, and the C/Lua extension host
-with UI, commands, and Lua quotas/sandbox.
+[RESUMEN-49.md](RESUMEN-49.md), [RESUMEN-50.md](RESUMEN-50.md), and
+[RESUMEN-51.md](RESUMEN-51.md). Linux and macOS compile and pass the full suite
+in CI for `6a30ac8`, including the MCP client, async tool jobs, the DeepSeek
+provider, the C/Lua extension host with UI, commands, and Lua quotas/sandbox,
+and the `openai-responses` provider (M7a).
 Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
 thread, while stdin is drained by a reader thread into its own queue.
 
@@ -95,7 +97,8 @@ Optional follow-ups, in priority order (tracked transparently in
 
 1. Resume M6 (TUI) after the non-interactive M8 closure. TypeScript extensions
    are out of scope.
-2. Continue M7 (providers/auth) and M9 (platform hardening).
+2. Continue M7 (providers/auth; `openai-responses` already done) and M9
+   (platform hardening).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
 embedded C API. The interactive TUI is deferred.
@@ -127,7 +130,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
   [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
   [RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md),
-  [RESUMEN-49.md](RESUMEN-49.md), and [RESUMEN-50.md](RESUMEN-50.md)
+  [RESUMEN-49.md](RESUMEN-49.md), [RESUMEN-50.md](RESUMEN-50.md), and
+  [RESUMEN-51.md](RESUMEN-51.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -589,13 +593,13 @@ config.provider_ctx = NULL;
 
 ## Current verification
 
-76 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+77 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 GCC/Clang ASan/UBSan+LSan. When Python 3 and Lua are available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`,
 `cli_rpc_bash_context`, `cli_rpc_extension_ui`, and
-`cli_rpc_extension_commands`, for 82 tests. When Node >=22 and pi's source are
-available, CMake also adds `cli_rpc_pi_client`, for 83 tests.
-`TAU_WITH_LUA=OFF` builds pass 80 tests. Linux and macOS pass the full suite
+`cli_rpc_extension_commands`, for 83 tests. When Node >=22 and pi's source are
+available, CMake also adds `cli_rpc_pi_client`, for 84 tests.
+`TAU_WITH_LUA=OFF` builds pass 81 tests. Linux and macOS pass the full suite
 in CI for `6a30ac8`, including the MCP, attachment/custom-provider,
 async-tool, DeepSeek, stdout-writer, C/Lua extension, extension UI, extension
 command, and Lua quota/sandbox slices.
@@ -608,7 +612,8 @@ command, and Lua quota/sandbox slices.
 `test_bash_exec` runs 53 checks, `test_export_html` runs 132 checks,
 `test_signal` runs 11 checks, `test_image` runs 82 checks,
 `test_attachments` runs 26 checks, `test_stdout_writer` runs 13 checks,
-`test_lua_extension` runs 109 checks, `test_mcp` runs 156 checks, and
+`test_lua_extension` runs 109 checks, `test_mcp` runs 156 checks,
+`test_openai_responses` runs 115 checks, and
 `test_embedded` runs 188 checks against the public headers only. A staged
 install was consumed
 by an external

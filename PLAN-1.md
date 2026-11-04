@@ -409,15 +409,17 @@ proveedores.
 
 ### Pendientes (M5+)
 
-Estado actual: 83/83 en local (extensiones C/Lua, UI, comandos, MCP, Python y
-Node), 83/83 con ASan/UBSan+LSan y 80/80 con `TAU_WITH_LUA=OFF`; CI verde en
-los seis jobs para `6a30ac8`, incluida la rebanada de MCP. M8 queda cerrado
-para el alcance non-interactive. La lista transparente y operativa vive en
-`TODO.md`. Orden propuesto para retomar:
+Estado actual: 84/84 en local (extensiones C/Lua, UI, comandos, MCP,
+`openai-responses`, Python y Node), 84/84 con ASan/UBSan+LSan y 81/81 con
+`TAU_WITH_LUA=OFF`; CI verde en los seis jobs para `6a30ac8`, antes de la
+rebanada de `openai-responses`. M8 queda cerrado para el alcance
+non-interactive y M7 ya tiene su primera pieza. La lista transparente y
+operativa vive en `TODO.md`. Orden propuesto para retomar:
 
 1. Retomar M6 (TUI) después de validar el cierre non-interactive. La
    compatibilidad con extensiones TypeScript queda fuera de alcance.
-2. Continuar M7 (providers/auth) y M9 (plataformas/endurecimiento).
+2. Continuar M7 (providers/auth) y M9 (plataformas/endurecimiento). M7a
+   (`openai-responses`) está hecho; ver `RESUMEN-51.md`.
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -848,3 +850,6 @@ de 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
 71. [x] MCP non-interactive: stdio/HTTP streamable, tools, resources,
     configuración y tests offline (ver `RESUMEN-50.md`).
 72. [ ] Retomar M6 (TUI) después de validar el cierre non-interactive.
+73. [x] Implementar `openai-responses` (M7a): request/input tipado, streaming
+    de texto/reasoning/tools, usage, reintentos, cancelación y tests
+    (ver `RESUMEN-51.md`).

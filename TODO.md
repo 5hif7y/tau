@@ -1,7 +1,8 @@
 # TODO - pendientes de tau
 
 Fecha: 2026-11-04
-Estado: M0-M5 completados para el alcance non-interactive. M8 está cerrado para
+Estado: M0-M5 completados para el alcance non-interactive. M7 está en curso con
+`openai-responses`. M8 está cerrado para
 ese alcance: el host C/Lua (ABI versionada, Lua 5.4 opcional y `--extension`),
 la UI de extensiones (`extension_ui_*`), los comandos (`/<name>`), el
 aislamiento de Lua (cuotas y sandbox) y el cliente MCP stdio/HTTP streamable
@@ -46,10 +47,15 @@ reanudación está en `PLAN-1.md`.
   saneados, tools `direct` salvo `hidden` y tools de resources
   (`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`).
   No hay OAuth, `tool_search` ni codemode.
+- Provider `openai-responses` (M7a): streaming de texto, reasoning summary y
+  tool calls; `instructions`, `input` tipado, imágenes y `function_call_output`
+  con partes; usage con cacheados, stop reasons, reintentos y cancelación.
+  `openai/gpt-5` pasa a usar ese API. Ver `RESUMEN-51.md`.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
-- 83/83 tests en local con Lua, Python y Node; 80/80 con `TAU_WITH_LUA=OFF`;
-  ASan/UBSan+LSan 83/83.
-- CI Linux y macOS verde para `6a30ac8` en los seis jobs.
+- 84/84 tests en local con Lua, Python y Node; 81/81 con `TAU_WITH_LUA=OFF`;
+  ASan/UBSan+LSan 84/84.
+- CI Linux y macOS verde para `6a30ac8` en los seis jobs (todavía sin publicar
+  la rebanada de `openai-responses`).
 
 ## Cierre non-interactive de M8
 
@@ -65,7 +71,8 @@ de MCP en este alcance, salvo los límites aceptados de abajo.
 1. **M6 (TUI)**: retomar después de validar o aceptar el cierre
    non-interactive. Incluye raw mode/`termios`, renderer diferencial, editor,
    Markdown, keybindings, temas y `interactive-mode`.
-2. **M7 (providers/auth)**: `openai-responses`, Azure, Google, Vertex, Mistral,
+2. **M7 (providers/auth)**: `openai-responses` ya está hecho (`RESUMEN-51.md`).
+   Faltan Azure (reutiliza el módulo Responses), Google, Vertex, Mistral,
    Bedrock con SigV4, Codex con SSE/WebSocket, OAuth (PKCE, device code,
    refresh/storage) y catálogo con búsqueda difusa. DeepSeek ya está hecho.
 3. **M9 (plataformas/endurecimiento)**: Windows, `kqueue` opcional en macOS,
@@ -132,4 +139,6 @@ ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-san --output-on-failure
 - `PLAN-1.md`: plan de acción inmediato y checklist histórico.
 - `docs/PORT-PLAN.md`: plan completo M0-M9 y divergencias aceptadas.
 - `README.md`: superficie de usuario y límites.
-- `RESUMEN-49.md`: último resumen de implementación (cuotas y sandbox de Lua).
+- `RESUMEN-51.md`: último resumen de implementación (`openai-responses`).
+- `RESUMEN-49.md`: cuotas y sandbox de Lua.
+- `RESUMEN-50.md`: cliente MCP y cierre non-interactive de M8.

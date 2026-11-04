@@ -102,6 +102,12 @@ static void test_catalog(void) {
 		TAU_CHECK(model->supports_images);
 		TAU_CHECK_INT_EQ(model->context_window, 200000);
 	}
+	model = tau_ai_catalog_find("openai", "gpt-5");
+	TAU_CHECK(model != NULL);
+	if (model != NULL) {
+		TAU_CHECK_STR_EQ(model->api, "openai-responses");
+		TAU_CHECK(model->reasoning);
+	}
 	model = tau_ai_catalog_find("openai", "gpt-4.1");
 	TAU_CHECK(model != NULL);
 	if (model != NULL) {

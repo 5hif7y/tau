@@ -112,6 +112,7 @@ add_library(tau_core STATIC
 	src/ai/faux.c
 	src/ai/model.c
 	src/ai/openai.c
+	src/ai/openai_responses.c
 	src/ai/provider.c
 	src/ai/retry.c
 	src/ai/types.c
