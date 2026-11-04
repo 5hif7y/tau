@@ -958,10 +958,15 @@ static int build_request(const tau_ai_openai_options *options, tau_str *out, tau
 	if (effort != NULL) {
 		yyjson_mut_obj_add_strcpy(doc, root, "reasoning_effort", effort);
 	}
-	stream_options = yyjson_mut_obj(doc);
-	if (stream_options != NULL) {
-		yyjson_mut_obj_add_bool(doc, stream_options, "include_usage", true);
-		yyjson_mut_obj_add_val(doc, root, "stream_options", stream_options);
+	/* Keyless endpoints are local servers (Ollama, llama.cpp, ...); the
+	 * include_usage extension is optional there and some strict servers
+	 * reject unknown request fields. */
+	if (options->api_key[0] != '\0') {
+		stream_options = yyjson_mut_obj(doc);
+		if (stream_options != NULL) {
+			yyjson_mut_obj_add_bool(doc, stream_options, "include_usage", true);
+			yyjson_mut_obj_add_val(doc, root, "stream_options", stream_options);
+		}
 	}
 
 	tau_str_init(&system);
@@ -1228,7 +1233,7 @@ int tau_ai_openai_stream(const tau_ai_openai_options *options, tau_err *err) {
 
 	if (options == NULL || options->model == NULL || options->api_key == NULL ||
 		options->on_event == NULL) {
-		tau_err_set(err, TAU_ERR_INVALID, "openai", "missing model, API key, or callback");
+		tau_err_set(err, TAU_ERR_INVALID, "openai", "missing model, callback, or API key");
 		return TAU_ERR_INVALID;
 	}
 	if (options->message_len != 0 && options->messages == NULL) {
@@ -1247,17 +1252,20 @@ int tau_ai_openai_stream(const tau_ai_openai_options *options, tau_err *err) {
 		tau_err_set(err, TAU_ERR_NOMEM, "openai", "out of memory building URL");
 		return TAU_ERR_NOMEM;
 	}
-	header_len = snprintf(auth_header, sizeof(auth_header), "Authorization: Bearer %s",
-						  options->api_key);
-	if (header_len < 0 || header_len >= (int)sizeof(auth_header)) {
-		free(url);
-		tau_str_free(&body);
-		tau_err_set(err, TAU_ERR_INVALID, "openai", "API key header is too long");
-		return TAU_ERR_INVALID;
-	}
 	headers[0] = "content-type: application/json";
 	headers[1] = "accept: text/event-stream";
-	headers[2] = auth_header;
+	headers[2] = NULL;
+	if (options->api_key[0] != '\0') {
+		header_len = snprintf(auth_header, sizeof(auth_header),
+							  "Authorization: Bearer %s", options->api_key);
+		if (header_len < 0 || header_len >= (int)sizeof(auth_header)) {
+			free(url);
+			tau_str_free(&body);
+			tau_err_set(err, TAU_ERR_INVALID, "openai", "API key header is too long");
+			return TAU_ERR_INVALID;
+		}
+		headers[2] = auth_header;
+	}
 	headers[3] = NULL;
 
 	for (attempt = 0;; attempt++) {

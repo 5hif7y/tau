@@ -1275,12 +1275,20 @@ static bool catalog_has_faux(void) {
 	return false;
 }
 
-static bool model_has_auth(rpc_state *state, const char *provider) {
+static bool model_has_auth(rpc_state *state, const char *provider,
+						   const tau_ai_model *info) {
 	tau_ai_auth probe;
 	tau_err probe_err;
 	bool available;
 
 	if (strcmp(provider, "faux") == 0) {
+		return true;
+	}
+	/* Custom models carry their own key; "" means keyless (local server). */
+	if (info != NULL && info->api_key != NULL) {
+		return true;
+	}
+	if (state->runtime->no_auth) {
 		return true;
 	}
 	tau_ai_auth_init(&probe);
@@ -1305,7 +1313,7 @@ static size_t available_model_count(rpc_state *state) {
 		const tau_ai_model *info = tau_ai_catalog_at(i);
 
 		if (spec_matches(&state->runtime->spec, info->provider, info->id) ||
-			model_has_auth(state, info->provider)) {
+			model_has_auth(state, info->provider, info)) {
 			count++;
 		}
 	}
@@ -1326,7 +1334,7 @@ static bool available_model_at(rpc_state *state, size_t index, tau_ai_model_spec
 		const tau_ai_model *candidate = tau_ai_catalog_at(i);
 
 		if (!spec_matches(&state->runtime->spec, candidate->provider, candidate->id) &&
-			!model_has_auth(state, candidate->provider)) {
+			!model_has_auth(state, candidate->provider, candidate)) {
 			continue;
 		}
 		if (index == 0) {
@@ -3316,10 +3324,22 @@ static int apply_model(rpc_state *state, const tau_ai_model_spec *next,
 			tau_err_set(err, TAU_ERR_INVALID, "rpc", "missing auth state");
 			return TAU_ERR_INVALID;
 		}
-		rc = tau_ai_auth_resolve_default(runtime->auth, spec.provider,
-										 runtime->api_key_opt, err);
-		if (rc != TAU_OK) {
-			return rc;
+		{
+			const char *explicit_key = runtime->no_auth ? "" : runtime->api_key_opt;
+
+			if (explicit_key == NULL && info != NULL && info->api_key != NULL) {
+				explicit_key = info->api_key;
+			}
+			if (explicit_key != NULL && explicit_key[0] == '\0') {
+				api_key = "";
+			} else {
+				rc = tau_ai_auth_resolve_default(runtime->auth, spec.provider,
+												 explicit_key, err);
+				if (rc != TAU_OK) {
+					return rc;
+				}
+				api_key = runtime->auth->api_key;
+			}
 		}
 		provider = tau_ai_provider_find(api);
 		if (provider == NULL) {
@@ -3327,7 +3347,6 @@ static int apply_model(rpc_state *state, const tau_ai_model_spec *next,
 						"provider API '%s' is not implemented", api);
 			return TAU_ERR_UNSUPPORTED;
 		}
-		api_key = runtime->auth->api_key;
 		base_url = runtime->base_url_override != NULL
 					   ? runtime->base_url_override
 					   : (info != NULL ? info->base_url : NULL);
@@ -3347,6 +3366,9 @@ static int apply_model(rpc_state *state, const tau_ai_model_spec *next,
 	runtime->spec.has_thinking = old_has_thinking;
 	(void)snprintf(runtime->spec.thinking, sizeof(runtime->spec.thinking), "%s",
 				   old_thinking);
+	runtime->max_tokens = runtime->max_tokens_override != 0
+							  ? runtime->max_tokens_override
+							  : (info != NULL && info->api_key != NULL ? info->max_tokens : 0);
 	runtime->model_info = info;
 	runtime->provider = provider;
 	runtime->base_url = base_url;
@@ -3413,7 +3435,7 @@ static int rpc_set_model(rpc_state *state, const char *id, const char *provider,
 		char message[256];
 
 		if (tau_ai_catalog_find(provider, model_id) != NULL &&
-			!model_has_auth(state, provider)) {
+			!model_has_auth(state, provider, tau_ai_catalog_find(provider, model_id))) {
 			(void)snprintf(message, sizeof(message), "No API key for %s/%s", provider,
 						   model_id);
 		} else {

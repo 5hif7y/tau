@@ -22,6 +22,13 @@ typedef struct {
 	uint32_t image_max_height;
 	size_t image_max_bytes;
 	unsigned image_jpeg_quality;
+	/*
+	 * Custom models loaded from models.json: NULL for built-in entries, an
+	 * empty string for keyless endpoints (omit the auth header), or the
+	 * resolved literal/env key. Built-in providers keep using --api-key,
+	 * auth.json and the provider environment variable.
+	 */
+	const char *api_key;
 } tau_ai_model;
 
 typedef struct {
@@ -51,5 +58,14 @@ const tau_ai_model *tau_ai_catalog_default(void);
 int tau_ai_model_match_text(const char *query, const char *text);
 int tau_ai_model_match_score(const char *query, const tau_ai_model *model);
 size_t tau_ai_catalog_search(const char *query, const tau_ai_model **out, size_t cap);
+
+/*
+ * User models loaded from models.json. `add` deep-copies the entry and
+ * replaces a previous custom entry with the same provider/id (project settings
+ * load after global ones). Custom entries shadow built-in ones in `find`.
+ * `reset` frees them; both are single-threaded startup helpers.
+ */
+int tau_ai_catalog_add_custom(const tau_ai_model *model, tau_err *err);
+void tau_ai_catalog_reset_custom(void);
 
 #endif

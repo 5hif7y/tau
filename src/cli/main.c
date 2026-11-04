@@ -12,6 +12,7 @@
 #include "coding/attachments.h"
 #include "coding/compaction.h"
 #include "coding/events.h"
+#include "coding/models_config.h"
 #include "coding/prompts.h"
 #include "coding/resources.h"
 #include "coding/skills.h"
@@ -75,6 +76,7 @@ static void print_usage(FILE *out) {
 			"  -np, --no-prompt-templates  Disable prompt template discovery\n"
 			"  --max-tokens <n>     Maximum output tokens\n"
 			"  --api-key <key>      Explicit API key (otherwise auth.json or env)\n"
+			"  --no-auth            Do not send an auth header (local OpenAI-compatible servers)\n"
 			"  --base-url <url>     Override the provider base URL\n"
 			"  --faux-text <text>   Response text for the faux provider\n"
 			"\n"
@@ -444,6 +446,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	const char *api;
 	const char *api_key = NULL;
 	uint32_t max_tokens = 0;
+	uint32_t max_tokens_flag = 0;
 	bool use_faux = false;
 	bool faux_ready = false;
 	bool compaction_faux_ready = false;
@@ -453,6 +456,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	bool no_tools = false;
 	bool no_mcp = false;
 	bool no_context_files = false;
+	bool no_auth = false;
 	bool has_trust_override = false;
 	bool trust_override = false;
 	bool project_trusted = false;
@@ -639,6 +643,10 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 			api_key_opt = argv[++i];
 			continue;
 		}
+		if (strcmp(argv[i], "--no-auth") == 0) {
+			no_auth = true;
+			continue;
+		}
 		if (strcmp(argv[i], "--base-url") == 0 && i + 1 < argc) {
 			base_url = argv[++i];
 			base_url_opt = base_url;
@@ -815,6 +823,12 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 			goto cleanup;
 		}
 	}
+	rc = tau_models_config_load(cwd.data, agent_dir.data, project_trusted, &err);
+	if (rc != TAU_OK) {
+		fprintf(stderr, "tau: %s\n", err.message);
+		exit_code = 2;
+		goto cleanup;
+	}
 	if (!no_skills || skill_count != 0) {
 		rc = tau_skills_load_trusted(cwd.data, agent_dir.data, skill_paths, skill_count,
 									 !no_skills, project_trusted, &skills, &err);
@@ -863,6 +877,11 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		return 2;
 	}
 	model_info = tau_ai_catalog_find(spec.provider, spec.id);
+	max_tokens_flag = max_tokens;
+	if (max_tokens == 0 && model_info != NULL && model_info->api_key != NULL) {
+		/* Custom models declare their output limit in models.json. */
+		max_tokens = model_info->max_tokens;
+	}
 	if (!spec.has_thinking && settings.default_thinking_level != NULL &&
 		(model_info == NULL || model_info->reasoning)) {
 		if (strlen(settings.default_thinking_level) >= sizeof(spec.thinking)) {
@@ -895,12 +914,22 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		return 2;
 	}
 	if (!use_faux) {
-		rc = tau_ai_auth_resolve_default(&auth, spec.provider, api_key_opt, &err);
-		if (rc != TAU_OK) {
-			fprintf(stderr, "tau: %s\n", err.message);
-			goto cleanup;
+		const char *explicit_key = no_auth ? "" : api_key_opt;
+
+		if (explicit_key == NULL && model_info != NULL && model_info->api_key != NULL) {
+			explicit_key = model_info->api_key;
 		}
-		api_key = auth.api_key;
+		if (explicit_key != NULL && explicit_key[0] == '\0') {
+			/* Keyless endpoint: providers omit their auth header. */
+			api_key = "";
+		} else {
+			rc = tau_ai_auth_resolve_default(&auth, spec.provider, explicit_key, &err);
+			if (rc != TAU_OK) {
+				fprintf(stderr, "tau: %s\n", err.message);
+				goto cleanup;
+			}
+			api_key = auth.api_key;
+		}
 		provider = tau_ai_provider_find(api);
 		if (provider == NULL) {
 			fprintf(stderr, "tau: provider API '%s' is not implemented\n", api);
@@ -1259,10 +1288,12 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		rpc_runtime.spec = spec;
 		rpc_runtime.model_info = model_info;
 		rpc_runtime.max_tokens = max_tokens;
+	rpc_runtime.max_tokens_override = max_tokens_flag;
 		rpc_runtime.use_faux = use_faux;
 		rpc_runtime.extension_host = extension_host;
 		rpc_runtime.auth = &auth;
 		rpc_runtime.api_key_opt = api_key_opt;
+	rpc_runtime.no_auth = no_auth;
 		rpc_runtime.base_url_override = base_url_opt;
 		rpc_runtime.faux = &faux;
 		rpc_runtime.faux_ready = &faux_ready;
@@ -1408,8 +1439,15 @@ cleanup:
 static int cmd_models(int argc, char **argv) {
 	const tau_ai_model *matches[128];
 	const char *query = NULL;
+	tau_settings settings;
+	tau_str cwd;
+	tau_str agent_dir;
+	tau_err err;
+	bool project_trusted = false;
 	size_t count;
 	size_t i;
+	int rc;
+	int exit_code = 0;
 
 	if (argc < 3 || strcmp(argv[2], "list") != 0 || argc > 4) {
 		fprintf(stderr, "usage: tau models list [query]\n");
@@ -1418,14 +1456,45 @@ static int cmd_models(int argc, char **argv) {
 	if (argc == 4) {
 		query = argv[3];
 	}
-	count = tau_ai_catalog_search(query, matches, sizeof(matches) / sizeof(matches[0]));
-	for (i = 0; i < count; i++) {
-		const tau_ai_model *model = matches[i];
-		printf("%s/%s\t%s\tcontext=%u\tmax=%u\treasoning=%s\n", model->provider, model->id,
-			   model->name, (unsigned)model->context_window, (unsigned)model->max_tokens,
-			   model->reasoning ? "yes" : "no");
+	tau_str_init(&cwd);
+	tau_str_init(&agent_dir);
+	tau_settings_init(&settings);
+	tau_err_clear(&err);
+	rc = tau_proc_cwd(&cwd, &err);
+	if (rc == TAU_OK) {
+		rc = tau_settings_load_trusted(cwd.data, false, &settings, &err);
 	}
-	return 0;
+	if (rc == TAU_OK) {
+		rc = tau_settings_agent_dir(&agent_dir, &err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_project_trust_resolve(cwd.data, agent_dir.data, false, false,
+									   settings.default_project_trust, &project_trusted,
+									   &err);
+	}
+	if (rc == TAU_OK && project_trusted) {
+		rc = tau_settings_load_trusted(cwd.data, true, &settings, &err);
+	}
+	if (rc == TAU_OK) {
+		rc = tau_models_config_load(cwd.data, agent_dir.data, project_trusted, &err);
+	}
+	if (rc != TAU_OK) {
+		fprintf(stderr, "tau: %s\n", err.message);
+		exit_code = 2;
+	} else {
+		count = tau_ai_catalog_search(query, matches,
+									  sizeof(matches) / sizeof(matches[0]));
+		for (i = 0; i < count; i++) {
+			const tau_ai_model *model = matches[i];
+			printf("%s/%s\t%s\tcontext=%u\tmax=%u\treasoning=%s\n", model->provider,
+				   model->id, model->name, (unsigned)model->context_window,
+				   (unsigned)model->max_tokens, model->reasoning ? "yes" : "no");
+		}
+	}
+	tau_settings_free(&settings);
+	tau_str_free(&agent_dir);
+	tau_str_free(&cwd);
+	return exit_code;
 }
 
 int main(int argc, char **argv) {

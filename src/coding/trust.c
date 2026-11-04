@@ -11,6 +11,7 @@
 
 static const char *const trust_requiring_entries[] = {
 	"settings.json",
+	"models.json",
 	"mcp.json",
 	"extensions",
 	"skills",

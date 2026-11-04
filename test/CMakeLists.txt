@@ -100,6 +100,9 @@ add_test(NAME cli_models_search_empty COMMAND tau models list zzz)
 set_tests_properties(cli_models_search_empty PROPERTIES FAIL_REGULAR_EXPRESSION
 	"anthropic/")
 
+add_test(NAME cli_models_local COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_models_local.sh
+	$<TARGET_FILE:tau>)
+
 add_test(NAME cli_print_faux COMMAND tau --print hello --model faux/faux --faux-text "hello from faux")
 set_tests_properties(cli_print_faux PROPERTIES PASS_REGULAR_EXPRESSION "hello from faux")
 

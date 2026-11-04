@@ -105,6 +105,7 @@ add_library(tau_core STATIC
 	src/coding/session.c
 	src/coding/skills.c
 	src/coding/settings.c
+	src/coding/models_config.c
 	src/coding/tools.c
 	src/coding/trust.c
 	src/coding/usage.c

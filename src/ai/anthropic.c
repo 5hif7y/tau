@@ -1225,7 +1225,8 @@ int tau_ai_anthropic_stream(const tau_ai_anthropic_options *options, tau_err *er
 
 	if (options == NULL || options->model == NULL || options->api_key == NULL ||
 		options->on_event == NULL) {
-		tau_err_set(err, TAU_ERR_INVALID, "anthropic", "missing model, API key, or callback");
+		tau_err_set(err, TAU_ERR_INVALID, "anthropic",
+					"missing model, callback, or API key");
 		return TAU_ERR_INVALID;
 	}
 	if (options->message_len != 0 && options->messages == NULL) {
@@ -1253,8 +1254,11 @@ int tau_ai_anthropic_stream(const tau_ai_anthropic_options *options, tau_err *er
 	headers[0] = "content-type: application/json";
 	headers[1] = "accept: text/event-stream";
 	headers[2] = "anthropic-version: 2023-06-01";
-	headers[3] = auth_header;
-	headers[4] = NULL;
+	headers[3] = NULL;
+	if (options->api_key[0] != '\0') {
+		headers[3] = auth_header;
+		headers[4] = NULL;
+	}
 
 	rc = TAU_OK;
 	for (attempt = 0;; attempt++) {

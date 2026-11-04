@@ -85,8 +85,9 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
 [RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md),
 [RESUMEN-49.md](RESUMEN-49.md), [RESUMEN-50.md](RESUMEN-50.md),
-[RESUMEN-51.md](RESUMEN-51.md), [RESUMEN-52.md](RESUMEN-52.md), and
-[RESUMEN-53.md](RESUMEN-53.md). Linux and macOS compile and pass the full suite
+[RESUMEN-51.md](RESUMEN-51.md), [RESUMEN-52.md](RESUMEN-52.md),
+[RESUMEN-53.md](RESUMEN-53.md), and [RESUMEN-54.md](RESUMEN-54.md). Linux and
+macOS compile and pass the full suite
 in CI for `6a30ac8`, including the MCP client, async tool jobs, the DeepSeek
 provider, and the C/Lua extension host with UI, commands, and Lua
 quotas/sandbox. The `openai-responses` provider (M7a) is published in
@@ -103,13 +104,14 @@ thread, while stdin is drained by a reader thread into its own queue.
 Optional follow-ups, in priority order (tracked transparently in
 [TODO.md](TODO.md)):
 
-1. DeepSeek is complete. Make Ollama and llama.cpp first-class: keyless local
-   endpoints, persistent `providers`/`models` settings, local model listing,
-   per-model limits, and compatibility tests/smoke runs.
+1. DeepSeek is complete and Ollama/llama.cpp are first-class via
+   `models.json` (keyless, model listing, per-model limits). Optional polish:
+   `GET /v1/models` discovery, real-binary smoke runs, built-in provider
+   `baseUrl` overrides and keyless support in the embedded API.
 2. Anthropic proxy parity: `cache_control`, beta/custom headers,
    `stop_sequences`, interleaved thinking.
-3. User-declared models feeding the existing fuzzy search, plus the residual
-   audit items (Responses tool-call end-to-end test, local `stream_options`).
+3. Residual audit items: Responses tool-call end-to-end test, local
+   `stream_options` with a key, Anthropic signature fallback, DeepSeek smoke.
 4. Resume M6 (TUI) and continue M9 (platform hardening).
 
 Azure, OpenRouter/Groq/Together/Fireworks, Google/Vertex, Mistral native,
@@ -148,8 +150,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
   [RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md),
   [RESUMEN-49.md](RESUMEN-49.md), [RESUMEN-50.md](RESUMEN-50.md),
-  [RESUMEN-51.md](RESUMEN-51.md), [RESUMEN-52.md](RESUMEN-52.md), and
-  [RESUMEN-53.md](RESUMEN-53.md)
+  [RESUMEN-51.md](RESUMEN-51.md), [RESUMEN-52.md](RESUMEN-52.md),
+  [RESUMEN-53.md](RESUMEN-53.md), and [RESUMEN-54.md](RESUMEN-54.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -203,11 +205,13 @@ Requirements:
 ./build/tau --print "hello" --model anthropic/claude-sonnet-4-5
 # DeepSeek (requires DEEPSEEK_API_KEY)
 ./build/tau --print "hello" --model deepseek/deepseek-flash
-# Ollama / llama.cpp: OpenAI-compatible local server, any dummy key for now
-./build/tau --print --model openai/llama3.1 \
-  --base-url http://127.0.0.1:11434/v1 --api-key local "hello"
-./build/tau --print --model openai/<model> \
-  --base-url http://127.0.0.1:8080/v1 --api-key local "hello"
+# Ollama / llama.cpp: declare them in ~/.pi/agent/models.json (see below)
+./build/tau models list ollama
+./build/tau --print --model ollama/llama3.1 "hello"
+./build/tau --print --model llamacpp/local-model "hello"
+# Ad-hoc local endpoint, no API key
+./build/tau --print --no-auth --model openai/llama3.1 \
+  --base-url http://127.0.0.1:11434/v1 "hello"
 ./build/tau --print --extension ./examples/echo.lua --model faux/faux "hello"
 ./build/tau --mode json --no-session --model faux/faux "hello"
 ./build/tau --mode json --session /tmp/session.jsonl --model faux/faux "hello"
@@ -229,8 +233,29 @@ and BMP (APNG and JPEG marker `0xff 0xf7` are rejected). RPC clients use the
 
 `--print` accepts `--model provider/id[:thinking]`, `--system` /
 `--system-prompt`, `--append-system-prompt`, `--no-context-files`,
-`--approve`/`-a`, `--no-approve`/`-na`, `--max-tokens`, `--api-key`, and
-`--base-url`. Project `.pi` settings, system prompts, skills, and prompt
+`--approve`/`-a`, `--no-approve`/`-na`, `--max-tokens`, `--api-key`,
+`--no-auth`, and `--base-url`.
+
+Local OpenAI-compatible servers are declared in `models.json`
+(`$TAU_CODING_AGENT_DIR/models.json`, fallback `~/.pi/agent/models.json`; a
+project `<cwd>/.pi/models.json` needs project trust):
+
+```json
+{"providers": {
+  "ollama": {"baseUrl": "http://127.0.0.1:11434/v1",
+             "api": "openai-completions",
+             "models": [{"id": "llama3.1", "contextWindow": 131072,
+                         "maxTokens": 8192}]},
+  "llamacpp": {"baseUrl": "http://127.0.0.1:8080/v1",
+               "api": "openai-completions",
+               "models": [{"id": "local-model", "maxTokens": 4096}]}
+}}
+```
+
+`authHeader` defaults to `false` (keyless); set it to `true` with a literal or
+`$ENV` `apiKey` for endpoints that require authentication. `contextWindow`,
+`maxTokens`, `reasoning` and `input: ["text","image"]` are honored by
+compaction and image normalization. Project `.pi` settings, system prompts, skills, and prompt
 templates are loaded only when trusted; `--approve` and `--no-approve` override
 the saved decision for one run. Skills are discovered in
 `$TAU_CODING_AGENT_DIR/skills` and `<cwd>/.pi/skills`; `--skill <path>` adds a
@@ -621,13 +646,13 @@ config.provider_ctx = NULL;
 
 ## Current verification
 
-80 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+82 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 GCC/Clang ASan/UBSan+LSan. When Python 3 and Lua are available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`,
 `cli_rpc_bash_context`, `cli_rpc_extension_ui`, and
-`cli_rpc_extension_commands`, for 86 tests. When Node >=22 and pi's source are
-available, CMake also adds `cli_rpc_pi_client`, for 87 tests.
-`TAU_WITH_LUA=OFF` builds pass 84 tests. Linux and macOS pass the full suite
+`cli_rpc_extension_commands`, for 88 tests. When Node >=22 and pi's source are
+available, CMake also adds `cli_rpc_pi_client`, for 89 tests.
+`TAU_WITH_LUA=OFF` builds pass 86 tests. Linux and macOS pass the full suite
 in CI for `6a30ac8`, including the MCP, attachment/custom-provider,
 async-tool, DeepSeek, stdout-writer, C/Lua extension, extension UI, extension
 command, and Lua quota/sandbox slices.
@@ -641,8 +666,9 @@ command, and Lua quota/sandbox slices.
 `test_signal` runs 11 checks, `test_image` runs 82 checks,
 `test_attachments` runs 26 checks, `test_stdout_writer` runs 13 checks,
 `test_lua_extension` runs 109 checks, `test_mcp` runs 156 checks,
-`test_openai` runs 156 checks, `test_anthropic` runs 171 checks,
-`test_openai_responses` runs 192 checks, and
+`test_openai` runs 164 checks, `test_anthropic` runs 178 checks,
+`test_openai_responses` runs 199 checks, `test_models_config` runs 75 checks,
+and
 `test_embedded` runs 188 checks against the public headers only. A staged
 install was consumed
 by an external

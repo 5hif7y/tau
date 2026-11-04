@@ -1,6 +1,7 @@
 #include "ai/model.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define IMAGE_MAX_WIDTH 2000u
@@ -24,6 +25,7 @@ static const tau_ai_model catalog[] = {
 		IMAGE_MAX_HEIGHT,
 		IMAGE_MAX_BYTES,
 		IMAGE_JPEG_QUALITY,
+		NULL,
 	},
 	{
 		"anthropic",
@@ -40,6 +42,7 @@ static const tau_ai_model catalog[] = {
 		IMAGE_MAX_HEIGHT,
 		IMAGE_MAX_BYTES,
 		IMAGE_JPEG_QUALITY,
+		NULL,
 	},
 	{
 		"openai",
@@ -56,6 +59,7 @@ static const tau_ai_model catalog[] = {
 		IMAGE_MAX_HEIGHT,
 		IMAGE_MAX_BYTES,
 		IMAGE_JPEG_QUALITY,
+		NULL,
 	},
 	{
 		"openai",
@@ -72,6 +76,7 @@ static const tau_ai_model catalog[] = {
 		IMAGE_MAX_HEIGHT,
 		IMAGE_MAX_BYTES,
 		IMAGE_JPEG_QUALITY,
+		NULL,
 	},
 	{
 		"deepseek",
@@ -88,6 +93,7 @@ static const tau_ai_model catalog[] = {
 		IMAGE_MAX_HEIGHT,
 		IMAGE_MAX_BYTES,
 		IMAGE_JPEG_QUALITY,
+		NULL,
 	},
 	{
 		"deepseek",
@@ -104,6 +110,7 @@ static const tau_ai_model catalog[] = {
 		IMAGE_MAX_HEIGHT,
 		IMAGE_MAX_BYTES,
 		IMAGE_JPEG_QUALITY,
+		NULL,
 	},
 };
 
@@ -202,15 +209,139 @@ int tau_ai_model_parse(const char *text, tau_ai_model_spec *spec, tau_err *err) 
 	return TAU_OK;
 }
 
+typedef struct {
+	tau_ai_model model;
+	char *provider;
+	char *id;
+	char *name;
+	char *api;
+	char *base_url;
+	char *api_key;
+} custom_model_entry;
+
+static custom_model_entry *custom_models;
+static size_t custom_model_count;
+static size_t custom_model_cap;
+
+#define STATIC_MODEL_COUNT (sizeof(catalog) / sizeof(catalog[0]))
+
+static void custom_model_clear(custom_model_entry *entry) {
+	free(entry->provider);
+	free(entry->id);
+	free(entry->name);
+	free(entry->api);
+	free(entry->base_url);
+	free(entry->api_key);
+	memset(entry, 0, sizeof(*entry));
+}
+
+static char *dup_catalog_str(const char *text, const char *field, tau_err *err) {
+	char *copy;
+	size_t len;
+
+	if (text == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "ai-model", "custom model is missing %s", field);
+		return NULL;
+	}
+	len = strlen(text);
+	copy = (char *)malloc(len + 1);
+	if (copy == NULL) {
+		tau_err_set(err, TAU_ERR_NOMEM, "ai-model", "out of memory copying model %s", field);
+		return NULL;
+	}
+	memcpy(copy, text, len + 1);
+	return copy;
+}
+
+int tau_ai_catalog_add_custom(const tau_ai_model *model, tau_err *err) {
+	custom_model_entry entry;
+	size_t i;
+
+	if (model == NULL || model->provider == NULL || model->id == NULL ||
+		model->api == NULL || model->base_url == NULL) {
+		tau_err_set(err, TAU_ERR_INVALID, "ai-model",
+					"custom model needs provider, id, api and base_url");
+		return TAU_ERR_INVALID;
+	}
+	memset(&entry, 0, sizeof(entry));
+	entry.provider = dup_catalog_str(model->provider, "provider", err);
+	entry.id = dup_catalog_str(model->id, "id", err);
+	entry.name = dup_catalog_str(model->name != NULL ? model->name : model->id, "name", err);
+	entry.api = dup_catalog_str(model->api, "api", err);
+	entry.base_url = dup_catalog_str(model->base_url, "base_url", err);
+	entry.api_key = dup_catalog_str(model->api_key != NULL ? model->api_key : "",
+									"api_key", err);
+	if (entry.provider == NULL || entry.id == NULL || entry.name == NULL ||
+		entry.api == NULL || entry.base_url == NULL || entry.api_key == NULL) {
+		custom_model_clear(&entry);
+		return err != NULL ? err->code : TAU_ERR_NOMEM;
+	}
+	entry.model.provider = entry.provider;
+	entry.model.id = entry.id;
+	entry.model.name = entry.name;
+	entry.model.api = entry.api;
+	entry.model.base_url = entry.base_url;
+	entry.model.api_key = entry.api_key;
+	entry.model.context_window = model->context_window;
+	entry.model.max_tokens = model->max_tokens;
+	entry.model.reasoning = model->reasoning;
+	entry.model.supports_tools = model->supports_tools;
+	entry.model.supports_images = model->supports_images;
+	entry.model.image_max_width = model->image_max_width;
+	entry.model.image_max_height = model->image_max_height;
+	entry.model.image_max_bytes = model->image_max_bytes;
+	entry.model.image_jpeg_quality = model->image_jpeg_quality;
+
+	for (i = 0; i < custom_model_count; i++) {
+		if (strcmp(custom_models[i].model.provider, entry.model.provider) == 0 &&
+			strcmp(custom_models[i].model.id, entry.model.id) == 0) {
+			custom_model_clear(&custom_models[i]);
+			custom_models[i] = entry;
+			return TAU_OK;
+		}
+	}
+	if (custom_model_count == custom_model_cap) {
+		size_t next_cap = custom_model_cap == 0 ? 8 : custom_model_cap * 2;
+		custom_model_entry *next =
+			(custom_model_entry *)realloc(custom_models, next_cap * sizeof(*next));
+
+		if (next == NULL) {
+			custom_model_clear(&entry);
+			tau_err_set(err, TAU_ERR_NOMEM, "ai-model", "out of memory adding model");
+			return TAU_ERR_NOMEM;
+		}
+		custom_models = next;
+		custom_model_cap = next_cap;
+	}
+	custom_models[custom_model_count++] = entry;
+	return TAU_OK;
+}
+
+void tau_ai_catalog_reset_custom(void) {
+	size_t i;
+
+	for (i = 0; i < custom_model_count; i++) {
+		custom_model_clear(&custom_models[i]);
+	}
+	free(custom_models);
+	custom_models = NULL;
+	custom_model_count = 0;
+	custom_model_cap = 0;
+}
+
 size_t tau_ai_catalog_count(void) {
-	return sizeof(catalog) / sizeof(catalog[0]);
+	return STATIC_MODEL_COUNT + custom_model_count;
 }
 
 const tau_ai_model *tau_ai_catalog_at(size_t index) {
-	if (index >= tau_ai_catalog_count()) {
+	if (index < STATIC_MODEL_COUNT) {
+		return &catalog[index];
+	}
+	index -= STATIC_MODEL_COUNT;
+	if (index >= custom_model_count) {
 		return NULL;
 	}
-	return &catalog[index];
+	return &custom_models[index].model;
 }
 
 const tau_ai_model *tau_ai_catalog_find(const char *provider, const char *id) {
@@ -219,7 +350,15 @@ const tau_ai_model *tau_ai_catalog_find(const char *provider, const char *id) {
 	if (provider == NULL || id == NULL) {
 		return NULL;
 	}
-	for (i = 0; i < tau_ai_catalog_count(); i++) {
+	/* Custom entries shadow built-in ones; later entries win. */
+	for (i = custom_model_count; i > 0; i--) {
+		const tau_ai_model *model = &custom_models[i - 1].model;
+
+		if (strcmp(model->provider, provider) == 0 && strcmp(model->id, id) == 0) {
+			return model;
+		}
+	}
+	for (i = 0; i < STATIC_MODEL_COUNT; i++) {
 		if (strcmp(catalog[i].provider, provider) == 0 && strcmp(catalog[i].id, id) == 0) {
 			return &catalog[i];
 		}
@@ -229,6 +368,18 @@ const tau_ai_model *tau_ai_catalog_find(const char *provider, const char *id) {
 
 const tau_ai_model *tau_ai_catalog_default(void) {
 	return &catalog[0];
+}
+
+static bool static_model_shadowed(size_t index) {
+	size_t i;
+
+	for (i = 0; i < custom_model_count; i++) {
+		if (strcmp(custom_models[i].model.provider, catalog[index].provider) == 0 &&
+			strcmp(custom_models[i].model.id, catalog[index].id) == 0) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static int ascii_lower(int c) {
@@ -377,17 +528,39 @@ int tau_ai_model_match_score(const char *query, const tau_ai_model *model) {
 }
 
 size_t tau_ai_catalog_search(const char *query, const tau_ai_model **out, size_t cap) {
-	bool used[sizeof(catalog) / sizeof(catalog[0])];
-	size_t count = tau_ai_catalog_count();
+	const tau_ai_model **models;
+	bool *used;
+	size_t total = tau_ai_catalog_count();
+	size_t count = 0;
 	size_t written = 0;
 	size_t i;
 
-	memset(used, 0, sizeof(used));
+	if (out == NULL || cap == 0) {
+		return 0;
+	}
+	models = (const tau_ai_model **)malloc(total * sizeof(*models));
+	if (models == NULL) {
+		return 0;
+	}
+	for (i = 0; i < STATIC_MODEL_COUNT; i++) {
+		if (!static_model_shadowed(i)) {
+			models[count++] = &catalog[i];
+		}
+	}
+	for (i = 0; i < custom_model_count; i++) {
+		models[count++] = &custom_models[i].model;
+	}
 	if (query == NULL || query[0] == '\0') {
 		for (i = 0; i < count && written < cap; i++) {
-			out[written++] = &catalog[i];
+			out[written++] = models[i];
 		}
+		free(models);
 		return written;
+	}
+	used = (bool *)calloc(count, sizeof(*used));
+	if (used == NULL) {
+		free(models);
+		return 0;
 	}
 	while (written < cap) {
 		size_t best = count;
@@ -399,7 +572,7 @@ size_t tau_ai_catalog_search(const char *query, const tau_ai_model **out, size_t
 			if (used[i]) {
 				continue;
 			}
-			score = tau_ai_model_match_score(query, &catalog[i]);
+			score = tau_ai_model_match_score(query, models[i]);
 			if (score > best_score) {
 				best_score = score;
 				best = i;
@@ -409,7 +582,9 @@ size_t tau_ai_catalog_search(const char *query, const tau_ai_model **out, size_t
 			break;
 		}
 		used[best] = true;
-		out[written++] = &catalog[best];
+		out[written++] = models[best];
 	}
+	free(used);
+	free(models);
 	return written;
 }

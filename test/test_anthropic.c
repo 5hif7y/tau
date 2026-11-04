@@ -947,6 +947,48 @@ static void test_aborted_assistant_skipped(void) {
 	tau_test_server_stop(server);
 }
 
+
+static void test_keyless_no_auth(void) {
+	static const char sse[] =
+		"event: content_block_start\n"
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+		"event: content_block_delta\n"
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"local\"}}\n\n"
+		"event: content_block_stop\n"
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+		"event: message_stop\n"
+		"data: {\"type\":\"message_stop\"}\n\n";
+	tau_ai_message user;
+	tau_ai_anthropic_options options;
+	tau_test_server *server = NULL;
+	anthropic_ctx ctx;
+	tau_err err;
+	char base_url[128];
+	const char *headers;
+
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	init_message(&user, TAU_AI_ROLE_USER, "hi");
+	start_sse(&server, sse, &err);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "local-model";
+	options.api_key = "";
+	options.base_url = base_url;
+	options.messages = &user;
+	options.message_len = 1;
+	options.on_event = record;
+	options.ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_anthropic_stream(&options, &err), TAU_OK);
+	TAU_CHECK_STR_EQ(ctx.text, "local");
+	headers = tau_test_server_last_headers(server);
+	TAU_CHECK(headers != NULL);
+	if (headers != NULL) {
+		TAU_CHECK(strstr(headers, "x-api-key") == NULL);
+	}
+	tau_ai_message_free(&user);
+	tau_test_server_stop(server);
+}
+
 static void test_unsigned_thinking_becomes_text(void) {
 	static const char sse[] =
 		"event: content_block_start\n"
@@ -1006,5 +1048,6 @@ int main(void) {
 	test_redacted_thinking_replay();
 	test_unsigned_thinking_becomes_text();
 	test_aborted_assistant_skipped();
+	test_keyless_no_auth();
 	TAU_TEST_REPORT("test_anthropic");
 }

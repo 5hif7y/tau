@@ -518,6 +518,52 @@ static void test_aborted_assistant_skipped(void) {
 	tau_test_server_stop(server);
 }
 
+
+static void test_keyless_no_auth(void) {
+	static const char sse[] =
+		"data: {\"id\":\"chatcmpl-keyless\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"local\"},\"finish_reason\":null}]}\n\n"
+		"data: {\"id\":\"chatcmpl-keyless\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+		"data: [DONE]\n\n";
+	tau_ai_message user;
+	tau_ai_openai_options options;
+	tau_test_response response;
+	tau_test_server *server = NULL;
+	openai_ctx ctx;
+	tau_err err;
+	char base_url[128];
+	const char *headers;
+	const char *body;
+
+	memset(&response, 0, sizeof(response));
+	memset(&options, 0, sizeof(options));
+	memset(&ctx, 0, sizeof(ctx));
+	response.status = 200;
+	response.content_type = "text/event-stream";
+	response.body = sse;
+	response.body_len = strlen(sse);
+	init_message(&user, TAU_AI_ROLE_USER, "hi");
+	TAU_CHECK_INT_EQ(tau_test_server_start(&server, &response, &err), TAU_OK);
+	make_url(base_url, sizeof(base_url), tau_test_server_port(server));
+	options.model = "local-model";
+	options.api_key = "";
+	options.base_url = base_url;
+	options.messages = &user;
+	options.message_len = 1;
+	options.on_event = record;
+	options.ctx = &ctx;
+	TAU_CHECK_INT_EQ(tau_ai_openai_stream(&options, &err), TAU_OK);
+	TAU_CHECK_STR_EQ(ctx.text, "local");
+	headers = tau_test_server_last_headers(server);
+	TAU_CHECK(headers != NULL);
+	if (headers != NULL) {
+		TAU_CHECK(strstr(headers, "Authorization") == NULL);
+	}
+	body = tau_test_server_last_body(server);
+	TAU_CHECK(strstr(body, "stream_options") == NULL);
+	tau_ai_message_free(&user);
+	tau_test_server_stop(server);
+}
+
 static void test_invalid(void) {
 	tau_ai_openai_options options;
 	tau_err err;
@@ -760,5 +806,6 @@ int main(void) {
 	test_retry_delay_cap();
 	test_invalid();
 	test_aborted_assistant_skipped();
+	test_keyless_no_auth();
 	TAU_TEST_REPORT("test_openai");
 }

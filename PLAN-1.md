@@ -409,35 +409,36 @@ proveedores.
 
 ### Pendientes (M5+)
 
-Estado actual: 87/87 en local (extensiones C/Lua, UI, comandos, MCP,
-`openai-responses`, replay de razonamiento, búsqueda de modelos, Python y
-Node), 87/87 con ASan/UBSan+LSan y 84/84 con `TAU_WITH_LUA=OFF`; CI verde en
-los seis jobs para `6a30ac8`. `openai-responses` está publicado en `d41a94a`
+Estado actual: 89/89 en local (extensiones C/Lua, UI, comandos, MCP,
+`openai-responses`, replay de razonamiento, búsqueda de modelos, `models.json`
+y keyless), 89/89 con ASan/UBSan+LSan y 86/86 con `TAU_WITH_LUA=OFF`; CI verde
+en los seis jobs para `6a30ac8`. `openai-responses` está publicado en `d41a94a`
 (CI pendiente de confirmar); el replay y la búsqueda están publicados en
 `bdda536` (ver `RESUMEN-52.md`). La auditoría del 2026-11-04 corrigió el replay
 de thinking de Anthropic, el pareo de tools al abortar y bordes de
-`openai-responses` (ver `RESUMEN-53.md`, publicada en `2e39987`). M8 queda cerrado para el alcance
-non-interactive y M7 ya tiene su primera pieza.
+`openai-responses` (ver `RESUMEN-53.md`, publicada en `2e39987`) y
+Ollama/llama.cpp quedaron de primera clase con `models.json` y keyless (ver
+`RESUMEN-54.md`). M8 queda cerrado para el alcance non-interactive y M7 ya
+tiene sus piezas prioritarias.
 La lista transparente y operativa vive en `TODO.md`.
 
 Prioridad confirmada (2026-11-04): **DeepSeek, Ollama y llama.cpp**. DeepSeek
-ya está completo. Ollama y llama.cpp funcionan hoy como endpoints
-OpenAI-compatible con `--base-url` + `--api-key` dummy; falta hacerlos de
-primera clase. El resto de servicios compatibles (Azure, OpenRouter, Groq,
-Together, Fireworks, Google, Vertex, Mistral, Bedrock, Codex, OAuth) queda a
-futuro con sus bases documentadas. Orden propuesto:
+está completo y Ollama/llama.cpp ya son de primera clase (`models.json`,
+keyless, modelos custom en el catálogo, límites por modelo, trust). El resto de
+servicios compatibles (Azure, OpenRouter, Groq, Together, Fireworks, Google,
+Vertex, Mistral, Bedrock, Codex, OAuth) queda a futuro con sus bases
+documentadas. Orden propuesto:
 
-1. Ollama/llama.cpp de primera clase: keyless, `providers`/`models` en
-   settings, listado de modelos, límites y tests/smoke. `TODO.md` 1.
+1. ~~Ollama/llama.cpp de primera clase~~ (hecho, `RESUMEN-54.md`). Queda pulido
+   opcional: `/v1/models`, smoke real, overrides de providers built-in y
+   keyless en la API C. `TODO.md` 2.
 2. Paridad del API Anthropic para proxies (`cache_control`, beta headers,
-   `stop_sequences`, interleaved thinking). `TODO.md` 2.
-3. Modelos declarados por el usuario: la búsqueda/listado ya está
-   (`RESUMEN-52.md`); falta que el bloque `providers` del punto 1 los alimente.
-   `TODO.md` 3.
-4. Cerrar riesgos residuales: e2e de Responses con tool call, compatibilidad
-   local de `stream_options`, firma Anthropic y smoke DeepSeek. `TODO.md` 4.
-5. Confirmar CI de `d41a94a`, `bdda536` y `2e39987`. `TODO.md` 5.
-6. M6 (TUI) y M9 (plataformas) quedan como frentes separados y a futuro.
+   `stop_sequences`, interleaved thinking). `TODO.md` 1.
+3. Cerrar riesgos residuales: e2e de Responses con tool call, compatibilidad
+   local de `stream_options`, firma Anthropic y smoke DeepSeek. `TODO.md` 3.
+4. Confirmar CI de `d41a94a`, `bdda536`, `2e39987` y la rebanada de
+   `models.json`. `TODO.md` 4.
+5. M6 (TUI) y M9 (plataformas) quedan como frentes separados y a futuro.
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -871,8 +872,9 @@ de 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
 73. [x] Implementar `openai-responses` (M7a): request/input tipado, streaming
     de texto/reasoning/tools, usage, reintentos, cancelación y tests
     (ver `RESUMEN-51.md`).
-74. [ ] Endpoints compatibles arbitrarios: bloque `providers` en settings,
-    `--api`/`--provider`, modelos custom.
+74. [x] Endpoints y modelos custom vía `models.json` compatible con pi:
+    `providers`, `baseUrl`/`api`, `models[]`, límites, trust y keyless
+    (ver `RESUMEN-54.md`). `--api`/`--provider` ad-hoc quedan opcionales.
 75. [ ] Azure OpenAI: `api-key`, `api-version` y URL de deployment.
 76. [x] Replay de razonamiento en `openai-responses`: ids `call_id|fc_id`,
     firma con `encrypted_content`, `include`, backfill y pareo seguro
@@ -885,10 +887,12 @@ de 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
     de `max_output_tokens`, pareo de tool results al abortar y omisión de
     turnos abortados (ver `RESUMEN-53.md`).
 79. [ ] Confirmar la CI de `d41a94a`, `bdda536` y `2e39987`.
-80. [ ] Ollama/llama.cpp de primera clase: keyless, configuración persistente
-    de `baseUrl`/modelos, listado, límites y tests/smoke.
+80. [x] Ollama/llama.cpp de primera clase: keyless, configuración persistente
+    de `baseUrl`/modelos, listado, límites y tests (ver `RESUMEN-54.md`).
 81. [ ] Paridad Anthropic para proxies (`cache_control`, beta headers,
     `stop_sequences`, interleaved thinking).
 82. [ ] Test end-to-end de un tool call de `openai-responses` a través del
     agente, la sesión y el segundo turno; compatibilidad local de
     `stream_options` y firma Anthropic.
+83. [ ] Pulido local opcional: `GET /v1/models`, smoke con binarios reales,
+    `providers.<built-in>.baseUrl` y keyless en la API C.
