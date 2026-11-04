@@ -5,9 +5,9 @@ Estado: M0-M5 completados para el alcance non-interactive. M8 sigue abierto:
 el host C/Lua (ABI versionada, Lua 5.4 opcional y `--extension`), la UI de
 extensiones (`extension_ui_*`) y los comandos (`/<name>`) están completos en
 CLI/RPC; el aislamiento de Lua (cuotas y sandbox) también está completo. Falta
-el follow-up non-interactive de MCP. Última rebanada funcional publicada:
-`6f8ba64`; último commit verificado: `03497e8`, con CI verde en los seis jobs
-(Linux gcc/clang Debug y Release, Linux clang ASan/UBSan y macOS clang).
+el follow-up non-interactive de MCP. Última rebanada funcional publicada y
+verificada: `d1c1dfb`, con CI verde en los seis jobs (Linux gcc/clang Debug y
+Release, Linux clang ASan/UBSan y macOS clang).
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -43,7 +43,7 @@ reanudación está en `PLAN-1.md`.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
 - 81/81 tests en local con Lua, Python y Node; 78/78 con `TAU_WITH_LUA=OFF`;
   ASan/UBSan+LSan 81/81.
-- CI Linux y macOS verde para `03497e8` en los seis jobs.
+- CI Linux y macOS verde para `d1c1dfb` en los seis jobs.
 
 ## Pendiente non-interactive (cierre de M8)
 

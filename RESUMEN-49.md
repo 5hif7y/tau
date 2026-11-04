@@ -1,7 +1,7 @@
 # RESUMEN-49 - Aislamiento de Lua (cuarta rebanada de M8)
 
 Fecha: 2026-11-04
-Estado: implementado y verificado localmente. Pendiente de publicar/CI.
+Estado: implementado, publicado y verificado en CI (`d1c1dfb`).
 
 ## Objetivo
 
@@ -75,7 +75,7 @@ público.
 - `test/fixtures/extensions/sample.lua`: verifica que `load`, `coroutine` y
   `string.dump` no existen y que `print` es una función del sandbox.
 
-## Verificación local
+## Verificación
 
 - Linux GCC Debug: 81/81 CTest con Lua, Python y Node.
 - Linux GCC Release: 81/81 CTest.
@@ -84,6 +84,8 @@ público.
 - `TAU_WITH_LUA=OFF`: 78/78 CTest.
 - `test_lua_extension`: 109 checks.
 - `git diff --check` limpio.
+- CI `41792880701` para `d1c1dfb`: los seis jobs verdes (Linux gcc/clang Debug
+  y Release, Linux clang ASan/UBSan y macOS clang).
 
 ## Límites aceptados
 

@@ -78,9 +78,10 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
 [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
 [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
-[RESUMEN-47.md](RESUMEN-47.md), and [RESUMEN-48.md](RESUMEN-48.md). Linux and
-macOS compile and pass the full suite in CI for `6f8ba64`, including async tool
-jobs, the DeepSeek provider, and the C/Lua extension host with UI and commands.
+[RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md), and
+[RESUMEN-49.md](RESUMEN-49.md). Linux and macOS compile and pass the full suite
+in CI for `d1c1dfb`, including async tool jobs, the DeepSeek provider, and the
+C/Lua extension host with UI, commands, and Lua quotas/sandbox.
 Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
 thread, while stdin is drained by a reader thread into its own queue.
 
@@ -531,9 +532,9 @@ GCC/Clang ASan/UBSan+LSan. When Python 3 and Lua are available, CMake adds
 `cli_rpc_extension_commands`, for 80 tests. When Node >=22 and pi's source are
 available, CMake also adds `cli_rpc_pi_client`, for 81 tests.
 `TAU_WITH_LUA=OFF` builds pass 78 tests. macOS clang builds and passes the
-suite in CI for `6f8ba64`, including the attachment/custom-provider,
-async-tool, DeepSeek, stdout-writer, C/Lua extension, extension UI, and
-extension command slices.
+suite in CI for `d1c1dfb`, including the attachment/custom-provider,
+async-tool, DeepSeek, stdout-writer, C/Lua extension, extension UI, extension
+command, and Lua quota/sandbox slices.
 `test_agent` runs 423 checks, `test_coding_tools` runs 248 checks,
 `test_session` runs 581 checks, `test_model` runs 80 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,

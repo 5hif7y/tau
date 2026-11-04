@@ -21,7 +21,7 @@ Las imágenes base64 de RPC y de la API C se normalizan/redimensionan según los
 límites del modelo, y la API C expone vistas de imágenes. La CLI
 `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes, y la API C
 acepta providers personalizados con respuesta completa y streaming opcional de
-texto. Linux y macOS compilan y pasan la suite completa en CI para `6f8ba64`.
+texto. Linux y macOS compilan y pasan la suite completa en CI para `d1c1dfb`.
 La paridad opcional de HTML está cerrada. El host C/Lua expone
 `extension_ui_*` y RPC los traduce a
 `extension_ui_request`/`extension_ui_response`. El writer
@@ -261,7 +261,7 @@ proveedores.
   `cli_rpc_concurrency`, `cli_rpc_bash_abort`, `cli_rpc_bash_context`,
   `cli_rpc_extension_ui` y `cli_rpc_extension_commands`, para 80 tests. Con
   Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 81 tests.
-  macOS clang también compila y pasa la suite en CI para `6f8ba64`.
+  macOS clang también compila y pasa la suite en CI para `d1c1dfb`.
   `test_embedded` compila solo con headers públicos y cubre 188 checks,
   incluidos steering, follow-up, `clear_queues`, la vista tipada de mensajes e
   imágenes, el resize con hint, la omisión de WebP sobredimensionado y
@@ -403,8 +403,8 @@ proveedores.
 
 Estado actual: 81/81 en local (extensiones C/Lua, UI, comandos, Python y Node),
 81/81 con ASan/UBSan+LSan y 78/78 con `TAU_WITH_LUA=OFF`; CI verde en los seis
-jobs para `6f8ba64`, incluida la rebanada de comandos. La lista transparente y
-operativa vive en `TODO.md`. Orden propuesto para retomar:
+jobs para `d1c1dfb`, incluida la rebanada de aislamiento de Lua. La lista
+transparente y operativa vive en `TODO.md`. Orden propuesto para retomar:
 
 1. Follow-up opcional non-interactive de M8: MCP stdio/HTTP. La compatibilidad
    con extensiones TypeScript queda fuera de alcance.
@@ -663,7 +663,7 @@ instala/exporta con `find_package(tau)` y añade steering/follow-up, imágenes,
 una vista tipada de mensajes y providers personalizados. La CLI
 `--print`/`--mode json` acepta adjuntos `@file`. Linux compila y pasa 81 tests
 en local, incluidos los de extensiones C/Lua, UI y comandos; macOS sigue verde
-en CI para `6f8ba64`. El writer de stdout usa una cola acotada de 16 MiB y un
+en CI para `d1c1dfb`. El writer de stdout usa una cola acotada de 16 MiB y un
 hilo dedicado; stdin se drena en un hilo lector (ver
 `RESUMEN-34.md`, `RESUMEN-35.md`,
 `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,
