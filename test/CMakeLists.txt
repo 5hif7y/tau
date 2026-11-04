@@ -22,12 +22,20 @@ target_compile_definitions(tau_test_support PUBLIC
 	TAU_TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 target_link_libraries(tau_test_support PUBLIC tau_core tau_warnings Threads::Threads)
 
+add_executable(tau_test_mcp_stdio_server support/mcp_stdio_server.c)
+target_link_libraries(tau_test_mcp_stdio_server PRIVATE tau_core tau_warnings)
+
 foreach(source ${tau_test_sources})
 	get_filename_component(test_name ${source} NAME_WE)
 	add_executable(${test_name} ${source})
 	target_link_libraries(${test_name} PRIVATE tau_core tau_test_support tau_warnings)
 	if(test_name STREQUAL "test_extension" OR test_name STREQUAL "test_lua_extension")
 		target_link_libraries(${test_name} PRIVATE tau_ext)
+	endif()
+	if(test_name STREQUAL "test_mcp")
+		target_compile_definitions(${test_name} PRIVATE
+			TAU_TEST_MCP_STDIO_SERVER="$<TARGET_FILE:tau_test_mcp_stdio_server>")
+		add_dependencies(${test_name} tau_test_mcp_stdio_server)
 	endif()
 	add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
@@ -132,6 +140,10 @@ add_test(NAME cli_settings COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_settings.s
 
 add_test(NAME cli_trust COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_trust.sh
 	$<TARGET_FILE:tau>)
+
+add_test(NAME cli_mcp COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_mcp.sh
+	$<TARGET_FILE:tau> $<TARGET_FILE:tau_test_mcp_stdio_server>)
+set_tests_properties(cli_mcp PROPERTIES TIMEOUT 30)
 
 add_test(NAME cli_compaction COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_compaction.sh
 	$<TARGET_FILE:tau>)

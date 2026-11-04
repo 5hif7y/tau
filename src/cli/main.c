@@ -22,6 +22,7 @@
 #include "core/log.h"
 #include "core/uuid.h"
 #include "ext/extension.h"
+#include "mcp/mcp.h"
 #include "platform/fs.h"
 #include "platform/path.h"
 #include "platform/proc.h"
@@ -30,6 +31,13 @@
 #ifndef TAU_VERSION
 #define TAU_VERSION "0.0.0"
 #endif
+
+static void mcp_warn(const char *message, void *ctx) {
+	(void)ctx;
+	if (message != NULL) {
+		fprintf(stderr, "tau: %s\n", message);
+	}
+}
 
 static void print_usage(FILE *out) {
 	fprintf(out,
@@ -53,6 +61,7 @@ static void print_usage(FILE *out) {
 			"  -t, --tools <list>   Comma-separated tool allowlist\n"
 			"  -xt, --exclude-tools <list>  Comma-separated tool denylist\n"
 			"  -nt, --no-tools      Disable all built-in and extension tools\n"
+			"  --no-mcp             Do not load or connect MCP servers\n"
 			"  --extension <path>   Load a C (.so/.dylib) or Lua (.lua) extension (repeatable)\n"
 			"  --model <model>      provider/id[:thinking] (default: settings/catalog)\n"
 			"  --system, --system-prompt <text>  System prompt (text or file)\n"
@@ -408,6 +417,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	size_t tool_count = 0;
 	size_t tool_capacity = 0;
 	tau_extension_host *extension_host = NULL;
+	tau_mcp_manager *mcp_manager = NULL;
 	tau_settings settings;
 	tau_context_files context;
 	tau_str cwd;
@@ -441,6 +451,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 	bool continue_session = false;
 	bool compact = false;
 	bool no_tools = false;
+	bool no_mcp = false;
 	bool no_context_files = false;
 	bool has_trust_override = false;
 	bool trust_override = false;
@@ -515,6 +526,10 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		}
 		if (strcmp(argv[i], "--no-tools") == 0 || strcmp(argv[i], "-nt") == 0) {
 			no_tools = true;
+			continue;
+		}
+		if (strcmp(argv[i], "--no-mcp") == 0) {
+			no_mcp = true;
 			continue;
 		}
 		if ((strcmp(argv[i], "--tools") == 0 || strcmp(argv[i], "-t") == 0) &&
@@ -905,16 +920,25 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 		provider = &faux_provider;
 	}
 
+	rc = tau_mcp_manager_load(cwd.data, agent_dir.data, project_trusted, no_mcp || no_tools,
+						  mcp_warn, NULL, &mcp_manager, &err);
+	if (rc != TAU_OK) {
+		fprintf(stderr, "tau: %s\n", err.message);
+		exit_code = 2;
+		goto cleanup;
+	}
 	{
 		size_t extension_tool_count = extension_host != NULL
 										  ? tau_extension_host_tool_count(extension_host)
 										  : 0;
+		size_t mcp_tool_count = tau_mcp_manager_tool_count(mcp_manager);
 
-		if (extension_tool_count > (size_t)-1 - 7) {
-			tau_err_set(&err, TAU_ERR_NOMEM, "cli", "too many extension tools");
+		if (extension_tool_count > (size_t)-1 - 7 ||
+			mcp_tool_count > (size_t)-1 - 7 - extension_tool_count) {
+			tau_err_set(&err, TAU_ERR_NOMEM, "cli", "too many tools");
 			rc = TAU_ERR_NOMEM;
 		} else {
-			tool_capacity = 7 + extension_tool_count;
+			tool_capacity = 7 + extension_tool_count + mcp_tool_count;
 			tool_list = (tau_agent_tool *)calloc(tool_capacity, sizeof(*tool_list));
 			if (tool_list == NULL) {
 				tau_err_set(&err, TAU_ERR_NOMEM, "cli", "out of memory creating tools");
@@ -1333,6 +1357,7 @@ static int cmd_agent(int argc, char **argv, bool json, bool rpc) {
 cleanup:
 	tau_agent_free(agent);
 	free(tool_list);
+	tau_mcp_manager_free(mcp_manager);
 	tau_extension_host_free(extension_host);
 	tau_ai_message_free(&prompt_message);
 	tau_session_free(session);

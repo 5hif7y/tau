@@ -3,8 +3,9 @@
 Fecha: 2026-11-04
 Referencia: `pi` en `42cb822f1` (`earendil-works/pi`)
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive
-(2026-10-29); quedan follow-ups opcionales. M8 ya incluye host C/Lua, UI,
-comandos y aislamiento de Lua. El bucle RPC JSONL cubre
+(2026-10-29); M8 está cerrado para ese alcance con host C/Lua, UI, comandos,
+aislamiento de Lua y MCP stdio/HTTP. Quedan follow-ups opcionales (TUI,
+plataformas y auth ampliado). El bucle RPC JSONL cubre
 prompt/eventos (incluidas imágenes base64 normalizadas a los límites del
 modelo), inspección de sesión, stats,
 compactación, model switching, creación/cambio/fork/clone y nombres de sesión,
@@ -18,9 +19,13 @@ un writer de stdout con cola acotada.
 La CLI `--print`/`--mode json` acepta adjuntos `@file` de texto e imágenes con
 sniffing de MIME. La paridad de `bash` está cerrada (registro, streaming y abort
 real) y la paridad HTML también (template autocontenido, temas, Markdown,
-metadatos y renderers). Linux y macOS compilan y pasan la suite completa en CI
-para `d9b197d`; la lista transparente de pendientes está en `TODO.md`. El
-writer de stdout usa una cola acotada de 16 MiB con un hilo dedicado. M4
+metadatos y renderers). Linux compila y pasa 83 tests localmente, incluida la
+rebanada de MCP; la verificación macOS/CI se completa al publicar, y la
+anterior `d1c1dfb` está verde en los seis jobs. La lista transparente de
+pendientes está en `TODO.md`. El writer de stdout usa una cola acotada de
+16 MiB con un hilo dedicado. El cliente MCP non-interactive soporta stdio y
+HTTP streamable, tools `direct`/`hidden`, resources y configuración
+global/proyecto compatible con pi, sin OAuth ni codemode. M4
 (coding core) está cerrado con `read`, `write`, `edit`,
 `ls`, `find`, `grep`, `bash`, el núcleo de sesiones JSONL v3 (con
 branching/fork/clone, descubrimiento de directorio, flags de sesión y migración
@@ -251,8 +256,9 @@ tau/
       theme.c
       images.c
     ext/
-      host.c host.h           # extensión fuera de proceso
-      mcp.c mcp.h
+      host.c host.h           # host C/Lua en proceso
+    mcp/
+      mcp.c mcp.h             # cliente MCP stdio/HTTP
     platform/
       posix/*.c
       win32/*.c               # fase posterior
@@ -381,8 +387,8 @@ fixture no se marca como terminado.
 | Paquete | Decisión |
 |---|---|
 | `telemetry` | Puerto mínimo: spans y no-op adapter. Sin exportadores en MVP. |
-| `mcp` | M8: cliente stdio + HTTP streamable. |
-| `codemode` | M8 opcional: sandbox Lua; sin QuickJS/JavaScript. |
+| `mcp` | M8 completado: cliente stdio + HTTP streamable, tools y resources. |
+| `codemode` | Fuera de alcance; si se añade, sandbox Lua sin QuickJS/JavaScript. |
 | `chord` | Fuera de alcance; su RPC se solapa con el de `coding-agent`. |
 | `durable` | Fuera de alcance; solo si se implementa el modo servidor. |
 | `env` | Fuera de alcance; el sandbox de tools es del sistema operativo. |
@@ -658,9 +664,9 @@ Divergencias de M4:
   decisión guardada y con `defaultProjectTrust: ask`, el proyecto queda
   untrusted. El store es de sólo lectura y un JSON inválido es fatal.
 - Project trust controla `.pi/settings.json`, `.pi/SYSTEM.md`,
-  `.pi/APPEND_SYSTEM.md`, `.pi/skills` y `.pi/prompts`. `AGENTS.md`/`CLAUDE.md`
-  se cargan siempre, igual que `pi`; las rutas explícitas `--skill` y
-  `--prompt-template` también.
+  `.pi/APPEND_SYSTEM.md`, `.pi/skills`, `.pi/prompts` y `.pi/mcp.json`.
+  `AGENTS.md`/`CLAUDE.md` se cargan siempre, igual que `pi`; las rutas
+  explícitas `--skill` y `--prompt-template` también.
 - El detector de trust revisa las entradas de `.pi` que `pi` marca como
   trust-requiring (incluidas `mcp.json`, `extensions` y `themes`), pero no
   implementa `.agents/skills` en ancestros.
@@ -719,16 +725,15 @@ respuestas/eventos por stdout. Comandos soportados:
 resuelven auth en caliente, persisten `model_change` y ajustan el thinking level
 al modelo destino.
 
-Estado actual (2026-11-03): los 74 tests CTest base pasan en Debug GCC, Release
-GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 y Lua se agregan
-`cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`,
+Estado actual (2026-11-04): los 76 tests CTest base pasan en Debug GCC,
+Release GCC, Debug Clang y GCC/Clang con ASan/UBSan+LSan; con Python 3 y Lua se
+agregan `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`,
 `cli_rpc_bash_context`, `cli_rpc_extension_ui` y
-`cli_rpc_extension_commands`, para 80 tests. Con Node >=22 y la fuente de pi se
-agrega `cli_rpc_pi_client`, para 81 tests. Linux y macOS clang compilan y pasan
-la suite en CI para `d1c1dfb`, incluidos el writer de stdout, el host C/Lua con
-Lua 5.4, la UI, los comandos de extensión y el aislamiento de Lua; la
-compilación con
-`TAU_WITH_LUA=OFF` se verificó localmente (78/78). La
+`cli_rpc_extension_commands`, para 82 tests. Con Node >=22 y la fuente de pi se
+agrega `cli_rpc_pi_client`, para 83 tests, incluidos `test_mcp` y `cli_mcp`.
+Linux compila y pasa la suite localmente; la verificación macOS/CI se completa
+al publicar la rebanada de MCP, y la anterior `d1c1dfb` está verde en los seis
+jobs. La compilación con `TAU_WITH_LUA=OFF` se verificó localmente (80/80). La
 superficie inicial de comandos RPC está cubierta, la respuesta de `prompt` se
 emite en preflight, el cierre por señales está implementado y la API C está
 instalada/exportada. Las imágenes base64 de RPC y de la API C se normalizan a
@@ -818,9 +823,10 @@ Entregables:
   `dist` de `pi`.
 - Verificación de compilación y suite en macOS. (hecha en CI para `d1c1dfb`;
   macOS clang pasa los tests, incluidos el host C/Lua con Lua 5.4, la UI, los
-  comandos de extensión y el aislamiento de Lua; ver `RESUMEN-32.md`,
-  `RESUMEN-35.md`, `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-43.md`,
-  `RESUMEN-44.md`, `RESUMEN-47.md`, `RESUMEN-48.md` y `RESUMEN-49.md`)
+  comandos de extensión y el aislamiento de Lua; la rebanada de MCP se verifica
+  al publicar. Ver `RESUMEN-32.md`, `RESUMEN-35.md`, `RESUMEN-36.md`,
+  `RESUMEN-37.md`, `RESUMEN-43.md`, `RESUMEN-44.md`, `RESUMEN-47.md`,
+  `RESUMEN-48.md`, `RESUMEN-49.md` y `RESUMEN-50.md`)
 
 API C embebida:
 
@@ -926,16 +932,17 @@ Divergencias de M5:
 - `tau_client_new` exige `model`; no hay modelo por defecto. Una sesión
   existente debe tener el mismo cwd que el cliente.
 - La API C no carga settings, trust, `AGENTS.md`/`CLAUDE.md`, skills ni prompt
-  templates; el consumidor puede pasar `system_prompt`, `tools` y `cwd`. No
-  persiste entradas `model_change`/`thinking_level_change`, aunque sí los
-  mensajes y su usage.
+  templates; el consumidor puede pasar `system_prompt`, `tools` y `cwd`. MCP
+  sólo se activa con `mcp_config_path` explícito. No persiste entradas
+  `model_change`/`thinking_level_change`, aunque sí los mensajes y su usage.
 - `tau_client_prompt` trata `stop_reason` `error`, `aborted` y `pending` como
   fallo; `length` se considera una respuesta válida truncada.
 
 Follow-ups opcionales ordenados (detalle operativo en `TODO.md`):
 
-1. Continuar M8: MCP stdio/HTTP. La compatibilidad con extensiones TypeScript
-   queda fuera de alcance.
+1. Publicar y verificar en CI el cierre non-interactive de M8 (MCP
+   stdio/HTTP). La compatibilidad con extensiones TypeScript queda fuera de
+   alcance.
 2. Retomar M6 (TUI).
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
@@ -951,7 +958,8 @@ equivalente; cierre ordenado por EOF y señales (hecho); controles concurrentes
 durante un prompt (hecho); paridad de `bash` (hecho); paridad HTML (hecho);
 imágenes base64 en `prompt`/`steer`/`follow_up` con normalización por límites
 de modelo (hecho); adjuntos `@file` (hecho); providers personalizados en la API
-C (hecho); compilación y suite verdes en Linux y macOS (hecho para `d9b197d`).
+C (hecho); compilación y suite verdes en Linux y macOS (hecho para `d1c1dfb`;
+la rebanada de MCP se verifica al publicar).
 El cliente Python propio y el cliente TypeScript `RpcClient` de pi
 funcionan como pruebas de interoperabilidad (el segundo con shim stdio y Node
 >=22). Queda M6.
@@ -1022,25 +1030,39 @@ Rebanadas implementadas:
   `handled`/`started` en RPC. Ver `RESUMEN-48.md`.
 - Cuotas de memoria/instrucciones y sandbox de Lua, con tests de carga y
   callback. Ver `RESUMEN-49.md`.
-- Tests C/Lua, carga real de un módulo compartido y compilación sin Lua. Ver
-  `RESUMEN-46.md`, `RESUMEN-48.md` y `RESUMEN-49.md`.
+- Cliente MCP non-interactive en `src/mcp/mcp.[ch]`: transporte stdio con
+  `fork`/`execvp` y HTTP streamable con JSON/SSE, inicialización y paginación,
+  tools con nombres `mcp__<server>__<tool>` saneados y sufijo SHA-256 en
+  colisiones, `exposure`/`toolExposure` (`hidden` se omite; el resto se expone
+  como `direct`), y tools de resources cuando algún servidor anuncia
+  `resources`. Ver `RESUMEN-50.md`.
+- Configuración `mcpServers` compatible con pi en
+  `$TAU_CODING_AGENT_DIR/mcp.json` (o `$PI_CODING_AGENT_DIR`, por defecto
+  `~/.pi/agent/mcp.json`) y, sólo con project trust, `<cwd>/.pi/mcp.json`;
+  merge superficial global→proyecto y expansión `${ENV}`, `$ENV`, `$$` y
+  `!cmd` en `env`/`headers`. No hay OAuth, `tool_search` ni codemode.
+- `--no-mcp` y `--no-tools` omiten la carga/conexión; la API C embebida sólo
+  opta a MCP mediante `tau_client_config.mcp_config_path` y nunca carga
+  settings/trust implícitamente.
+- Tests C/Lua, carga real de un módulo compartido, compilación sin Lua, fixture
+  MCP stdio local, servidor HTTP local (JSON/SSE/sesión), ejecución de tools
+  desde la API C y test CLI de carga/`--no-mcp`/config inválida. Ver
+  `RESUMEN-46.md` a `RESUMEN-50.md`.
 
-Pendiente de M8:
-
-- Cliente MCP stdio y HTTP streamable; tools/resources expuestos al agente.
-  Si se mantiene codemode, debe ejecutarse dentro del sandbox de Lua.
-- Un host JSON-RPC fuera de proceso queda como opción de aislamiento para
-  desktop, no como requisito del embedded.
+Pendiente de M8: ninguno para el alcance non-interactive. Un host JSON-RPC
+fuera de proceso queda como opción de aislamiento para desktop, no como
+requisito del embedded.
 
 LuaJIT se descarta: implementa Lua 5.1, es específico de arquitectura, requiere
 memoria ejecutable para el JIT y complica el cross-compile. Si algún día se
 necesita rendimiento JIT, se evalúa como backend separado sin cambiar el
 contrato C/Lua.
 
-Aceptación parcial: una extensión C y una extensión Lua de ejemplo exponen una
-tool, un comando y usan la UI; las cuotas y el sandbox de Lua están cubiertos
-por tests. Faltan MCP y la suite de conformidad. El core compila con Lua
-desactivado.
+Aceptación non-interactive: una extensión C y una extensión Lua de ejemplo
+exponen una tool, un comando y usan la UI; las cuotas y el sandbox de Lua están
+cubiertos por tests; MCP stdio/HTTP, tools y resources están cubiertos por
+tests offline contra servidores locales. El core compila con Lua desactivado.
+La suite de conformidad diferencial completa queda en M9.
 
 ### M9 - Plataformas y endurecimiento (3-4 semanas)
 

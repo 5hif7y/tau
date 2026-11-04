@@ -131,6 +131,7 @@ add_library(tau_core STATIC
 	src/core/utf8.c
 	src/core/uuid.c
 	src/core/vec.c
+	src/mcp/mcp.c
 	src/platform/posix/fs.c
 	src/platform/posix/path.c
 	src/platform/posix/proc.c

@@ -33,6 +33,7 @@ struct tau_test_server {
 	char path[256];
 	char *body;
 	size_t body_len;
+	char *request_headers;
 	tau_test_response *responses;
 	size_t response_count;
 };
@@ -117,13 +118,21 @@ static size_t parse_content_length(const char *buffer, const char *header_end) {
 }
 
 static void store_request(tau_test_server *server, const char *method, const char *path,
-						  char *body, size_t body_len) {
+						  char *body, size_t body_len, const char *headers, size_t headers_len) {
+	char *headers_copy = (char *)malloc(headers_len + 1);
+
+	if (headers_copy != NULL) {
+		memcpy(headers_copy, headers, headers_len);
+		headers_copy[headers_len] = '\0';
+	}
 	(void)pthread_mutex_lock(&server->lock);
 	(void)snprintf(server->method, sizeof(server->method), "%s", method);
 	(void)snprintf(server->path, sizeof(server->path), "%s", path);
 	free(server->body);
+	free(server->request_headers);
 	server->body = body;
 	server->body_len = body_len;
+	server->request_headers = headers_copy;
 	server->requests++;
 	(void)pthread_mutex_unlock(&server->lock);
 }
@@ -204,7 +213,7 @@ static void handle_connection(tau_test_server *server, int fd) {
 	}
 	body[body_len] = '\0';
 	response = next_response(server);
-	store_request(server, method, path, body, body_len);
+	store_request(server, method, path, body, body_len, buffer, body_offset);
 	if (response.no_response) {
 		return;
 	}
@@ -421,6 +430,10 @@ size_t tau_test_server_last_body_len(const tau_test_server *server) {
 	return server != NULL ? server->body_len : 0;
 }
 
+const char *tau_test_server_last_headers(const tau_test_server *server) {
+	return server != NULL && server->request_headers != NULL ? server->request_headers : "";
+}
+
 void tau_test_server_stop(tau_test_server *server) {
 	if (server == NULL) {
 		return;
@@ -437,6 +450,7 @@ void tau_test_server_stop(tau_test_server *server) {
 		server->listen_fd = -1;
 	}
 	free(server->body);
+	free(server->request_headers);
 	free(server->responses);
 	pthread_mutex_destroy(&server->lock);
 	free(server);

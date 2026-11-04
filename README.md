@@ -3,8 +3,8 @@
 Port of [pi](https://github.com/earendil-works/pi) to C99.
 
 Status: M2, M3, M4, and M5 are complete for the initial non-interactive scope;
-M8 is in progress with the C/Lua extension host, UI, commands, and Lua
-isolation; MCP is the remaining optional follow-up. `--mode rpc` now provides a
+M8 is closed for that scope with the C/Lua extension host, UI, commands, Lua
+isolation, and MCP stdio/HTTP with tools and resources. `--mode rpc` now provides a
 JSONL command/event
 loop for prompts (including base64 image attachments normalized to each
 model's inline limits), session creation/switching/forking/cloning, naming,
@@ -20,7 +20,11 @@ built-in coding tools (`read`, `write`, `edit`, `ls`,
 `find`, `grep`, and `bash`) are implemented, along with the M8 extension
 host: a versioned C ABI, optional Lua 5.4 scripts, `--extension <path>` loading,
 extension tools exposed to the agent, extension commands invoked as `/<name>`,
-and `extension_ui_*` dialogs/notifications over RPC. The JSONL v3 session core
+and `extension_ui_*` dialogs/notifications over RPC. The MCP client supports
+stdio and streamable HTTP servers, pi-compatible `mcp.json` configuration,
+`${ENV}`/`$ENV`/`$$`/`!cmd` expansion in environment and headers, sanitized
+`mcp__<server>__<tool>` names, resources, and `--no-mcp`. There is no OAuth,
+`tool_search`, or codemode/QuickJS support. The JSONL v3 session core
 (branch/fork/clone, storage discovery, session CLI flags, and v1/v2 migration),
 automatic and manual context compaction, session usage/cost totals, project
 trust, skill discovery and `/skill:name` expansion, prompt-template discovery
@@ -78,18 +82,20 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
 [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
 [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
-[RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md), and
-[RESUMEN-49.md](RESUMEN-49.md). Linux and macOS compile and pass the full suite
-in CI for `d1c1dfb`, including async tool jobs, the DeepSeek provider, and the
-C/Lua extension host with UI, commands, and Lua quotas/sandbox.
+[RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md),
+[RESUMEN-49.md](RESUMEN-49.md), and [RESUMEN-50.md](RESUMEN-50.md). Linux
+compiles and passes the full suite locally for the MCP slice; macOS and CI are
+verified on publication. The previous slice, `d1c1dfb`, is green in all six
+jobs, including async tool jobs, the DeepSeek provider, and the C/Lua extension
+host with UI, commands, and Lua quotas/sandbox.
 Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
 thread, while stdin is drained by a reader thread into its own queue.
 
 Optional follow-ups, in priority order (tracked transparently in
 [TODO.md](TODO.md)):
 
-1. Finish M8: MCP stdio/HTTP with tools and resources. TypeScript extensions
-   are out of scope.
+1. Publish and verify the M8 MCP slice in CI. TypeScript extensions are out of
+   scope.
 2. Resume M6 (TUI).
 
 Initial scope is non-interactive: `--print`, `--mode json`, RPC, and the
@@ -121,7 +127,8 @@ embedded C API. The interactive TUI is deferred.
   [RESUMEN-41.md](RESUMEN-41.md), [RESUMEN-42.md](RESUMEN-42.md),
   [RESUMEN-43.md](RESUMEN-43.md), [RESUMEN-44.md](RESUMEN-44.md),
   [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
-  [RESUMEN-47.md](RESUMEN-47.md), and [RESUMEN-48.md](RESUMEN-48.md)
+  [RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md),
+  [RESUMEN-49.md](RESUMEN-49.md), and [RESUMEN-50.md](RESUMEN-50.md)
 - Source reference: `../pi` (TypeScript, commit `42cb822f1`)
 - Target compatibility: session JSONL v3 with v1/v2 migration, RPC/JSON event
   protocol, CLI behavior
@@ -379,6 +386,61 @@ and/or `tau_extension_command_result_set_error()`. See
 is available on Linux and macOS; embedded builds can register extensions
 statically through `tau_extension_host_load()`.
 
+## MCP
+
+`tau` loads MCP servers for `--print`, `--mode json`, RPC, and the embedded C
+API. It supports stdio servers (`command`, `args`, `env`, `cwd`) and streamable
+HTTP servers (`type: "http"` or `"streamable-http"`, `url`, `headers`). The
+configuration is compatible with pi's `mcpServers` object:
+
+```json
+{
+  "mcpServers": {
+    "local": {
+      "command": "my-mcp-server",
+      "args": ["--stdio"],
+      "env": {"TOKEN": "${MCP_TOKEN}"},
+      "timeout": 30
+    },
+    "remote": {
+      "type": "http",
+      "url": "https://example.com/mcp",
+      "headers": {"Authorization": "Bearer ${MCP_TOKEN}"}
+    }
+  }
+}
+```
+
+The global file is `$TAU_CODING_AGENT_DIR/mcp.json` (or
+`$PI_CODING_AGENT_DIR/mcp.json`), defaulting to `~/.pi/agent/mcp.json`. The
+project file `<cwd>/.pi/mcp.json` is loaded only when the project is trusted.
+A project entry with the same name replaces the global entry field by field;
+omitted fields keep the global value. Set `enabled` to `false` to keep an entry
+but skip it.
+
+`env` and header values expand `${NAME}`, `$NAME`, `$$` (a literal `$`), and
+`!command` (the command's stdout, with trailing newlines removed). A missing
+variable or a failed command makes that server unavailable with a warning.
+`exposure` and `toolExposure` accept `direct`, `hidden`, `deferred`, or
+`codemode`; `tau` omits `hidden` tools and exposes every other tool as
+`direct`. Wildcards such as `"*": "hidden"` are supported, with an exact match
+taking precedence. There is no OAuth or `tool_search` support, and codemode is
+not implemented.
+
+Tools are named `mcp__<server>__<tool>`. Characters outside
+`[A-Za-z0-9_]` become `_`; names longer than 64 characters, or names that
+collide after sanitizing, keep a SHA-256-derived suffix. When at least one
+connected server advertises `resources`, `tau` also adds
+`list_mcp_resources`, `list_mcp_resource_templates`, and `read_mcp_resource`.
+Resource output is returned as JSON text; text resources are also returned as
+text blocks, and base64 images become image blocks. MCP tools participate in
+`--tools` and `--exclude-tools` by their `mcp__...` names. `--no-mcp` skips MCP
+entirely, while `--no-tools` skips both built-in and MCP loading.
+
+The embedded C API never reads settings or trust implicitly. Set
+`tau_client_config.mcp_config_path` to an explicit `mcp.json` file to enable
+MCP; leave it `NULL` to disable MCP.
+
 ## Embedded C API
 
 The installed package exposes `<tau/tau.h>`, `<tau/extension.h>`, and the
@@ -506,6 +568,9 @@ config.provider_ctx = NULL;
   5.4 loader with memory/instruction quotas and a reduced sandbox, and the
   generic UI backend; adapts extension tools to the agent, exposes progress
   updates and `args.ui`, and keeps the core Lua-free when `TAU_WITH_LUA=OFF`.
+- `src/mcp/` — MCP client with stdio and streamable HTTP transports,
+  pi-compatible config loading/merge/trust, tool naming/exposure, JSON-RPC
+  pagination, and tool/resource adapters for the agent.
 - `src/api/` — embedded client facade over the agent, session, tools, auth, and
   providers; supports custom provider callbacks, normalizes prompt images,
   persists `message_end` messages, and serializes events.
@@ -525,14 +590,15 @@ config.provider_ctx = NULL;
 
 ## Current verification
 
-74 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+76 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 GCC/Clang ASan/UBSan+LSan. When Python 3 and Lua are available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`,
 `cli_rpc_bash_context`, `cli_rpc_extension_ui`, and
-`cli_rpc_extension_commands`, for 80 tests. When Node >=22 and pi's source are
-available, CMake also adds `cli_rpc_pi_client`, for 81 tests.
-`TAU_WITH_LUA=OFF` builds pass 78 tests. macOS clang builds and passes the
-suite in CI for `d1c1dfb`, including the attachment/custom-provider,
+`cli_rpc_extension_commands`, for 82 tests. When Node >=22 and pi's source are
+available, CMake also adds `cli_rpc_pi_client`, for 83 tests.
+`TAU_WITH_LUA=OFF` builds pass 80 tests. Linux passes the full suite locally
+for the MCP slice; macOS and CI are verified on publication. The previous
+slice, `d1c1dfb`, is green in CI, including the attachment/custom-provider,
 async-tool, DeepSeek, stdout-writer, C/Lua extension, extension UI, extension
 command, and Lua quota/sandbox slices.
 `test_agent` runs 423 checks, `test_coding_tools` runs 248 checks,
@@ -544,7 +610,7 @@ command, and Lua quota/sandbox slices.
 `test_bash_exec` runs 53 checks, `test_export_html` runs 132 checks,
 `test_signal` runs 11 checks, `test_image` runs 82 checks,
 `test_attachments` runs 26 checks, `test_stdout_writer` runs 13 checks,
-`test_lua_extension` runs 109 checks, and
+`test_lua_extension` runs 109 checks, `test_mcp` runs 156 checks, and
 `test_embedded` runs 188 checks against the public headers only. A staged
 install was consumed
 by an external
@@ -558,7 +624,9 @@ persistence and `get_messages`,
 `excludeFromContext`, `custom_message`/`branch_summary` projection,
 `export_html`, error responses, EOF shutdown, and clean SIGTERM shutdown. CLI
 attachment tests cover text and image `@file` prompts, JSON MIME output,
-missing-file failure, and rejection under RPC. `test/rpc_client.py` spawns
+missing-file failure, and rejection under RPC. `cli_mcp` verifies that a
+configured stdio server starts, `--no-mcp` skips it, and invalid MCP JSON fails
+the run. `test/rpc_client.py` spawns
 `tau --mode rpc` with the faux provider and checks
 `get_state`, prompt response ordering, messages, last text, `bash`, and clean
 EOF exit through a separate Python process. It also writes 300 `get_state`

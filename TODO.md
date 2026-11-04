@@ -1,13 +1,14 @@
 # TODO - pendientes de tau
 
 Fecha: 2026-11-04
-Estado: M0-M5 completados para el alcance non-interactive. M8 sigue abierto:
-el host C/Lua (ABI versionada, Lua 5.4 opcional y `--extension`), la UI de
-extensiones (`extension_ui_*`) y los comandos (`/<name>`) están completos en
-CLI/RPC; el aislamiento de Lua (cuotas y sandbox) también está completo. Falta
-el follow-up non-interactive de MCP. Última rebanada funcional publicada y
-verificada: `d1c1dfb`, con CI verde en los seis jobs (Linux gcc/clang Debug y
-Release, Linux clang ASan/UBSan y macOS clang).
+Estado: M0-M5 completados para el alcance non-interactive. M8 está cerrado para
+ese alcance: el host C/Lua (ABI versionada, Lua 5.4 opcional y `--extension`),
+la UI de extensiones (`extension_ui_*`), los comandos (`/<name>`), el
+aislamiento de Lua (cuotas y sandbox) y el cliente MCP stdio/HTTP streamable
+con tools y resources están completos. Última rebanada funcional publicada y
+verificada: pendiente de publicar; la anterior es `d1c1dfb`, con CI verde en
+los seis jobs (Linux gcc/clang Debug y Release, Linux clang ASan/UBSan y macOS
+clang).
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -40,29 +41,36 @@ reanudación está en `PLAN-1.md`.
   `coroutine`/`load`/`require`/`dofile`/`loadfile`, sin `string.dump`, `print`
   redirigido a stderr y `pcall`/`xpcall` que no pueden ocultar el agotamiento
   de CPU.
+- Cliente MCP non-interactive: transporte stdio con `fork`/`execvp` y HTTP
+  streamable con SSE, configuración global/proyecto compatible con pi,
+  expansión `${ENV}`/`$ENV`/`$$`/`!cmd`, nombres `mcp__<server>__<tool>`
+  saneados, tools `direct` salvo `hidden` y tools de resources
+  (`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`).
+  No hay OAuth, `tool_search` ni codemode.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
-- 81/81 tests en local con Lua, Python y Node; 78/78 con `TAU_WITH_LUA=OFF`;
-  ASan/UBSan+LSan 81/81.
-- CI Linux y macOS verde para `d1c1dfb` en los seis jobs.
+- 83/83 tests en local con Lua, Python y Node; 80/80 con `TAU_WITH_LUA=OFF`;
+  ASan/UBSan+LSan 83/83.
+- CI Linux y macOS pendiente para la rebanada de MCP; la anterior `d1c1dfb`
+  está verde en los seis jobs.
 
-## Pendiente non-interactive (cierre de M8)
+## Cierre non-interactive de M8
 
-M8 sólo mantiene abierto MCP. Al completarlo queda cerrado para el alcance
-non-interactive, salvo los límites aceptados de abajo.
+M8 está cerrado para el alcance non-interactive. No quedan tareas funcionales
+de MCP en este alcance, salvo los límites aceptados de abajo.
 
-1. **MCP**: cliente stdio y HTTP streamable; exponer tools y resources al
-   agente. Incluye configuración y tests offline contra servidores locales.
-   Si se mantiene codemode, debe ejecutarse dentro del sandbox de Lua.
+1. **MCP**: completado (stdio/HTTP, tools, resources, configuración y tests
+   offline contra servidores locales). Codemode se mantiene fuera de alcance;
+   si se añade, debe ejecutarse dentro del sandbox de Lua.
 
-## Hitos diferidos
+## Hitos diferidos (interactive y endurecimiento)
 
-2. **M6 (TUI)**: retomar después de validar o aceptar el pendiente
+1. **M6 (TUI)**: retomar después de validar o aceptar el cierre
    non-interactive. Incluye raw mode/`termios`, renderer diferencial, editor,
    Markdown, keybindings, temas y `interactive-mode`.
-3. **M7 (providers/auth)**: `openai-responses`, Azure, Google, Vertex, Mistral,
+2. **M7 (providers/auth)**: `openai-responses`, Azure, Google, Vertex, Mistral,
    Bedrock con SigV4, Codex con SSE/WebSocket, OAuth (PKCE, device code,
    refresh/storage) y catálogo con búsqueda difusa. DeepSeek ya está hecho.
-4. **M9 (plataformas/endurecimiento)**: Windows, `kqueue` opcional en macOS,
+3. **M9 (plataformas/endurecimiento)**: Windows, `kqueue` opcional en macOS,
    fuzzing continuo, valgrind, empaquetado/instalación y documentación de
    migración.
 

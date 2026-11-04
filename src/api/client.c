@@ -12,6 +12,7 @@
 #include "coding/tools.h"
 #include "core/err.h"
 #include "core/str.h"
+#include "mcp/mcp.h"
 #include "platform/fs.h"
 #include "platform/path.h"
 #include "platform/proc.h"
@@ -39,8 +40,10 @@ struct tau_client {
 	tau_str last_text;
 	tau_str message_text;
 	tau_coding_tools tools;
-	tau_agent_tool tool_list[7];
+	tau_agent_tool *tool_list;
 	size_t tool_count;
+	size_t tool_capacity;
+	tau_mcp_manager *mcp;
 	tau_session *session;
 	tau_agent *agent;
 	tau_client_event_cb on_event;
@@ -455,6 +458,8 @@ void tau_client_free(tau_client *client) {
 	}
 	tau_agent_free(client->agent);
 	tau_session_free(client->session);
+	free(client->tool_list);
+	tau_mcp_manager_free(client->mcp);
 	tau_coding_tools_free(&client->tools);
 	tau_ai_faux_free(&client->faux);
 	tau_ai_auth_free(&client->auth);
@@ -949,10 +954,38 @@ tau_client *tau_client_new(const tau_client_config *config, tau_error *error) {
 		}
 	}
 
+	if (config->mcp_config_path != NULL) {
+		rc = tau_mcp_manager_load_file(tau_str_cstr(&client->cwd), config->mcp_config_path,
+									   NULL, NULL, &client->mcp, &err);
+		if (rc != TAU_OK) {
+			goto fail;
+		}
+	}
+	{
+		size_t mcp_tools = tau_mcp_manager_tool_count(client->mcp);
+
+		if (mcp_tools > (size_t)-1 - 7) {
+			tau_err_set(&err, TAU_ERR_NOMEM, "client", "too many tools");
+			rc = TAU_ERR_NOMEM;
+			goto fail;
+		}
+		client->tool_capacity = 7 + mcp_tools;
+		client->tool_list = (tau_agent_tool *)calloc(client->tool_capacity,
+													 sizeof(*client->tool_list));
+		if (client->tool_list == NULL) {
+			tau_err_set(&err, TAU_ERR_NOMEM, "client", "out of memory creating tools");
+			rc = TAU_ERR_NOMEM;
+			goto fail;
+		}
+	}
 	rc = tau_coding_tools_set_cwd(&client->tools, tau_str_cstr(&client->cwd), &err);
 	if (rc == TAU_OK) {
-		rc = tau_coding_tools_make(&client->tools, client->tool_list, 7,
+		rc = tau_coding_tools_make(&client->tools, client->tool_list, client->tool_capacity,
 								   &client->tool_count, &err);
+	}
+	if (rc == TAU_OK && client->mcp != NULL) {
+		rc = tau_mcp_manager_append_agent_tools(client->mcp, client->tool_list,
+												client->tool_capacity, &client->tool_count, &err);
 	}
 	if (rc == TAU_OK) {
 		rc = tau_coding_tools_select(client->tool_list, &client->tool_count, config->tools,

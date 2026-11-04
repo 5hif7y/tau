@@ -192,6 +192,11 @@ typedef struct {
 	/* Optional event observer. May be NULL. */
 	tau_client_event_cb on_event;
 	void *event_ctx;
+	/*
+	 * Optional explicit MCP configuration file. The embedded API never loads
+	 * user/project settings implicitly; set this to opt into MCP servers.
+	 */
+	const char *mcp_config_path;
 } tau_client_config;
 
 /*

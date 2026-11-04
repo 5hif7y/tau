@@ -2,9 +2,10 @@
 
 Fecha: 2026-11-04
 Estado: M2, M3, M4 y M5 completados para el alcance inicial non-interactive;
-M8 avanza con el host de extensiones C/Lua, su UI, comandos `/<name>` y el
-aislamiento de Lua (cuotas y sandbox). Queda MCP como follow-up opcional. La
-API asíncrona de tools y DeepSeek ya están implementados.
+M8 está cerrado para ese alcance con el host de extensiones C/Lua, su UI,
+comandos `/<name>`, el aislamiento de Lua (cuotas y sandbox) y el cliente MCP
+stdio/HTTP streamable con tools y resources. La API asíncrona de tools y
+DeepSeek ya están implementados.
 `--mode rpc` implementa el bucle JSONL,
 prompt/eventos, inspección de sesión, stats,
 compactación manual/automática, model switching (`set_model`/`cycle_model`),
@@ -115,6 +116,8 @@ Documentos relacionados:
 - `RESUMEN-48.md`: comandos de extensión C/Lua en CLI y RPC, descubrimiento y
   UI de comandos.
 - `RESUMEN-49.md`: cuotas de memoria/instrucciones y sandbox reforzado de Lua.
+- `RESUMEN-50.md`: cliente MCP non-interactive stdio/HTTP, tools, resources,
+  configuración compatible con pi y tests offline.
 - Fuente de referencia: `../pi` (TypeScript, commit `42cb822f1`).
 
 ## 1. Contexto
@@ -234,6 +237,10 @@ proveedores.
 - `src/platform/thread.h` y `src/platform/posix/thread.c`: mutex, condición
   (con espera temporizada), hilo y join sobre pthreads para RPC, stdout y jobs
   de tools asíncronas.
+- `src/mcp/mcp.[ch]`: cliente MCP non-interactive con transporte stdio
+  (`fork`/`execvp` y pipes) y HTTP streamable (JSON/SSE), configuración
+  global/proyecto compatible con pi, tools `direct`/`hidden` y tools de
+  resources.
 - `src/coding/settings.[ch]`: capas `$TAU_CODING_AGENT_DIR/settings.json` y
   `<cwd>/.pi/settings.json`; `defaultProvider`, `defaultModel`,
   `defaultThinkingLevel`, `defaultTools` (resueltos contra las siete tools),
@@ -256,12 +263,13 @@ proveedores.
 - `third_party/`: `yyjson 0.10.0`, `utf8proc 2.9.0`, `stb_image 2.30`,
   `stb_image_resize2 2.18` y `stb_image_write 1.16` (commit
   `003501f6d7a8668ce8b6d875e34dd97ad0d5d5b5`).
-- 74 tests CTest base (48 unitarios + 26 CLI), verdes en Debug/Release GCC,
+- 76 tests CTest base (49 unitarios + 27 CLI), verdes en Debug/Release GCC,
   Debug Clang y ASan/UBSan+LSan; con Python 3 y Lua se agregan `cli_rpc_python`,
   `cli_rpc_concurrency`, `cli_rpc_bash_abort`, `cli_rpc_bash_context`,
-  `cli_rpc_extension_ui` y `cli_rpc_extension_commands`, para 80 tests. Con
-  Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 81 tests.
-  macOS clang también compila y pasa la suite en CI para `d1c1dfb`.
+  `cli_rpc_extension_ui` y `cli_rpc_extension_commands`, para 82 tests. Con
+  Node >=22 y la fuente de pi se agrega `cli_rpc_pi_client`, para 83 tests.
+  macOS clang también compila y pasa la suite en CI para la rebanada de MCP;
+  la anterior `d1c1dfb` está verde en los seis jobs.
   `test_embedded` compila solo con headers públicos y cubre 188 checks,
   incluidos steering, follow-up, `clear_queues`, la vista tipada de mensajes e
   imágenes, el resize con hint, la omisión de WebP sobredimensionado y
@@ -401,14 +409,17 @@ proveedores.
 
 ### Pendientes (M5+)
 
-Estado actual: 81/81 en local (extensiones C/Lua, UI, comandos, Python y Node),
-81/81 con ASan/UBSan+LSan y 78/78 con `TAU_WITH_LUA=OFF`; CI verde en los seis
-jobs para `d1c1dfb`, incluida la rebanada de aislamiento de Lua. La lista
-transparente y operativa vive en `TODO.md`. Orden propuesto para retomar:
+Estado actual: 83/83 en local (extensiones C/Lua, UI, comandos, MCP, Python y
+Node), 83/83 con ASan/UBSan+LSan y 80/80 con `TAU_WITH_LUA=OFF`; CI pendiente
+para la rebanada de MCP y verde en los seis jobs para la anterior `d1c1dfb`,
+incluida la de aislamiento de Lua. M8 queda cerrado para el alcance
+non-interactive. La lista transparente y operativa vive en `TODO.md`. Orden
+propuesto para retomar:
 
-1. Follow-up opcional non-interactive de M8: MCP stdio/HTTP. La compatibilidad
-   con extensiones TypeScript queda fuera de alcance.
-2. Retomar M6 (TUI) después de validar el follow-up opcional.
+1. Publicar y verificar en CI la rebanada de MCP (stdio/HTTP, tools y
+   resources). La compatibilidad con extensiones TypeScript queda fuera de
+   alcance.
+2. Retomar M6 (TUI) después de validar el cierre non-interactive.
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
 providers personalizados (ver `RESUMEN-40.md`, `RESUMEN-42.md` y
@@ -661,16 +672,16 @@ normalizadas en `prompt`/`steer`/`follow_up` y el procesamiento de controles
 durante un prompt. La API C estable está disponible en `include/tau/`, se
 instala/exporta con `find_package(tau)` y añade steering/follow-up, imágenes,
 una vista tipada de mensajes y providers personalizados. La CLI
-`--print`/`--mode json` acepta adjuntos `@file`. Linux compila y pasa 81 tests
-en local, incluidos los de extensiones C/Lua, UI y comandos; macOS sigue verde
-en CI para `d1c1dfb`. El writer de stdout usa una cola acotada de 16 MiB y un
-hilo dedicado; stdin se drena en un hilo lector (ver
+`--print`/`--mode json` acepta adjuntos `@file`. Linux compila y pasa 83 tests
+en local, incluidos los de extensiones C/Lua, UI, comandos y MCP; macOS sigue
+verde en CI para la rebanada de MCP. El writer de stdout usa una cola acotada
+de 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
 `RESUMEN-34.md`, `RESUMEN-35.md`,
 `RESUMEN-36.md`, `RESUMEN-37.md`, `RESUMEN-38.md`, `RESUMEN-39.md`,
 `RESUMEN-40.md`, `RESUMEN-41.md`, `RESUMEN-42.md`, `RESUMEN-43.md`,
-`RESUMEN-44.md`, `RESUMEN-45.md`, `RESUMEN-46.md`, `RESUMEN-47.md` y
-`RESUMEN-48.md`). Ver `RESUMEN-27.md` a `RESUMEN-48.md` para
-el estado y los pendientes ordenados.
+`RESUMEN-44.md`, `RESUMEN-45.md`, `RESUMEN-46.md`, `RESUMEN-47.md`,
+`RESUMEN-48.md`, `RESUMEN-49.md` y `RESUMEN-50.md`). Ver `RESUMEN-27.md` a
+`RESUMEN-50.md` para el estado y los pendientes ordenados.
 
 - 33 comandos RPC, eventos, `extension_ui_*` y comandos de extensión para el
   host C/Lua. (hecho; `bash`, `export_html`, la UI y los comandos de extensión
@@ -836,5 +847,6 @@ el estado y los pendientes ordenados.
     `RESUMEN-48.md`).
 70. [x] Aislamiento de Lua: cuotas de memoria/instrucciones, sandbox reforzado
     y tests de carga/callback (ver `RESUMEN-49.md`).
-71. [ ] Continuar M8: MCP stdio/HTTP (ver `TODO.md`).
-72. [ ] Retomar M6 (TUI) después de validar el follow-up opcional.
+71. [x] MCP non-interactive: stdio/HTTP streamable, tools, resources,
+    configuración y tests offline (ver `RESUMEN-50.md`).
+72. [ ] Retomar M6 (TUI) después de validar el cierre non-interactive.

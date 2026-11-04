@@ -35,6 +35,7 @@ unsigned tau_test_server_request_count(const tau_test_server *server);
 const char *tau_test_server_last_method(const tau_test_server *server);
 const char *tau_test_server_last_path(const tau_test_server *server);
 const char *tau_test_server_last_body(const tau_test_server *server);
+const char *tau_test_server_last_headers(const tau_test_server *server);
 size_t tau_test_server_last_body_len(const tau_test_server *server);
 void tau_test_server_stop(tau_test_server *server);
 
