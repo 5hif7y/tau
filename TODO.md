@@ -12,7 +12,7 @@ ese alcance (extensiones C/Lua y MCP). `openai-responses` está publicado en
 `d41a94a`; el replay de razonamiento y la búsqueda difusa en `bdda536`; la
 auditoría del 2026-11-04 (replay de thinking Anthropic, pareo de tools al
 abortar y bordes de Responses) en `2e39987`; Ollama/llama.cpp de primera clase
-en `RESUMEN-54.md` (pendiente de publicar).
+publicado en `3df5979` (`RESUMEN-54.md`).
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -126,7 +126,7 @@ Los riesgos residuales de esa auditoría pasan a ser tareas del punto 4.
 
 4. **Confirmar CI de las rebanadas publicadas.**
    `d41a94a` (`openai-responses`), `bdda536` (replay + búsqueda), `2e39987`
-   (auditoría) y el commit de `models.json`.
+   (auditoría) y `3df5979` (`models.json`).
 
 ## Futuro (no prioridad ahora)
 

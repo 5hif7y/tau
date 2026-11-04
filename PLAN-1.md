@@ -436,8 +436,8 @@ documentadas. Orden propuesto:
    `stop_sequences`, interleaved thinking). `TODO.md` 1.
 3. Cerrar riesgos residuales: e2e de Responses con tool call, compatibilidad
    local de `stream_options`, firma Anthropic y smoke DeepSeek. `TODO.md` 3.
-4. Confirmar CI de `d41a94a`, `bdda536`, `2e39987` y la rebanada de
-   `models.json`. `TODO.md` 4.
+4. Confirmar CI de `d41a94a`, `bdda536`, `2e39987` y `3df5979`
+   (`models.json`). `TODO.md` 4.
 5. M6 (TUI) y M9 (plataformas) quedan como frentes separados y a futuro.
 
 La API C ya incluye steering/follow-up, acceso tipado a mensajes e imágenes y
@@ -886,7 +886,7 @@ de 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
     redacted, concatenación de firmas, backfill múltiple de Responses, mínimo
     de `max_output_tokens`, pareo de tool results al abortar y omisión de
     turnos abortados (ver `RESUMEN-53.md`).
-79. [ ] Confirmar la CI de `d41a94a`, `bdda536` y `2e39987`.
+79. [ ] Confirmar la CI de `d41a94a`, `bdda536`, `2e39987` y `3df5979`.
 80. [x] Ollama/llama.cpp de primera clase: keyless, configuración persistente
     de `baseUrl`/modelos, listado, límites y tests (ver `RESUMEN-54.md`).
 81. [ ] Paridad Anthropic para proxies (`cache_control`, beta headers,

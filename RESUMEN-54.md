@@ -1,7 +1,8 @@
 # RESUMEN-54 - Ollama/llama.cpp de primera clase (models.json + keyless)
 
 Fecha: 2026-11-04
-Estado: implementado y verificado en local. Pendiente de publicar.
+Estado: implementado, verificado en local y publicado en `3df5979`. CI
+pendiente de confirmar.
 
 ## Objetivo
 
@@ -87,6 +88,11 @@ EOF
 ./build/tau --print --no-auth --model openai/llama3.1 \
     --base-url http://127.0.0.1:11434/v1 "hola"
 ```
+
+## Publicación
+
+Commit: `3df5979 feat: first-class Ollama/llama.cpp support via models.json`,
+pusheado a `main`. Falta la confirmación de los seis jobs de CI.
 
 ## Tests
 
