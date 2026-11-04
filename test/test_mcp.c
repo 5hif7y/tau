@@ -723,58 +723,67 @@ static void test_embedded(const char *dir) {
 int main(void) {
 	char dir[] = "/tmp/tau-mcp-XXXXXX";
 	char path[512];
+	tau_str real_dir;
+	tau_err err;
 
+	tau_str_init(&real_dir);
 	if (mkdtemp(dir) == NULL) {
 		fprintf(stderr, "test_mcp: mkdtemp failed\n");
 		return 1;
 	}
-	test_stdio_basic(dir);
-	test_hidden_and_invalid(dir);
-	test_tool_name_sanitizing(dir);
-	test_merge_and_trust(dir);
+	tau_err_clear(&err);
+	if (tau_path_canonical(dir, &real_dir, &err) != TAU_OK) {
+		fprintf(stderr, "test_mcp: canonical path failed: %s\n", err.message);
+		return 1;
+	}
+	test_stdio_basic(real_dir.data);
+	test_hidden_and_invalid(real_dir.data);
+	test_tool_name_sanitizing(real_dir.data);
+	test_merge_and_trust(real_dir.data);
 
-	test_http_json(dir);
-	test_http_sse(dir);
+	test_http_json(real_dir.data);
+	test_http_sse(real_dir.data);
 
-	test_embedded(dir);
-	(void)snprintf(path, sizeof(path), "%s/.pi/mcp.json", dir);
+	test_embedded(real_dir.data);
+	(void)snprintf(path, sizeof(path), "%s/.pi/mcp.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/.pi", dir);
+	(void)snprintf(path, sizeof(path), "%s/.pi", real_dir.data);
 	(void)rmdir(path);
-	(void)snprintf(path, sizeof(path), "%s/agent/mcp.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/agent/mcp.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/agent", dir);
+	(void)snprintf(path, sizeof(path), "%s/agent", real_dir.data);
 	(void)rmdir(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-basic.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-basic.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-hidden.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-hidden.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-hidden-all.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-hidden-all.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-bad-json.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-bad-json.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-sse.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-sse.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-names.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-names.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-invalid-name.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-invalid-name.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-http.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-http.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-sse-http.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-sse-http.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-odd-names.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-odd-names.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-empty.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-empty.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-bad-schema.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-bad-schema.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-bad-header.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-bad-header.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/mcp-embedded.json", dir);
+	(void)snprintf(path, sizeof(path), "%s/mcp-embedded.json", real_dir.data);
 	(void)unlink(path);
-	(void)snprintf(path, sizeof(path), "%s/sub", dir);
+	(void)snprintf(path, sizeof(path), "%s/sub", real_dir.data);
 	(void)rmdir(path);
-	(void)rmdir(dir);
+	(void)rmdir(real_dir.data);
+	tau_str_free(&real_dir);
 	TAU_TEST_REPORT("test_mcp");
 }
