@@ -79,6 +79,7 @@ Eventos soportados, indexados por `output_index`:
   `rs_*`/`fc_*` y `encrypted_content`. Se omiten los bloques de thinking en el
   `input` para que los turnos múltiples sigan siendo válidos. Consecuencia: el
   modelo no recibe su razonamiento previo en el siguiente turno.
+  **Resuelto en `RESUMEN-52.md`.**
 - No hay `tool_search`, codemode ni Azure/Vertex todavía.
 
 ## Tests

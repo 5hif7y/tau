@@ -140,10 +140,48 @@ static void test_catalog(void) {
 	TAU_CHECK(tau_ai_catalog_find("x", NULL) == NULL);
 }
 
+static void test_search(void) {
+	const tau_ai_model *model = tau_ai_catalog_find("anthropic", "claude-sonnet-4-5");
+	const tau_ai_model *matches[16];
+	size_t count;
+
+	TAU_CHECK(tau_ai_model_match_text("claude", "claude-sonnet-4-5") > 0);
+	TAU_CHECK(tau_ai_model_match_text("CLAUDE", "claude-sonnet-4-5") > 0);
+	TAU_CHECK(tau_ai_model_match_text("sonnet", "claude-sonnet-4-5") > 0);
+	TAU_CHECK_INT_EQ(tau_ai_model_match_text("zzz", "claude-sonnet-4-5"), 0);
+	TAU_CHECK(tau_ai_model_match_score("sonnet", model) > 0);
+	TAU_CHECK(tau_ai_model_match_score("gpt5",
+									   tau_ai_catalog_find("openai", "gpt-5")) > 0);
+	TAU_CHECK_INT_EQ(tau_ai_model_match_score("zzz", model), 0);
+	TAU_CHECK_INT_EQ(tau_ai_model_match_score("", model), 1);
+
+	count = tau_ai_catalog_search("sonnet", matches, 16);
+	TAU_CHECK_INT_EQ(count, 1);
+	if (count == 1) {
+		TAU_CHECK_STR_EQ(matches[0]->id, "claude-sonnet-4-5");
+	}
+
+	count = tau_ai_catalog_search("gpt", matches, 16);
+	TAU_CHECK(count >= 2);
+	if (count >= 2) {
+		TAU_CHECK_STR_EQ(matches[0]->provider, "openai");
+		TAU_CHECK(strstr(matches[0]->id, "gpt-") != NULL);
+	}
+
+	TAU_CHECK_INT_EQ(tau_ai_catalog_search("zzz", matches, 16), 0);
+
+	count = tau_ai_catalog_search(NULL, matches, 3);
+	TAU_CHECK_INT_EQ(count, 3);
+	if (count == 3) {
+		TAU_CHECK_STR_EQ(matches[0]->id, tau_ai_catalog_at(0)->id);
+	}
+}
+
 int main(void) {
 	test_parse();
 	test_parse_invalid();
 	test_thinking();
 	test_catalog();
+	test_search();
 	TAU_TEST_REPORT("test_model");
 }

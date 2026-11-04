@@ -41,4 +41,15 @@ const tau_ai_model *tau_ai_catalog_at(size_t index);
 const tau_ai_model *tau_ai_catalog_find(const char *provider, const char *id);
 const tau_ai_model *tau_ai_catalog_default(void);
 
+/*
+ * Fuzzy matching for `tau models list [query]` and the RPC
+ * `get_available_models` query. A NULL/empty query matches everything.
+ * `tau_ai_model_match_score` ranks id/name/provider matches; a higher score is
+ * a better match and 0 means no match. `tau_ai_catalog_search` writes at most
+ * `cap` pointers sorted by score and returns how many matched.
+ */
+int tau_ai_model_match_text(const char *query, const char *text);
+int tau_ai_model_match_score(const char *query, const tau_ai_model *model);
+size_t tau_ai_catalog_search(const char *query, const tau_ai_model **out, size_t cap);
+
 #endif

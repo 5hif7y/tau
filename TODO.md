@@ -9,8 +9,10 @@ con sus bases en el código, pero no se implementa ahora.
 
 Estado: M0-M5 completados para el alcance non-interactive. M8 está cerrado para
 ese alcance (extensiones C/Lua y MCP). M7a (`openai-responses`) está publicado
-en `d41a94a`. La lista operativa de proveedores se reduce a lo que hace falta
-para usar servicios OpenAI/Anthropic-compatible.
+en `d41a94a`; el replay de razonamiento y la búsqueda difusa de modelos están
+implementados y verificados en local (`RESUMEN-52.md`). La lista operativa de
+proveedores se reduce a lo que hace falta para usar servicios
+OpenAI/Anthropic-compatible.
 
 Este archivo es la lista operativa y transparente de lo que falta. El detalle
 de diseño y las divergencias aceptadas están en `docs/PORT-PLAN.md`; el plan de
@@ -42,8 +44,14 @@ reanudación está en `PLAN-1.md`.
 - Cliente MCP non-interactive: stdio y HTTP streamable, tools y resources,
   configuración compatible con pi, sin OAuth ni codemode.
 - Interop con el `RpcClient` real de pi mediante shim stdio.
-- 84/84 tests en local con Lua, Python y Node; 81/81 con `TAU_WITH_LUA=OFF`;
-  ASan/UBSan+LSan 84/84.
+- Replay de razonamiento en `openai-responses`: ids compuestos
+  `call_id|fc_id`, firma del item de razonamiento con `encrypted_content`,
+  `include`, backfill desde `response.completed` y regla de pareo seguro.
+  Ver `RESUMEN-52.md`.
+- Búsqueda difusa de modelos en `tau models list [query]` y `query` opcional
+  en `get_available_models`. Ver `RESUMEN-52.md`.
+- 87/87 tests en local con Lua, Python y Node; 84/84 con `TAU_WITH_LUA=OFF`;
+  ASan/UBSan+LSan 87/87.
 - CI Linux y macOS verde para `6a30ac8` en los seis jobs. La rebanada de
   `openai-responses` está publicada en `d41a94a`; falta confirmar su CI.
 
@@ -76,26 +84,18 @@ Ordenado por valor para el uso real: OpenAI/Anthropic-compatible con API key.
    - modelo de catálogo/entrada custom con `baseUrl` y `deployment`;
    - test offline contra el servidor de fixtures.
 
-3. **Replay de razonamiento en `openai-responses`.**
-   Hoy no se reenvían los items de razonamiento porque tau guarda solo el
-   `call_id`; una conversación Responses stateless necesita los ids pareados
-   `rs_*`/`fc_*` y `encrypted_content`. Sin esto el modelo pierde su
-   razonamiento previo en cada turno. Tareas:
-   - conservar `item.id` y `encrypted_content` en la tool call/session;
-   - emitir `reasoning` + `function_call` pareados en `input`;
-   - test de dos turnos con respuesta grabada.
-   Mientras no se haga, el límite actual queda documentado.
-
-4. **Catálogo y `--list-models` para modelos custom.**
-   Con el punto 1, `get_available_models`/`models list` deben listar los
-   modelos declarados por el usuario y permitir búsqueda difusa por nombre/id,
-   sin reemplazar el catálogo estático.
-
-5. **Anthropic-compatible: paridad de features del API.**
+3. **Anthropic-compatible: paridad de features del API.**
    Verificar y, si falta, agregar lo que usan los proxies Anthropic Messages
    reales: `anthropic-beta`/headers configurables, `cache_control` en system y
    tools, y `stop_sequences`. (La autenticación `x-api-key` y la base URL ya
    funcionan.)
+
+4. **Modelos declarados por el usuario.**
+   La búsqueda y el listado ya existen (`models list [query]`,
+   `get_available_models` con `query`), pero el catálogo sigue siendo estático.
+   Cuando se implemente el bloque `providers` del punto 1, sus `models[]`
+   deben entrar en `tau_ai_catalog_search`/`get_available_models` sin tocar
+   CLI/RPC.
 
 ## Futuro (documentado, no se implementa ahora)
 
@@ -163,7 +163,10 @@ OAuth hasta que se pida explícitamente.
 - **Extensiones**: solo C y Lua.
 - **Cuotas Lua**: presupuesto de instrucciones por callback, no timeout de
   reloj; las extensiones C nativas no están aisladas por estas cuotas.
-- **`openai-responses` sin replay de razonamiento**: ver pendiente 3.
+- **Replay de razonamiento**: solo se reenvía si el item tiene `id` y
+  `encrypted_content`; si el proveedor no los entrega, el turno sigue sin
+  razonamiento previo (degradación segura). Historiales con tool calls sin
+  `fc_*` omiten razonamiento e ids.
 
 ## Verificación
 
@@ -188,6 +191,7 @@ ctest --test-dir build-nolua --output-on-failure
 - `PLAN-1.md`: plan de acción inmediato y checklist histórico.
 - `docs/PORT-PLAN.md`: plan completo M0-M9 y divergencias aceptadas.
 - `README.md`: superficie de usuario y límites.
-- `RESUMEN-51.md`: último resumen de implementación (`openai-responses`).
+- `RESUMEN-52.md`: último resumen de implementación (replay y búsqueda).
+- `RESUMEN-51.md`: provider `openai-responses`.
 - `RESUMEN-50.md`: cliente MCP y cierre non-interactive de M8.
 - `RESUMEN-49.md`: cuotas y sandbox de Lua.

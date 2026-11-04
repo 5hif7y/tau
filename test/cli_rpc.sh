@@ -99,6 +99,8 @@ if ! out2=$(run_rpc --session "$basic_session" <<'EOF'
 {"id":"entries","type":"get_entries"}
 {"id":"tree","type":"get_tree"}
 {"id":"state2","type":"get_state"}
+{"id":"models_q","type":"get_available_models","query":"faux"}
+{"id":"models_none","type":"get_available_models","query":"zzz"}
 EOF
 ); then
 	fail "basic RPC follow-up failed"
@@ -112,6 +114,8 @@ expect '"command":"get_available_thinking_levels","success":true,"data":{"levels
 expect '"command":"get_available_models","success":true,"data":{"models":['
 expect '"provider":"faux"'
 expect_not '"provider":"anthropic"'
+expect '"id":"models_q","type":"response","command":"get_available_models","success":true,"data":{"models":[{"provider":"faux"'
+expect '"id":"models_none","type":"response","command":"get_available_models","success":true,"data":{"models":[]}'
 expect '"id":"cycle","type":"response","command":"cycle_model","success":true,"data":null'
 expect '"command":"get_commands","success":true,"data":{"commands":[]}'
 expect '"type":"agent_start"'

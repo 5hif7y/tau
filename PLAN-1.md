@@ -409,10 +409,11 @@ proveedores.
 
 ### Pendientes (M5+)
 
-Estado actual: 84/84 en local (extensiones C/Lua, UI, comandos, MCP,
-`openai-responses`, Python y Node), 84/84 con ASan/UBSan+LSan y 81/81 con
-`TAU_WITH_LUA=OFF`; CI verde en los seis jobs para `6a30ac8`.
-`openai-responses` está publicado en `d41a94a` (CI pendiente de confirmar). M8
+Estado actual: 87/87 en local (extensiones C/Lua, UI, comandos, MCP,
+`openai-responses`, replay de razonamiento, búsqueda de modelos, Python y
+Node), 87/87 con ASan/UBSan+LSan y 84/84 con `TAU_WITH_LUA=OFF`; CI verde en
+los seis jobs para `6a30ac8`. `openai-responses` está publicado en `d41a94a`
+(CI pendiente de confirmar); el replay y la búsqueda están en `RESUMEN-52.md`. M8
 queda cerrado para el alcance non-interactive y M7 ya tiene su primera pieza.
 La lista transparente y operativa vive en `TODO.md`.
 
@@ -423,8 +424,11 @@ futuro con sus bases, pero no se implementa ahora. Orden propuesto:
 1. Endpoints compatibles arbitrarios (settings + CLI): OpenRouter, Groq,
    Together, Fireworks, Ollama, vLLM, LM Studio, proxies. Ver `TODO.md` 1.
 2. Azure OpenAI (reutiliza `openai-responses`/`openai-completions`). `TODO.md` 2.
-3. Replay de razonamiento en `openai-responses` (calidad multi-turno). `TODO.md` 3.
-4. Catálogo y `--list-models` para modelos custom. `TODO.md` 4.
+3. Paridad del API Anthropic para proxies (`cache_control`, beta headers,
+   `stop_sequences`). `TODO.md` 3.
+4. Modelos declarados por el usuario: la búsqueda/listado ya está
+   (`RESUMEN-52.md`); falta que el bloque `providers` del punto 1 los alimente.
+   `TODO.md` 4.
 5. M6 (TUI) y M9 (plataformas) quedan como frentes separados. Google, Vertex,
    Mistral nativo, Bedrock, Codex y OAuth quedan documentados en `TODO.md`
    como futuro y no se implementan ahora.
@@ -864,5 +868,9 @@ de 16 MiB y un hilo dedicado; stdin se drena en un hilo lector (ver
 74. [ ] Endpoints compatibles arbitrarios: bloque `providers` en settings,
     `--api`/`--provider`, modelos custom.
 75. [ ] Azure OpenAI: `api-key`, `api-version` y URL de deployment.
-76. [ ] Replay de razonamiento en `openai-responses` (`rs_*`/`fc_*` pareados).
-77. [ ] Catálogo/`--list-models` con modelos custom y búsqueda difusa.
+76. [x] Replay de razonamiento en `openai-responses`: ids `call_id|fc_id`,
+    firma con `encrypted_content`, `include`, backfill y pareo seguro
+    (ver `RESUMEN-52.md`).
+77. [x] Búsqueda difusa en `tau models list [query]` y `query` en
+    `get_available_models`; la lista de modelos custom queda ligada al ítem 74
+    (ver `RESUMEN-52.md`).

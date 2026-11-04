@@ -82,7 +82,7 @@ static void print_usage(FILE *out) {
 			"  @path                Attach a text or image file to the first prompt\n"
 			"\n"
 			"Commands:\n"
-			"  models list          List built-in models\n"
+			"  models list [query]  List built-in models (fuzzy filter)\n"
 			"\n"
 			"Milestone M4: coding tools, sessions, skills, prompt templates, and text/json modes.\n",
 			TAU_VERSION);
@@ -1406,14 +1406,21 @@ cleanup:
 }
 
 static int cmd_models(int argc, char **argv) {
+	const tau_ai_model *matches[128];
+	const char *query = NULL;
+	size_t count;
 	size_t i;
 
-	if (argc != 3 || strcmp(argv[2], "list") != 0) {
-		fprintf(stderr, "usage: tau models list\n");
+	if (argc < 3 || strcmp(argv[2], "list") != 0 || argc > 4) {
+		fprintf(stderr, "usage: tau models list [query]\n");
 		return 2;
 	}
-	for (i = 0; i < tau_ai_catalog_count(); i++) {
-		const tau_ai_model *model = tau_ai_catalog_at(i);
+	if (argc == 4) {
+		query = argv[3];
+	}
+	count = tau_ai_catalog_search(query, matches, sizeof(matches) / sizeof(matches[0]));
+	for (i = 0; i < count; i++) {
+		const tau_ai_model *model = matches[i];
 		printf("%s/%s\t%s\tcontext=%u\tmax=%u\treasoning=%s\n", model->provider, model->id,
 			   model->name, (unsigned)model->context_window, (unsigned)model->max_tokens,
 			   model->reasoning ? "yes" : "no");

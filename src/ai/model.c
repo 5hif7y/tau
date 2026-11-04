@@ -230,3 +230,186 @@ const tau_ai_model *tau_ai_catalog_find(const char *provider, const char *id) {
 const tau_ai_model *tau_ai_catalog_default(void) {
 	return &catalog[0];
 }
+
+static int ascii_lower(int c) {
+	return (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+}
+
+static bool equal_ci(const char *a, const char *b) {
+	size_t i;
+
+	if (a == NULL || b == NULL) {
+		return false;
+	}
+	for (i = 0; a[i] != '\0' && b[i] != '\0'; i++) {
+		if (ascii_lower((unsigned char)a[i]) != ascii_lower((unsigned char)b[i])) {
+			return false;
+		}
+	}
+	return a[i] == '\0' && b[i] == '\0';
+}
+
+static bool starts_with_ci(const char *text, const char *prefix) {
+	size_t i;
+
+	if (text == NULL || prefix == NULL) {
+		return false;
+	}
+	for (i = 0; prefix[i] != '\0'; i++) {
+		if (text[i] == '\0' ||
+			ascii_lower((unsigned char)text[i]) != ascii_lower((unsigned char)prefix[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool contains_ci(const char *text, const char *needle) {
+	size_t i;
+
+	if (text == NULL || needle == NULL || needle[0] == '\0') {
+		return needle != NULL && needle[0] == '\0';
+	}
+	for (i = 0; text[i] != '\0'; i++) {
+		if (starts_with_ci(text + i, needle)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Subsequence match: every query character must appear in order. Rewards
+ * consecutive runs and matches at a word boundary so "gpt5" finds "gpt-5". */
+static int fuzzy_text(const char *query, const char *text) {
+	const char *cursor = text;
+	int score = 1000;
+	int run = 0;
+	size_t i;
+
+	if (query == NULL || text == NULL) {
+		return 0;
+	}
+	for (i = 0; query[i] != '\0'; i++) {
+		bool found = false;
+
+		while (*cursor != '\0') {
+			if (ascii_lower((unsigned char)*cursor) ==
+				ascii_lower((unsigned char)query[i])) {
+				found = true;
+				score += 1 + (run > 0 ? 2 : 0);
+				if (cursor == text || cursor[-1] == '/' || cursor[-1] == '-' ||
+					cursor[-1] == '_' || cursor[-1] == '.' || cursor[-1] == ' ') {
+					score += 3;
+				}
+				cursor++;
+				run++;
+				break;
+			}
+			run = 0;
+			cursor++;
+		}
+		if (!found) {
+			return 0;
+		}
+	}
+	return score;
+}
+
+int tau_ai_model_match_text(const char *query, const char *text) {
+	size_t text_len;
+	size_t query_len;
+	int score;
+
+	if (query == NULL || query[0] == '\0') {
+		return 1;
+	}
+	if (text == NULL) {
+		return 0;
+	}
+	text_len = strlen(text);
+	query_len = strlen(query);
+	if (equal_ci(text, query)) {
+		return 8000;
+	}
+	if (starts_with_ci(text, query)) {
+		return 7000 + (int)(text_len > query_len ? 0 : 100);
+	}
+	if (contains_ci(text, query)) {
+		score = 6000 - (int)(text_len > 64 ? 64 : text_len);
+		return score > 5000 ? score : 5000;
+	}
+	return fuzzy_text(query, text);
+}
+
+int tau_ai_model_match_score(const char *query, const tau_ai_model *model) {
+	char combined[192];
+	int id_score;
+	int name_score;
+	int provider_score;
+	int combined_score;
+
+	if (query == NULL || query[0] == '\0') {
+		return 1;
+	}
+	if (model == NULL) {
+		return 0;
+	}
+	id_score = tau_ai_model_match_text(query, model->id);
+	name_score = tau_ai_model_match_text(query, model->name);
+	provider_score = tau_ai_model_match_text(query, model->provider);
+	(void)snprintf(combined, sizeof(combined), "%s/%s %s", model->provider, model->id,
+				   model->name != NULL ? model->name : "");
+	combined_score = tau_ai_model_match_text(query, combined);
+	/* An id match beats the same match in the display name or provider. */
+	if (id_score > 0) {
+		id_score += 500;
+	}
+	if (name_score > 0) {
+		name_score += 200;
+	}
+	if (id_score >= name_score && id_score >= provider_score && id_score >= combined_score) {
+		return id_score;
+	}
+	if (name_score >= provider_score && name_score >= combined_score) {
+		return name_score;
+	}
+	return provider_score >= combined_score ? provider_score : combined_score;
+}
+
+size_t tau_ai_catalog_search(const char *query, const tau_ai_model **out, size_t cap) {
+	bool used[sizeof(catalog) / sizeof(catalog[0])];
+	size_t count = tau_ai_catalog_count();
+	size_t written = 0;
+	size_t i;
+
+	memset(used, 0, sizeof(used));
+	if (query == NULL || query[0] == '\0') {
+		for (i = 0; i < count && written < cap; i++) {
+			out[written++] = &catalog[i];
+		}
+		return written;
+	}
+	while (written < cap) {
+		size_t best = count;
+		int best_score = 0;
+
+		for (i = 0; i < count; i++) {
+			int score;
+
+			if (used[i]) {
+				continue;
+			}
+			score = tau_ai_model_match_score(query, &catalog[i]);
+			if (score > best_score) {
+				best_score = score;
+				best = i;
+			}
+		}
+		if (best == count) {
+			break;
+		}
+		used[best] = true;
+		out[written++] = &catalog[best];
+	}
+	return written;
+}

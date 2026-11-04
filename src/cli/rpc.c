@@ -3037,7 +3037,8 @@ static int rpc_get_commands(rpc_state *state, const char *id, tau_err *err) {
 	return rc;
 }
 
-static int rpc_get_available_models(rpc_state *state, const char *id, tau_err *err) {
+static int rpc_get_available_models(rpc_state *state, const char *id, const char *query,
+									tau_err *err) {
 	yyjson_mut_doc *doc = response_new(id, "get_available_models", true, err);
 	yyjson_mut_val *root;
 	yyjson_mut_val *data;
@@ -3068,6 +3069,21 @@ static int rpc_get_available_models(rpc_state *state, const char *id, tau_err *e
 			tau_err_set(err, TAU_ERR_STATE, "rpc", "model list changed unexpectedly");
 			rc = TAU_ERR_STATE;
 			break;
+		}
+		if (query != NULL && query[0] != '\0') {
+			int score;
+
+			if (info != NULL) {
+				score = tau_ai_model_match_score(query, info);
+			} else {
+				char combined[192];
+
+				(void)snprintf(combined, sizeof(combined), "%s/%s", spec.provider, spec.id);
+				score = tau_ai_model_match_text(query, combined);
+			}
+			if (score == 0) {
+				continue;
+			}
 		}
 		model = model_value(doc, &spec, info, err);
 		if (model == NULL || !yyjson_mut_arr_append(models, model)) {
@@ -4272,7 +4288,7 @@ static int rpc_dispatch(rpc_state *state, const tau_json *json, const char *id,
 		return rpc_get_commands(state, id, err);
 	}
 	if (strcmp(type, "get_available_models") == 0) {
-		return rpc_get_available_models(state, id, err);
+		return rpc_get_available_models(state, id, tau_json_get_str(json, "query"), err);
 	}
 	if (strcmp(type, "set_model") == 0) {
 		return rpc_set_model(state, id, tau_json_get_str(json, "provider"),

@@ -88,6 +88,18 @@ set_tests_properties(cli_models_list PROPERTIES PASS_REGULAR_EXPRESSION "anthrop
 add_test(NAME cli_models_unknown COMMAND tau models nope)
 set_tests_properties(cli_models_unknown PROPERTIES WILL_FAIL TRUE)
 
+add_test(NAME cli_models_search COMMAND tau models list claude)
+set_tests_properties(cli_models_search PROPERTIES PASS_REGULAR_EXPRESSION
+	"anthropic/claude-sonnet-4-5")
+
+add_test(NAME cli_models_search_fuzzy COMMAND tau models list gpt5)
+set_tests_properties(cli_models_search_fuzzy PROPERTIES PASS_REGULAR_EXPRESSION
+	"openai/gpt-5")
+
+add_test(NAME cli_models_search_empty COMMAND tau models list zzz)
+set_tests_properties(cli_models_search_empty PROPERTIES FAIL_REGULAR_EXPRESSION
+	"anthropic/")
+
 add_test(NAME cli_print_faux COMMAND tau --print hello --model faux/faux --faux-text "hello from faux")
 set_tests_properties(cli_print_faux PROPERTIES PASS_REGULAR_EXPRESSION "hello from faux")
 

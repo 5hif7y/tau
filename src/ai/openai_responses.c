@@ -82,6 +82,98 @@ static bool val_u64(yyjson_val *obj, const char *key, uint64_t *out) {
 	return true;
 }
 
+#define RESPONSES_MAX_ID 160u
+
+/*
+ * OpenCode-style providers use ``call_id`` for tool results, but stateless
+ * Responses replay also needs the ``fc_*`` output item id. tau stores both in
+ * the tool call id as ``call_id|fc_id`` (the same encoding pi uses) and splits
+ * them again when building the request.
+ */
+static void split_tool_id(const char *composite, char *call_id, size_t call_cap,
+						  char *item_id, size_t item_cap) {
+	const char *separator;
+	size_t len;
+
+	if (call_id != NULL && call_cap != 0) {
+		call_id[0] = '\0';
+	}
+	if (item_id != NULL && item_cap != 0) {
+		item_id[0] = '\0';
+	}
+	if (composite == NULL) {
+		return;
+	}
+	separator = strchr(composite, '|');
+	if (separator == NULL) {
+		if (call_id != NULL && call_cap != 0) {
+			(void)snprintf(call_id, call_cap, "%s", composite);
+		}
+		return;
+	}
+	if (call_id != NULL && call_cap != 0) {
+		len = (size_t)(separator - composite);
+		if (len >= call_cap) {
+			len = call_cap - 1;
+		}
+		memcpy(call_id, composite, len);
+		call_id[len] = '\0';
+	}
+	if (item_id != NULL && item_cap != 0) {
+		(void)snprintf(item_id, item_cap, "%s", separator + 1);
+	}
+}
+
+static void build_tool_id(char *out, size_t cap, const char *call_id, const char *item_id) {
+	if (out == NULL || cap == 0) {
+		return;
+	}
+	if (call_id != NULL && item_id != NULL && call_id[0] != '\0' && item_id[0] != '\0') {
+		(void)snprintf(out, cap, "%s|%s", call_id, item_id);
+	} else {
+		(void)snprintf(out, cap, "%s", call_id != NULL ? call_id : "");
+	}
+}
+
+static bool tool_id_is_pairable(const char *composite) {
+	const char *separator = composite != NULL ? strchr(composite, '|') : NULL;
+
+	return separator != NULL && strncmp(separator + 1, "fc_", 3) == 0;
+}
+
+/* Same rule as pi: the reasoning item needs the id and the encrypted payload,
+ * otherwise replaying it statelessly is rejected by the API. */
+static bool reasoning_is_replayable(const char *signature) {
+	yyjson_doc *doc;
+	yyjson_val *root;
+	const char *type;
+	const char *id;
+	const char *encrypted;
+	bool replayable;
+
+	if (signature == NULL) {
+		return false;
+	}
+	doc = read_json(signature, strlen(signature));
+	if (doc == NULL) {
+		return false;
+	}
+	root = yyjson_doc_get_root(doc);
+	type = val_str(root, "type");
+	id = val_str(root, "id");
+	encrypted = val_str(root, "encrypted_content");
+	replayable = type != NULL && strcmp(type, "reasoning") == 0 && id != NULL &&
+				 id[0] != '\0' && encrypted != NULL && encrypted[0] != '\0';
+	yyjson_doc_free(doc);
+	return replayable;
+}
+
+static char *serialize_json_value(const yyjson_val *value) {
+	size_t len = 0;
+
+	return yyjson_val_write(value, YYJSON_WRITE_NOFLAG, &len);
+}
+
 static bool append_bytes(char **slot, size_t *len, const char *data, size_t add, tau_err *err) {
 	char *next;
 	size_t total;
@@ -348,8 +440,12 @@ static void handle_item_added(responses_stream *stream, yyjson_val *root) {
 	} else if (strcmp(type, "message") == 0) {
 		(void)open_slot(stream, (size_t)output_index, TAU_AI_CONTENT_TEXT, NULL, NULL);
 	} else if (strcmp(type, "function_call") == 0) {
-		(void)open_slot(stream, (size_t)output_index, TAU_AI_CONTENT_TOOL_CALL,
-						val_str(item, "call_id"), val_str(item, "name"));
+		char tool_id[RESPONSES_MAX_ID];
+
+		build_tool_id(tool_id, sizeof(tool_id), val_str(item, "call_id"),
+					  val_str(item, "id"));
+		(void)open_slot(stream, (size_t)output_index, TAU_AI_CONTENT_TOOL_CALL, tool_id,
+						val_str(item, "name"));
 	}
 }
 
@@ -406,8 +502,13 @@ static void handle_item_done(responses_stream *stream, yyjson_val *root) {
 			join_item_text(obj_get(item, "content"), &text);
 		}
 		content = &stream->message.content[slot->index];
-		if (text.len != 0) {
-			(void)tau_ai_content_set_thinking(content, tau_str_cstr(&text), text.len, NULL, NULL);
+		{
+			char *signature = serialize_json_value(item);
+
+			(void)tau_ai_content_set_thinking(
+				content, text.len != 0 ? tau_str_cstr(&text) : "", text.len, signature,
+				NULL);
+			free(signature);
 		}
 		tau_str_free(&text);
 		close_slot(stream, (size_t)output_index);
@@ -428,17 +529,29 @@ static void handle_item_done(responses_stream *stream, yyjson_val *root) {
 		close_slot(stream, (size_t)output_index);
 	} else if (strcmp(type, "function_call") == 0) {
 		const char *arguments = val_str(item, "arguments");
+		const char *call_id = val_str(item, "call_id");
+		const char *item_id = val_str(item, "id");
+		const char *existing = NULL;
+		char existing_call[RESPONSES_MAX_ID];
+		char existing_item[RESPONSES_MAX_ID];
+		char tool_id[RESPONSES_MAX_ID];
 
-		slot = open_slot(stream, (size_t)output_index, TAU_AI_CONTENT_TOOL_CALL,
-						 val_str(item, "call_id"), val_str(item, "name"));
+		if (output_index < RESPONSES_MAX_OUTPUT_SLOTS &&
+			stream->slots[output_index].open) {
+			existing = stream->message.content[stream->slots[output_index].index].tool_call_id;
+		}
+		split_tool_id(existing, existing_call, sizeof(existing_call), existing_item,
+					  sizeof(existing_item));
+		build_tool_id(tool_id, sizeof(tool_id),
+					  call_id != NULL ? call_id : existing_call,
+					  item_id != NULL ? item_id : existing_item);
+		slot = open_slot(stream, (size_t)output_index, TAU_AI_CONTENT_TOOL_CALL, tool_id,
+						 val_str(item, "name"));
 		if (slot == NULL) {
 			return;
 		}
 		content = &stream->message.content[slot->index];
-		(void)tau_ai_content_set_tool_call(content,
-										  val_str(item, "call_id") != NULL
-											  ? val_str(item, "call_id")
-											  : content->tool_call_id,
+		(void)tau_ai_content_set_tool_call(content, tool_id,
 										  val_str(item, "name") != NULL
 											  ? val_str(item, "name")
 											  : content->tool_name,
@@ -519,6 +632,53 @@ static bool has_tool_call(const tau_ai_message *message) {
 	return false;
 }
 
+static void backfill_reasoning_signatures(responses_stream *stream, yyjson_val *response) {
+	yyjson_val *output = obj_get(response, "output");
+	size_t count;
+	size_t i;
+	size_t j;
+
+	if (!yyjson_is_arr(output)) {
+		return;
+	}
+	count = yyjson_arr_size(output);
+	for (i = 0; i < count; i++) {
+		yyjson_val *item = yyjson_arr_get(output, i);
+		const char *type = val_str(item, "type");
+		const char *id = val_str(item, "id");
+		const char *encrypted = val_str(item, "encrypted_content");
+
+		if (type == NULL || strcmp(type, "reasoning") != 0 || id == NULL ||
+			encrypted == NULL || encrypted[0] == '\0') {
+			continue;
+		}
+		for (j = 0; j < stream->message.content_len; j++) {
+			tau_ai_content *content = &stream->message.content[j];
+			yyjson_doc *signature;
+			const char *signature_id;
+
+			if (content->type != TAU_AI_CONTENT_THINKING || content->signature == NULL) {
+				continue;
+			}
+			signature = read_json(content->signature, strlen(content->signature));
+			if (signature == NULL) {
+				continue;
+			}
+			signature_id = val_str(yyjson_doc_get_root(signature), "id");
+			if (signature_id != NULL && strcmp(signature_id, id) == 0) {
+				char *updated = serialize_json_value(item);
+
+				if (updated != NULL) {
+					free(content->signature);
+					content->signature = updated;
+				}
+			}
+			yyjson_doc_free(signature);
+			break;
+		}
+	}
+}
+
 static void apply_terminal(responses_stream *stream, yyjson_val *response) {
 	const char *id = val_str(response, "id");
 	const char *status = val_str(response, "status");
@@ -531,6 +691,7 @@ static void apply_terminal(responses_stream *stream, yyjson_val *response) {
 		(void)tau_ai_message_set_response_id(&stream->message, id, NULL);
 	}
 	update_usage(&stream->message.usage, response);
+	backfill_reasoning_signatures(stream, response);
 	stream->terminal = true;
 
 	if (status != NULL && strcmp(status, "failed") == 0) {
@@ -878,11 +1039,52 @@ static int append_input_user(yyjson_mut_doc *doc, yyjson_mut_val *input,
 
 static int append_input_assistant(yyjson_mut_doc *doc, yyjson_mut_val *input,
 								  const tau_ai_message *message, tau_err *err) {
+	bool has_reasoning = false;
+	bool all_tool_ids_pairable = true;
+	bool replay_reasoning;
 	size_t i;
+
+	/*
+	 * Reasoning and function-call items must be replayed together: OpenAI
+	 * rejects a function_call whose paired rs_* reasoning item is missing. If
+	 * any tool call in this turn lacks the `fc_*` half, drop the reasoning
+	 * items and omit the function-call ids (the same fallback pi uses for
+	 * foreign/mixed histories).
+	 */
+	for (i = 0; i < message->content_len; i++) {
+		const tau_ai_content *block = &message->content[i];
+
+		if (block->type == TAU_AI_CONTENT_THINKING && reasoning_is_replayable(block->signature)) {
+			has_reasoning = true;
+		} else if (block->type == TAU_AI_CONTENT_TOOL_CALL &&
+				   !tool_id_is_pairable(block->tool_call_id)) {
+			all_tool_ids_pairable = false;
+		}
+	}
+	replay_reasoning = has_reasoning && all_tool_ids_pairable;
 
 	for (i = 0; i < message->content_len; i++) {
 		const tau_ai_content *block = &message->content[i];
-		if (block->type == TAU_AI_CONTENT_TEXT && block->text != NULL && block->text_len != 0) {
+
+		if (block->type == TAU_AI_CONTENT_THINKING) {
+			yyjson_doc *signature;
+			yyjson_mut_val *copy;
+
+			if (!replay_reasoning || !reasoning_is_replayable(block->signature)) {
+				continue;
+			}
+			signature = read_json(block->signature, strlen(block->signature));
+			if (signature == NULL) {
+				continue;
+			}
+			copy = yyjson_val_mut_copy(doc, yyjson_doc_get_root(signature));
+			yyjson_doc_free(signature);
+			if (copy == NULL || !yyjson_mut_arr_append(input, copy)) {
+				tau_err_set(err, TAU_ERR_NOMEM, "openai-responses", "out of memory");
+				return TAU_ERR_NOMEM;
+			}
+		} else if (block->type == TAU_AI_CONTENT_TEXT && block->text != NULL &&
+				   block->text_len != 0) {
 			yyjson_mut_val *item = yyjson_mut_obj(doc);
 			yyjson_mut_val *content = yyjson_mut_arr(doc);
 			yyjson_mut_val *part = yyjson_mut_obj(doc);
@@ -900,13 +1102,20 @@ static int append_input_assistant(yyjson_mut_doc *doc, yyjson_mut_val *input,
 			yyjson_mut_arr_append(input, item);
 		} else if (block->type == TAU_AI_CONTENT_TOOL_CALL) {
 			yyjson_mut_val *item = yyjson_mut_obj(doc);
+			char call_id[RESPONSES_MAX_ID];
+			char item_id[RESPONSES_MAX_ID];
+
 			if (item == NULL) {
 				tau_err_set(err, TAU_ERR_NOMEM, "openai-responses", "out of memory");
 				return TAU_ERR_NOMEM;
 			}
+			split_tool_id(block->tool_call_id, call_id, sizeof(call_id), item_id,
+						  sizeof(item_id));
 			yyjson_mut_obj_add_strcpy(doc, item, "type", "function_call");
-			yyjson_mut_obj_add_strcpy(doc, item, "call_id",
-									  block->tool_call_id != NULL ? block->tool_call_id : "");
+			if (replay_reasoning && item_id[0] != '\0') {
+				yyjson_mut_obj_add_strcpy(doc, item, "id", item_id);
+			}
+			yyjson_mut_obj_add_strcpy(doc, item, "call_id", call_id);
 			yyjson_mut_obj_add_strcpy(doc, item, "name",
 									  block->tool_name != NULL ? block->tool_name : "");
 			yyjson_mut_obj_add_strcpy(doc, item, "arguments",
@@ -941,9 +1150,13 @@ static int append_input_tool_result(yyjson_mut_doc *doc, yyjson_mut_val *input,
 			tau_err_set(err, TAU_ERR_NOMEM, "openai-responses", "out of memory");
 			return TAU_ERR_NOMEM;
 		}
-		yyjson_mut_obj_add_strcpy(doc, item, "type", "function_call_output");
-		yyjson_mut_obj_add_strcpy(doc, item, "call_id",
-								  content->tool_call_id != NULL ? content->tool_call_id : "");
+		{
+			char call_id[RESPONSES_MAX_ID];
+
+			split_tool_id(content->tool_call_id, call_id, sizeof(call_id), NULL, 0);
+			yyjson_mut_obj_add_strcpy(doc, item, "type", "function_call_output");
+			yyjson_mut_obj_add_strcpy(doc, item, "call_id", call_id);
+		}
 		if (!has_image) {
 			const char *text = content->text != NULL && content->text[0] != '\0'
 								   ? content->text
@@ -1084,9 +1297,15 @@ static int build_request(const tau_ai_openai_responses_options *options, tau_str
 			tau_err_set(err, TAU_ERR_NOMEM, "openai-responses", "out of memory");
 			return TAU_ERR_NOMEM;
 		}
+		yyjson_mut_val *include = yyjson_mut_arr(doc);
+
 		yyjson_mut_obj_add_strcpy(doc, reasoning, "effort", effort);
 		yyjson_mut_obj_add_strcpy(doc, reasoning, "summary", "auto");
 		yyjson_mut_obj_add_val(doc, root, "reasoning", reasoning);
+		if (include != NULL) {
+			yyjson_mut_arr_add_strcpy(doc, include, "reasoning.encrypted_content");
+			yyjson_mut_obj_add_val(doc, root, "include", include);
+		}
 	} else if (options->thinking_level != NULL &&
 			   strcmp(options->thinking_level, "off") == 0) {
 		yyjson_mut_val *reasoning = yyjson_mut_obj(doc);

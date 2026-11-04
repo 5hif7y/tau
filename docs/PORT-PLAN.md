@@ -991,9 +991,11 @@ contexto, visión) y `deepseek-v4-pro` (1M, sin visión), base URL
 `https://api.deepseek.com` y `DEEPSEEK_API_KEY`. `openai-responses` está
 implementado en `src/ai/openai_responses.c`: `instructions`, `input` tipado,
 imágenes, tools, streaming de texto/reasoning/tool calls, usage con cacheados,
-stop reasons, reintentos y cancelación; `openai/gpt-5` lo usa. Los items de
-razonamiento no se reenvían (tau no conserva los ids `rs_*`/`fc_*` pareados).
-Ver `RESUMEN-51.md`.
+stop reasons, reintentos y cancelación; `openai/gpt-5` lo usa. El replay de
+razonamiento ya está implementado: ids compuestos `call_id|fc_id`, firma del
+item con `encrypted_content`, `include` y backfill desde `response.completed`;
+los historiales con ids no pareables degradan sin reenviar razonamiento ni ids.
+Ver `RESUMEN-51.md` y `RESUMEN-52.md`.
 
 Pendiente en alcance (solo APIs compatibles OpenAI/Anthropic con API key):
 
@@ -1001,9 +1003,8 @@ Pendiente en alcance (solo APIs compatibles OpenAI/Anthropic con API key):
   `--api`/`--provider`, modelos custom con sus límites;
 - Azure OpenAI: `api-key`, `api-version` y URL de deployment sobre los módulos
   actuales;
-- replay de razonamiento en `openai-responses` (`rs_*`/`fc_*` pareados y
-  `encrypted_content`);
-- catálogo y `--list-models` para modelos custom, con búsqueda difusa;
+- modelos declarados por el usuario, alimentando la búsqueda ya implementada
+  (`models list [query]`, `query` en `get_available_models`);
 - paridad del API Anthropic que usan los proxies: headers/beta configurables,
   `cache_control` y `stop_sequences`.
 

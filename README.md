@@ -85,11 +85,15 @@ source are available. See [RESUMEN-27.md](RESUMEN-27.md), [RESUMEN-28.md](RESUME
 [RESUMEN-45.md](RESUMEN-45.md), [RESUMEN-46.md](RESUMEN-46.md),
 [RESUMEN-47.md](RESUMEN-47.md), [RESUMEN-48.md](RESUMEN-48.md),
 [RESUMEN-49.md](RESUMEN-49.md), [RESUMEN-50.md](RESUMEN-50.md), and
-[RESUMEN-51.md](RESUMEN-51.md). Linux and macOS compile and pass the full suite
+[RESUMEN-51.md](RESUMEN-51.md), and [RESUMEN-52.md](RESUMEN-52.md). Linux and
+macOS compile and pass the full suite
 in CI for `6a30ac8`, including the MCP client, async tool jobs, the DeepSeek
 provider, and the C/Lua extension host with UI, commands, and Lua
 quotas/sandbox. The `openai-responses` provider (M7a) is published in
 `d41a94a` and was verified locally; its CI result is pending confirmation.
+Reasoning replay for `openai-responses` (paired `rs_*`/`fc_*` items with
+`encrypted_content`) and fuzzy model search (`tau models list [query]`,
+`query` on `get_available_models`) are implemented and verified locally.
 Stdout is queued to a bounded 16 MiB in-memory buffer drained by a writer
 thread, while stdin is drained by a reader thread into its own queue.
 
@@ -186,6 +190,7 @@ Requirements:
 
 ```sh
 ./build/tau models list
+./build/tau models list claude
 ./build/tau --print "hello" --model faux/faux
 ./build/tau --print --model faux/faux @README.md "summarize this file"
 ./build/tau --print "hello" --model anthropic/claude-sonnet-4-5
@@ -260,7 +265,9 @@ persistence, `get_messages`, and event serialization. During a prompt, `steer`, 
 agent event boundaries; every other command, including read-only queries and a
 `prompt` without `streamingBehavior`, is deferred until the run settles.
 `get_available_models` lists catalog models whose provider has
-credentials, plus the current model and `faux`; model switches validate
+credentials, plus the current model and `faux`; it accepts an optional
+`query` for the same fuzzy filtering as `tau models list [query]`. Model
+switches validate
 credentials, persist a `model_change` entry, and carry or clamp the thinking
 level. Session commands create in-memory sessions when the current session is
 in-memory, persist file-backed sessions in the current session directory, and
@@ -600,18 +607,18 @@ config.provider_ctx = NULL;
 
 ## Current verification
 
-77 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
+80 base CTest tests pass in Debug GCC, Release GCC, Debug Clang, and
 GCC/Clang ASan/UBSan+LSan. When Python 3 and Lua are available, CMake adds
 `cli_rpc_python`, `cli_rpc_concurrency`, `cli_rpc_bash_abort`,
 `cli_rpc_bash_context`, `cli_rpc_extension_ui`, and
-`cli_rpc_extension_commands`, for 83 tests. When Node >=22 and pi's source are
-available, CMake also adds `cli_rpc_pi_client`, for 84 tests.
-`TAU_WITH_LUA=OFF` builds pass 81 tests. Linux and macOS pass the full suite
+`cli_rpc_extension_commands`, for 86 tests. When Node >=22 and pi's source are
+available, CMake also adds `cli_rpc_pi_client`, for 87 tests.
+`TAU_WITH_LUA=OFF` builds pass 84 tests. Linux and macOS pass the full suite
 in CI for `6a30ac8`, including the MCP, attachment/custom-provider,
 async-tool, DeepSeek, stdout-writer, C/Lua extension, extension UI, extension
 command, and Lua quota/sandbox slices.
 `test_agent` runs 423 checks, `test_coding_tools` runs 248 checks,
-`test_session` runs 581 checks, `test_model` runs 80 checks,
+`test_session` runs 581 checks, `test_model` runs 99 checks,
 `test_events` runs 36 checks, `test_settings` runs 87 checks,
 `test_resources` runs 100 checks, `test_compaction` runs 95 checks,
 `test_prompts` runs 154 checks, `test_skills` runs 205 checks,
@@ -620,7 +627,7 @@ command, and Lua quota/sandbox slices.
 `test_signal` runs 11 checks, `test_image` runs 82 checks,
 `test_attachments` runs 26 checks, `test_stdout_writer` runs 13 checks,
 `test_lua_extension` runs 109 checks, `test_mcp` runs 156 checks,
-`test_openai_responses` runs 115 checks, and
+`test_openai_responses` runs 157 checks, and
 `test_embedded` runs 188 checks against the public headers only. A staged
 install was consumed
 by an external
